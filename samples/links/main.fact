@@ -46,13 +46,8 @@ fn fetch(net: Net, method: Text, url: Text) -> Result<HttpResponse, Text> {
 }
 
 fn judge(reply: Result<HttpResponse, Text>) -> Text {
-    match reply {
-        Ok(answer) => {
-            if answer.status < 400 { return "ok"; }
-            return "status " ++ int.to_text(answer.status);
-        }
-        Err(problem) => { return problem; }
-    }
+    let answer: HttpResponse = match reply { Ok(r) => r, Err(problem) => { return problem; } };
+    return if answer.status < 400 { "ok" } else { "status " ++ int.to_text(answer.status) };
 }
 
 // "https://a.b/c/d" comes from "https://a.b".

@@ -81,6 +81,20 @@ The advanced scan sends requests to another party, so it is a choice. cve.org ca
 
 Programs are only started to ask for their version if they are in a fixed list. Otherwise checking a program could run whatever it names.
 
+## A value from `match` is a statement in disguise
+
+`return match x { A => 1, B => 2 };` is kept as the statement that it stands for, a `match` whose branches return. Only the formatter knows the difference. So the interpreter, the compiler and the prover treat both alike, and cannot disagree. This is also why such a `match` can only stand where a statement can, right after `return` or `=`: in the middle of an expression, it would need another meaning, and be harder to read.
+
+There is no catch-all for variants, so that adding one shows every place that has to deal with it. Texts and numbers cannot be listed in full, so there `_` is required.
+
+## Patterns cannot be made to hang
+
+A regular expression is followed in all its readings at once, a character at a time. That rules out references to groups and lookaround. In return nobody who controls a text, or even the pattern, can make a program take exponential time, which is a common way to stop a service.
+
+## Packages are copied, not linked
+
+`factory add` copies files into the project. There is no registry, no install script and no version that resolves differently tomorrow. What is used can be read next to what uses it, and its signatures tell what it may do.
+
 ## Checking is not incremental, tests and proofs are
 
 Checking everything takes about 0.6 seconds for 280,000 lines, most of it spent on reading and comparing the layout, so there is little for a cache to save. Tests and proofs take longer. With `--cache DIR` they are skipped when a hash of the declaration, everything it depends on and the settings has passed before. Anyone who can write to that folder can make a test look as if it passed.
@@ -100,7 +114,8 @@ The ideas underneath are long established: design by contract (Eiffel), effect s
 
 ## Limits worth knowing
 
-- `factory rename` and `factory edit` change one file. Renaming in an editor also changes the files it imports. Files that import it are not found by either.
+- Renaming in an editor changes the open file and those that it imports. `factory rename` also finds the files that import it. An import with a hash has to be pinned again after a change to its file.
+- Every project-wide command looks at all files, which takes about a millisecond for each.
 - Hashes cover names, so renaming a function changes its hash and those of its dependents.
 - `map.set` is linear in the size of the map when it inserts a new key. Changing a map or list copies it, unless the statement replaces the variable that holds it, as `set m = map.set(m, k, v);` does, and nothing else holds it.
 - A process started by `process.run` is not sandboxed. It gets the granted variables and the few that programs need to run, such as `PATH`. Requests follow proxy settings of the system.

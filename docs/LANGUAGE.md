@@ -1,6 +1,6 @@
 # The Factory language
 
-This is a complete description of Factory 0.4. Files end in `.fact` and are UTF-8.
+This is a complete description of Factory 0.5. Files end in `.fact` and are UTF-8.
 
 ## A file
 
@@ -111,10 +111,27 @@ Type arguments are written in types and never in calls, where they follow from t
 | `parallel { let a: A = f(x); let b: B = g(y); }` | Run the calls at the same time. The names are available after the block. |
 | `let ys: List<B> = parallel f(x) for x in xs;` | Run the call for every item at the same time. The results keep the order of the list. |
 | `match e { Some(x) => { } None => { } }` | `Option`, `Result` and enums. One arm per variant and no catch-all. `_` ignores a field. |
+| `match n { 0 => { } -1 => { } _ => { } }` | `Text` and `Int`. Here a last `_` for everything else is required. |
+| `let x: T = match e { Some(n) => n, None => 0 };` | `match` and `if` give a value right after `return` or the `=` of `let`, `var` and `set`. See below. |
 | `return e;` | |
 | `expect c;` | A fault if `c` is false |
 | `f(x);` | Only for calls that return `Unit` |
 | `let x: T = try e;` | If `e` is `Err`, return it from this function; otherwise unwrap `Ok`. Also works with `var`, `set`, or as a statement. |
+
+A branch that gives a value is an expression, or a block that leaves with `return`, `break` or `continue`. It may use `try`. An `if` that gives a value needs an `else`:
+
+```factory
+fn price(kind: Text, count: Int, discount: Option<Int>) -> Result<Int, Text> {
+    let one: Int = match kind {
+        "tea" => 250,
+        "coffee" => 320,
+        _ => { return Err("no " ++ kind); }
+    };
+    let off: Int = match discount { Some(percent) => percent, None => 0 };
+    let total: Int = one * count;
+    return if off > 0 && off <= 100 { Ok(total - total * off / 100) } else { Ok(total) };
+}
+```
 
 ## Parallel tasks
 
@@ -174,10 +191,10 @@ These are the mistakes that are made most, and what to write instead:
 | --- | --- |
 | `'text'` | `"text"` |
 | `let mut x = 1;` | `var x: Int = 1;` |
-| `Err(_) => false,` | `Err(_) => { return false; }` |
-| `let x: Int = match o { ... };` | `var x: Int = 0;`, then `match o { Some(n) => { set x = n; } None => {} }` |
-| `match c { "a" => ... }` | `if c == "a" { } else if c == "b" { }`, since `match` is for enums, `Option` and `Result` |
-| `r.is_err()`, `xs.len()` | `match r { Ok(_) => { } Err(_) => { } }`, `list.length(xs)` |
+| `match r { Ok(_) => true, Err(_) => false }` as the last line | `return match r { Ok(_) => true, Err(_) => false };` |
+| `1 + match o { ... }` | `let n: Int = match o { ... };`, then `1 + n` |
+| `Some(_) => return 1,` | `Some(_) => { return 1; }` |
+| `r.is_ok()`, `xs.len()` | `result.is_ok(r)`, `list.length(xs)` |
 | `result.value` of an `Option` | `match`, or `option.or(result, 0)` inside a condition |
 | `a ==> b` in a condition | `!(a) \|\| (b)` |
 | `import json from "std/json.fact";` | Nothing: the standard library is always there |
@@ -380,6 +397,28 @@ Versions are those of the machine that runs the scan. A match is a `KNOWN_VULNER
 
 Only the names of the software and CWE numbers are sent to cve.org. Answers are kept for a day, in the user's cache folder. If cve.org cannot be reached, `SCAN_INCOMPLETE` says so.
 
+## Patterns and dates
+
+`regex.matches`, `regex.find`, `regex.find_all` and `regex.replace` take a regular expression first. A match is a list: the whole match, then the text of each group.
+
+```factory
+fn swap(name: Text) -> Text {
+    return regex.replace("^(\\w+) (\\w+)$", name, "$2, $1");
+}
+
+fn numbers(t: Text) -> List<Int> {
+    var out: List<Int> = [];
+    for m in regex.find_all("-?\\d+", t) {
+        set out = list.push(out, option.or(int.parse(list.at(m, 0)), 0));
+    }
+    return out;
+}
+```
+
+Patterns have groups, `(?:...)`, `|`, `*` `+` `?` `{2,5}` and their lazy forms with `?`, `[a-z]`, `[^a-z]`, `.` for all but a line break, `^` and `$` for the ends of the text, `\\d` `\\w` `\\s` for ASCII and `\\D` `\\W` `\\S`, `\\b` `\\B`, and `(?i)` at the start to ignore the case of ASCII letters. There is no lookaround and no reference to a group in a pattern. In return, the time to match only grows with the length of the text, whatever the pattern. A pattern written in the code is checked with the program.
+
+A point in time is an `Int`, in milliseconds since 1970, as `clock.now_ms` gives it. `date.format` and `date.parse` convert it from and to ISO 8601, `date.parts` and `date.from_parts` to a `DateParts` record with `year`, `month`, `day`, `hour`, `minute`, `second` and `millisecond`, all in UTC. A day has 86400000 milliseconds.
+
 ## JSON
 
 `json.encode(value)` and `json.decode(text)` convert any type without capabilities. The expected type drives decoding, which rejects unknown, missing and repeated fields and values that break a `where` condition. The error names the JSON path.
@@ -408,6 +447,38 @@ fn first_name(answer: Text) -> Result<Text, Text> {
 ## Imports
 
 `import orders from "lib/orders.fact";` gives access to `orders.total(x)`, `orders.Order` and `orders.Status.Open`. Paths are relative to the importing file and cannot contain `..`. Everything in a module is public. To pin a file, add its hash, which `factory hash` prints as `file_hash`: `import orders from "lib/orders.fact" hash "sha256:...";`
+
+### Packages
+
+A Factory file that someone shares at an https address can be added to a project, with all files that it imports beside or below it:
+
+```
+$ factory add https://example.com/shop/v1/money.fact
+{"ok":true,"written":false,"state":"new","import":"import money from \"packages/money/money.fact\" hash \"sha256:...\";", ... "may_ask_for":["FileRead"], ...}
+$ factory add https://example.com/shop/v1/money.fact --write
+```
+
+Without `--write` it only tells what it found: the functions, the authority that they ask for, and what the security scan says. With it, the files are copied to `packages/`, to be kept with your own. The answer has the `import` line, with the hash. Nothing of a package runs when it is added, and no build fetches anything. Use an address that names a version, such as a tag. Running the command again tells whether the files there have changed.
+
+## Projects
+
+The project is every `.fact` file below the folder that `factory` is started in, but for hidden folders, `packages`, `node_modules`, `target`, `build`, `dist` and `vendor`.
+
+- `factory check .`, `test`, `prove`, `fmt --write` and `fix --write` work on all files of a folder.
+- `factory rename FILE OLD NEW` renames a declaration and its uses in all files.
+- `factory query FILE refs NAME` and `impact NAME` look in all files.
+- `factory edit` changes one node, and refuses if a file that imports this one would have new errors.
+- `factory edit --batch EDITS` makes several changes at once, in one or more files. Either all are made or none:
+
+```json
+[
+  {"file": "money.fact", "node": "add", "with": "fn add(xs: List<Int>) -> Int { ... }"},
+  {"file": "shop.fact", "node": "total.body.0", "with": "return money.add(prices);"},
+  {"file": "new.fact", "source": "fn one() -> Int { return 1; }"}
+]
+```
+
+Each has a `file` and `source`, the whole text of a new or existing file, or a `node` with one of `with`, `before`, `after` and `"delete": true`. `expect_hash` refuses if the node has changed. They are applied in order. Nothing is written without `--write`.
 
 ## Node ids
 

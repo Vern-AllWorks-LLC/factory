@@ -128,9 +128,10 @@ test "text" {
 test "web text" {
     expect url.encode("a b&c=é/~") == "a%20b%26c%3D%C3%A9%2F~";
     expect url.decode("a%20b%C3%a9+") == Some("a bé+");
-    expect url.decode("%") == None && url.decode("%4") == None && url.decode("%zz") == None && url.decode(
-        "%FF",
-    ) == None;
+    expect url.decode("%") == None
+        && url.decode("%4") == None
+        && url.decode("%zz") == None
+        && url.decode("%FF") == None;
     expect html.escape("<a href=\"x\">Tom & 'Al'</a>") == "&lt;a href=&quot;x&quot;&gt;Tom &amp; &#39;Al&#39;&lt;/a&gt;";
     expect html.unescape(
         "&lt;b&gt; &amp;amp; &#39;&#x1F642;&quot; &nope; & &#0; &#xD800; &#99999999;",
@@ -144,10 +145,9 @@ test "web text survives" (t: Text) {
 }
 
 test "formatted floats" {
-    expect float.format(2.345, 1) == "2.3" && float.format(-0.04, 1) == "0.0" && float.format(
-        1.0e+20,
-        0,
-    ) == "100000000000000000000";
+    expect float.format(2.345, 1) == "2.3"
+        && float.format(-0.04, 1) == "0.0"
+        && float.format(1.0e+20, 0) == "100000000000000000000";
     expect float.format(-7.5, 2) == "-7.50";
 }
 

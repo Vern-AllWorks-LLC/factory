@@ -20,9 +20,8 @@ fn convert(files: FileRead, out: FileWrite, from: Text, to: Text) -> Result<Unit
 }
 
 fn page(title: Text, notes: Text) -> Text {
-    return "<!DOCTYPE html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<title>" ++ html.escape(
-        title,
-    ) ++ "</title>\n" ++ body(notes) ++ "</html>\n";
+    return "<!DOCTYPE html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<title>"
+        ++ html.escape(title) ++ "</title>\n" ++ body(notes) ++ "</html>\n";
 }
 
 fn body(notes: Text) -> Text {
@@ -48,8 +47,7 @@ fn body(notes: Text) -> Text {
 }
 
 fn list_tag(open: Bool) -> Text {
-    if open { return "<ul>\n"; }
-    return "</ul>\n";
+    return if open { "<ul>\n" } else { "</ul>\n" };
 }
 
 // What follows the mark at the start of a line.

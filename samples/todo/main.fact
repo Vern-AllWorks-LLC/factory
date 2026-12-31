@@ -24,14 +24,11 @@ fn act(files: FileRead, out: FileWrite, args: List<Text>) -> Result<List<Text>, 
     let tasks: List<Task> = try load(files);
     let command: Text = option.or(list.get(args, 0), "list");
     if command == "list" { return Ok(show(tasks)); }
-    var changed: List<Task> = tasks;
-    if command == "add" {
-        set changed = try add(tasks, text.join(list.slice(args, 1, list.length(args)), " "));
-    } else if command == "done" {
-        set changed = try finish(tasks, option.or(list.get(args, 1), ""));
-    } else {
-        return Err("use add, done or list");
-    }
+    let changed: List<Task> = match command {
+        "add" => try add(tasks, text.join(list.slice(args, 1, list.length(args)), " ")),
+        "done" => try finish(tasks, option.or(list.get(args, 1), "")),
+        _ => { return Err("use add, done or list"); }
+    };
     try file.write(out, store, json.encode(changed) ++ "\n");
     return Ok(show(changed));
 }
@@ -59,8 +56,7 @@ fn show(tasks: List<Task>) -> List<Text> {
     var lines: List<Text> = [];
     for i in int.range(0, list.length(tasks)) {
         let task: Task = list.at(tasks, i);
-        var mark: Text = " ";
-        if task.done { set mark = "x"; }
+        let mark: Text = if task.done { "x" } else { " " };
         set lines = list.push(
             lines,
             "[" ++ mark ++ "] " ++ int.to_text(i + 1) ++ ". " ++ task.title,

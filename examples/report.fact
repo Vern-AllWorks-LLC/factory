@@ -25,5 +25,6 @@ fn load(files: FileRead, path: Text) -> Result<orders.Order, Text> {
 fn summary(order: orders.Order) -> Text {
     let id: Text = int.to_text(order.id);
     let cents: Text = int.to_text(orders.total(order));
-    return "order " ++ id ++ " is " ++ orders.describe(order.status) ++ ", total " ++ cents ++ " cents";
+    return "order " ++ id ++ " is " ++ orders.describe(order.status) ++ ", total " ++ cents
+        ++ " cents";
 }

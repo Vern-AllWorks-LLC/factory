@@ -1,6 +1,7 @@
 /* Factory: the canonical formatter. Layout depends only on the syntax tree,
  * so formatting is idempotent.
  * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
+#include <stdlib.h>
 #include <string.h>
 
 #include "ast.h"
@@ -129,6 +130,30 @@ static void emit(Buf *b, Expr *e, int indent, int tail) {
         emit_operand(b, e, e->args[0], false, indent, tail);
         break;
     case E_BINARY:
+        if (indent >= 0 && (e->op == OP_CONCAT || e->op == OP_AND || e->op == OP_OR)) {
+            /* Too long for a line. The next ones start with the operator. A text is
+             * put together to fill them, and each condition gets its own. */
+            VEC(Expr *) parts = {0};
+            Expr *x = e;
+            for (; x->kind == E_BINARY && x->op == e->op; x = x->args[0]) vec_push(parts, x->args[1]);
+            emit_operand(b, e, x, false, indent + 1, 0);
+            for (int i = parts.n - 1; i >= 0; i--) {
+                Buf flat = {0};
+                emit_operand(&flat, e, parts.v[i], true, -1, 0);
+                bool fits = e->op == OP_CONCAT && column(b) + 4 + (int)utf8_count(buf_str(&flat), flat.len) + (i ? 0 : tail) <= WIDTH;
+                buf_free(&flat);
+                if (!fits) {
+                    buf_putc(b, '\n');
+                    buf_indent(b, indent + 1);
+                } else {
+                    buf_putc(b, ' ');
+                }
+                buf_printf(b, "%s ", op_text[e->op]);
+                emit_operand(b, e, parts.v[i], true, indent + 1, i ? 0 : tail);
+            }
+            free(parts.v);
+            break;
+        }
         emit_operand(b, e, e->args[0], false, indent, 0);
         buf_printf(b, " %s ", op_text[e->op]);
         emit_operand(b, e, e->args[1], true, indent, tail);

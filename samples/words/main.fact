@@ -28,15 +28,8 @@ fn file_text(files: FileRead, name: Text) -> Result<Text, Text> {
 
 fn words(content: Text) -> List<Text> {
     var found: List<Text> = [];
-    var letters: List<Text> = [];
-    for c in text.chars(text.lower(content) ++ " ") {
-        let code: Int = text.code(c);
-        if (code >= 97 && code <= 122) || code > 191 || c == "'" {
-            set letters = list.push(letters, c);
-        } else if list.length(letters) > 0 {
-            set found = list.push(found, text.join(letters, ""));
-            set letters = [];
-        }
+    for m in regex.find_all("[a-z'À-􏿿]+", text.lower(content)) {
+        set found = list.push(found, list.at(m, 0));
     }
     return found;
 }

@@ -16,9 +16,8 @@ const example: Text = "AKIAIOSFODNN7EXAMPLE";
 
 fn site(page: Int, term: Text) -> Text {
     let encoded: Text = url.encode(term);
-    return "https://example.com/" ++ int.to_text(page) ++ "?q=" ++ encoded ++ "&s=" ++ url.encode(
-        term,
-    );
+    return "https://example.com/" ++ int.to_text(page) ++ "?q=" ++ encoded ++ "&s="
+        ++ url.encode(term);
 }
 
 fn item(name: Text) -> Text {
