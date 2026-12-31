@@ -11,6 +11,7 @@
 #include "foreign.h"
 #include "host.h"
 #include "json.h"
+#include "patterns.h"
 #include "parallel.h"
 #include "query.h"
 
@@ -271,6 +272,7 @@ void interp_reset(Interp *in) {
 
 void interp_free(Interp *in) {
     interp_reset(in);
+    patterns_free(in);
     free(in->stack);
     free(in->frames);
 }
@@ -345,6 +347,14 @@ static Value next_letter(Interp *in, Obj *t, size_t *at) {
 }
 
 Value native_letter(Interp *in, Value t, size_t *at) { return next_letter(in, t.u.o, at); }
+
+void text_add(Interp *in, Obj *o, const char *s, size_t n) {
+    obj_reserve(in, o, o->n + (int64_t)n + 1);
+    if (n) memcpy(o->u.s + o->n, s, n);
+    o->n += (int64_t)n;
+    o->u.s[o->n] = 0;
+    o->chars += utf8_count(s, n);
+}
 
 Value new_bytes(Interp *in, const char *s, size_t n) {
     Value v = text_take(in, s, n, 0);
@@ -613,7 +623,7 @@ void show_value(Buf *b, Value v, Type *t, size_t limit) { show(b, v, t, b->len +
 
 /* ---- pure builtins ---- */
 
-static NORETURN void bad_argument(Interp *in, const char *msg) {
+NORETURN void bad_argument(Interp *in, const char *msg) {
     raise_fault(in, "invalid_argument", NULL, 0, 0, "%s", msg);
 }
 
@@ -1144,6 +1154,22 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
         return r;
     }
     case B_OPTION_OR: return value_tag(a[0]) == 1 ? incref(variant_field(a[0], 0)) : taken(a, 1);
+    case B_RESULT_IS_OK: return v_bool(value_tag(a[0]) == 0);
+    case B_REGEX_MATCHES: return v_bool(pattern_matches(in, TXT(0), TXT(1)));
+    case B_REGEX_FIND: {
+        Value groups;
+        return pattern_find(in, TXT(0), TXT(1), &groups) ? v_some(in, groups) : v_tag(0);
+    }
+    case B_REGEX_FIND_ALL: return pattern_find_all(in, TXT(0), TXT(1));
+    case B_REGEX_REPLACE: return pattern_replace(in, TXT(0), TXT(1), TXT(2));
+    case B_DATE_FORMAT: return date_text(in, INT(0));
+    case B_DATE_PARSE: case B_DATE_FROM_PARTS: {
+        int64_t ms;
+        bool ok = e->builtin->id == B_DATE_PARSE ? date_of_text(TXT(0), &ms) : date_of_record(TXT(0), &ms);
+        return ok ? v_some(in, v_int(ms)) : v_tag(0);
+    }
+    case B_DATE_PARTS: return date_record(in, INT(0));
+    case B_DATE_WEEKDAY: return v_int(date_day(in, INT(0)));
     case B_RESULT_OR: return value_tag(a[0]) == 0 ? incref(variant_field(a[0], 0)) : taken(a, 1);
 
     case B_JSON_ENCODE: {

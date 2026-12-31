@@ -573,7 +573,8 @@ const char *method_hint(const char *name) {
     static const struct {
         const char *names, *hint;
     } hints[] = {
-        {" is_err is_ok is_some is_none ", "take the value apart with `match`, or compare it, as in `x == None`"},
+        {" is_err is_ok ", "use `result.is_ok(x)`, or take the value apart with `match`"},
+        {" is_some is_none ", "compare it, as in `x == None`, or take the value apart with `match`"},
         {" unwrap unwrap_or expect get_or_else ", "use `match`, `option.or(x, fallback)`, `result.or(x, fallback)`, or `let y: T = try x;`"},
         {" len length size count ", "use `text.length(x)`, `list.length(x)` or `map.length(x)`"},
         {" push append add ", "values do not change; write `set xs = list.push(xs, item);`"},

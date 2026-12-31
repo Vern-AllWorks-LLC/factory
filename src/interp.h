@@ -102,6 +102,7 @@ typedef struct {
     /* Without a seed, numbers come from the system, which cannot be predicted. */
     uint64_t pool[32];
     int pool_left;
+    struct Pattern *patterns; /* regular expressions that were used, the last one first */
     Obj *letters[128]; /* texts of one ASCII character, which are made once */
 } Interp;
 
@@ -111,6 +112,11 @@ typedef struct {
 
 void interp_init(Interp *in, Program *p, Host *host);
 void interp_free(Interp *in);
+
+/* For functions of the standard library that live elsewhere. */
+NORETURN void bad_argument(Interp *in, const char *msg);
+/* Add to the end of a text that nobody else has yet. */
+void text_add(Interp *in, Obj *o, const char *s, size_t n);
 /* Release every object, whether or not a fault left it referenced. */
 void interp_reset(Interp *in);
 

@@ -44,7 +44,7 @@ if [ "$PART" = language ]; then
 # --- the standard library, and every example
 run 0 stdlib-strict "$F" check --strict "$HERE/stdlib.fact"
 run 0 stdlib "$F" test "$HERE/stdlib.fact"
-for n in generics parallel proofs endings bytes values; do
+for n in generics parallel proofs endings bytes values library; do
     run 0 "$n-strict" "$F" check --strict "$HERE/$n.fact"
     run 0 "$n" "$F" test "$HERE/$n.fact"
 done
@@ -129,6 +129,12 @@ for w in 'foreign	price	{"sku":"bolt"}' 'result	{"Ok":100}' 'fault	bad_request' 
 awk -v dir="$T" '/^```factory$/{n++; on=1; next} /^```$/{on=0} on{print > (dir "/doc" n ".fact")}' "$HERE/../README.md" "$HERE/../docs/LANGUAGE.md" "$HERE/../docs/EMBEDDING.md"
 for d in doc*.fact; do run 0 "$d" "$F" check --strict "$d"; done
 
+printf 'fn f(p: Text) -> Bool { return regex.matches(p, "a"); } fn main(args: List<Text>, console: Console) -> Int { console.print(console, bool.to_text(f(list.at(args, 0)))); return 0; }' > pattern.fact
+run 0 pattern "$F" run pattern.fact -- '^(a+)+$'
+run 3 pattern-malformed "$F" run pattern.fact -- '(a'
+has pattern-malformed 'malformed at character 1: `(` is not closed'
+run 3 pattern-steps "$F" run pattern.fact --max-steps=2000 -- '((a{1000}){1000}){1000}'
+
 # --- habits from other languages: each gets an answer that says what to write
 habit() { printf '%s\n' "$2" > habit.fact; out=$("$F" check habit.fact 2>&1); has "habit $1" "$3"; }
 habit let-mut 'fn f() -> Int { let mut x: Int = 1; set x = 2; return x; }' 'declared with `var`'
@@ -136,8 +142,8 @@ habit arm-value 'fn f(r: Option<Int>) -> Bool { match r { Some(_) => true, None 
 habit arm-return 'fn f(r: Option<Int>) -> Bool { match r { Some(_) => return true, None => return false, } }' 'a branch is a block'
 habit match-text 'fn f(c: Text) -> Int { match c { "a" => { return 1; } } return 0; }' 'compare other values with `if'
 habit match-value 'fn f(r: Option<Int>) -> Int { return 1 + match r { Some(n) => n, None => 0 }; }' 'gives a value only right after'
-habit method 'fn g() -> Result<Int, Text> { return Ok(1); } fn f() -> Bool { return g().is_err(); }' 'take the value apart with `match`'
-habit method-local 'fn f(r: Result<Int, Text>) -> Bool { return r.is_err(); }' 'take the value apart with `match`'
+habit method 'fn g() -> Result<Int, Text> { return Ok(1); } fn f() -> Bool { return g().is_err(); }' 'use `result.is_ok(x)`'
+habit method-local 'fn f(r: Result<Int, Text>) -> Bool { return r.is_err(); }' 'use `result.is_ok(x)`'
 hasnt habit-method-local 'result.is_err'
 habit method-real 'fn f(xs: List<Int>) -> Int { return xs.length(); }' 'write `list.length(xs, ...)`'
 habit option-value 'fn f(o: Option<Int>) -> Int { return o.value; }' 'option.or(x, fallback)'

@@ -9,6 +9,7 @@
 #include "interp.h"
 #include "json.h"
 #include "query.h"
+#include "regex.h"
 #include "secure.h"
 
 /* ---- types ---- */
@@ -859,6 +860,15 @@ static Type *check_builtin(Checker *c, Expr *e, Builtin *b, Type *want) {
     Binds binds = {0};
     if (bad_count(c, e, full, b->nparams)) return type_open(b->result) ? T_ERR_ : b->result;
     Type *r = infer_call(c, e, full, b->param_names, b->params, b->result, want, &binds);
+    if (strcmp(b->ns, "regex") == 0 && e->nargs && e->args[0]->kind == E_TEXT) {
+        const char *error;
+        int at;
+        Regex *pattern = regex_new(e->args[0]->text, (size_t)e->args[0]->text_len, &error, &at);
+        if (!pattern)
+            diag(c->m, SEV_ERROR, "BAD_PATTERN", e->args[0]->start, e->args[0]->end, "the pattern is malformed at character %d: %s",
+                 (int)utf8_count(e->args[0]->text, (size_t)at) + 1, error);
+        regex_free(pattern);
+    }
     if (r->kind != TY_ERROR && (b->id == B_JSON_ENCODE || b->id == B_JSON_DECODE)) {
         Type *t = b->id == B_JSON_ENCODE ? e->args[0]->type : r->a;
         const char *why = t->kind == TY_ERROR ? NULL : json_unsupported(t);
