@@ -8,9 +8,8 @@ record Story {
 // The stories of a feed, in its order.
 fn stories(feed: Text) -> List<Story> {
     var found: List<Story> = [];
-    let pieces: List<Text> = text.split(feed, "<item>");
-    for i in int.range(1, list.length(pieces)) {
-        let item: Text = option.or(before(list.at(pieces, i), "</item>"), "");
+    for m in regex.find_all("<item>((?:.|\\n)*?)</item>", feed) {
+        let item: Text = list.at(m, 1);
         let title: Text = content(item, "title");
         if title != "" {
             set found = list.push(
@@ -24,58 +23,28 @@ fn stories(feed: Text) -> List<Story> {
 
 // The text of the first element with this name, or nothing.
 fn content(xml: Text, name: Text) -> Text {
-    match after(xml, "<" ++ name ++ ">") {
-        Some(rest) => {
-            let inside: Text = text.trim(option.or(before(rest, "</" ++ name ++ ">"), ""));
-            match after(inside, "<![CDATA[") {
-                Some(raw) => {
-                    return one_line(option.or(before(raw, "]]>"), raw));
-                }
-                None => {
-                    return one_line(html.unescape(inside));
-                }
-            }
-        }
-        None => {
-            return "";
-        }
-    }
+    let inside: Text = text.trim(
+        option.or(between(xml, "<" ++ name ++ ">", "</" ++ name ++ ">"), ""),
+    );
+    let raw: Option<Text> = between(inside, "<![CDATA[", "]]>");
+    return one_line(option.or(raw, html.unescape(inside)));
 }
 
-fn after(t: Text, mark: Text) -> Option<Text> {
-    match text.index_of(t, mark) {
-        Some(at) => {
-            return Some(text.slice(t, at + text.length(mark), text.length(t)));
-        }
-        None => {
-            return None;
-        }
-    }
-}
-
-fn before(t: Text, mark: Text) -> Option<Text> {
-    match text.index_of(t, mark) {
-        Some(at) => {
-            return Some(text.slice(t, 0, at));
-        }
-        None => {
-            return None;
-        }
-    }
+fn between(t: Text, open: Text, close: Text) -> Option<Text> {
+    let from: Int = match text.index_of(t, open) {
+        Some(at) => at + text.length(open),
+        None => { return None; }
+    };
+    let rest: Text = text.slice(t, from, text.length(t));
+    return match text.index_of(rest, close) {
+        Some(to) => Some(text.slice(rest, 0, to)),
+        None => None,
+    };
 }
 
 // Keep control characters out of the terminal, where they can do more than show.
 fn one_line(t: Text) -> Text {
-    var out: List<Text> = [];
-    for c in text.chars(t) {
-        let code: Int = text.code(c);
-        if code < 32 || (code >= 127 && code < 160) {
-            set out = list.push(out, " ");
-        } else {
-            set out = list.push(out, c);
-        }
-    }
-    return text.trim(text.join(out, ""));
+    return text.trim(regex.replace("[\u{0}-\u{1f}\u{7f}-]", t, " "));
 }
 
 test "stories of a made-up feed" {

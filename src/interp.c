@@ -11,6 +11,7 @@
 #include "foreign.h"
 #include "host.h"
 #include "json.h"
+#include "patterns.h"
 #include "parallel.h"
 #include "query.h"
 
@@ -213,6 +214,7 @@ bool interp_protect(Interp *in, void (*fn)(Interp *, void *), void *arg) {
     }
     in->handler = outer;
     if (!ok) {
+        memset(in->letters, 0, sizeof in->letters); /* some may be freed here */
         while (in->streams != streams) stream_abandon(in);
         while (in->objs != mark) {
             Obj *o = in->objs;
@@ -261,6 +263,7 @@ void interp_reset(Interp *in) {
         in->objs = o->next;
         obj_free_storage(o);
     }
+    memset(in->letters, 0, sizeof in->letters);
     in->mem = 0;
     in->steps = 0;
     in->sp = in->depth = 0;
@@ -269,6 +272,7 @@ void interp_reset(Interp *in) {
 
 void interp_free(Interp *in) {
     interp_reset(in);
+    patterns_free(in);
     free(in->stack);
     free(in->frames);
 }
@@ -328,6 +332,29 @@ static Value text_take(Interp *in, const char *s, size_t n, int64_t chars) {
 }
 
 Value new_text(Interp *in, const char *s, size_t n) { return text_take(in, s, n, utf8_count(s, n)); }
+
+/* The character at *at, as a text, and the place of the next one. */
+static Value next_letter(Interp *in, Obj *t, size_t *at) {
+    uint32_t cp;
+    const char *s = t->u.s + *at;
+    unsigned char c = (unsigned char)*s;
+    size_t k = c < 128 ? 1 : (size_t)utf8_decode((const unsigned char *)s, (size_t)t->n - *at, &cp);
+    *at += k;
+    if (c >= 128) return text_take(in, s, k, 1);
+    if (!in->letters[c]) in->letters[c] = text_take(in, s, 1, 1).u.o;
+    in->letters[c]->rc++;
+    return v_obj(in->letters[c]);
+}
+
+Value native_letter(Interp *in, Value t, size_t *at) { return next_letter(in, t.u.o, at); }
+
+void text_add(Interp *in, Obj *o, const char *s, size_t n) {
+    obj_reserve(in, o, o->n + (int64_t)n + 1);
+    if (n) memcpy(o->u.s + o->n, s, n);
+    o->n += (int64_t)n;
+    o->u.s[o->n] = 0;
+    o->chars += utf8_count(s, n);
+}
 
 Value new_bytes(Interp *in, const char *s, size_t n) {
     Value v = text_take(in, s, n, 0);
@@ -596,7 +623,7 @@ void show_value(Buf *b, Value v, Type *t, size_t limit) { show(b, v, t, b->len +
 
 /* ---- pure builtins ---- */
 
-static NORETURN void bad_argument(Interp *in, const char *msg) {
+NORETURN void bad_argument(Interp *in, const char *msg) {
     raise_fault(in, "invalid_argument", NULL, 0, 0, "%s", msg);
 }
 
@@ -913,12 +940,7 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
         Obj *t = TXT(0);
         Value r = new_list(in, t->chars);
         size_t off = 0;
-        for (int64_t i = 0; i < t->chars; i++) {
-            uint32_t cp;
-            int k = utf8_decode((unsigned char *)t->u.s + off, (size_t)t->n - off, &cp);
-            r.u.o->u.v[i] = text_take(in, t->u.s + off, (size_t)k, 1);
-            off += (size_t)k;
-        }
+        for (int64_t i = 0; i < t->chars; i++) r.u.o->u.v[i] = next_letter(in, t, &off);
         return r;
     }
     case B_TEXT_INDEX_OF: {
@@ -1132,6 +1154,22 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
         return r;
     }
     case B_OPTION_OR: return value_tag(a[0]) == 1 ? incref(variant_field(a[0], 0)) : taken(a, 1);
+    case B_RESULT_IS_OK: return v_bool(value_tag(a[0]) == 0);
+    case B_REGEX_MATCHES: return v_bool(pattern_matches(in, TXT(0), TXT(1)));
+    case B_REGEX_FIND: {
+        Value groups;
+        return pattern_find(in, TXT(0), TXT(1), &groups) ? v_some(in, groups) : v_tag(0);
+    }
+    case B_REGEX_FIND_ALL: return pattern_find_all(in, TXT(0), TXT(1));
+    case B_REGEX_REPLACE: return pattern_replace(in, TXT(0), TXT(1), TXT(2));
+    case B_DATE_FORMAT: return date_text(in, INT(0));
+    case B_DATE_PARSE: case B_DATE_FROM_PARTS: {
+        int64_t ms;
+        bool ok = e->builtin->id == B_DATE_PARSE ? date_of_text(TXT(0), &ms) : date_of_record(TXT(0), &ms);
+        return ok ? v_some(in, v_int(ms)) : v_tag(0);
+    }
+    case B_DATE_PARTS: return date_record(in, INT(0));
+    case B_DATE_WEEKDAY: return v_int(date_day(in, INT(0)));
     case B_RESULT_OR: return value_tag(a[0]) == 0 ? incref(variant_field(a[0], 0)) : taken(a, 1);
 
     case B_JSON_ENCODE: {
@@ -1600,10 +1638,14 @@ static void exec_parallel(Interp *in, Stmt *s) {
     decref(in, r);
 }
 
+bool native_is_text(Value v, const char *s, int64_t n) { return v.u.o->n == n && memcmp(v.u.o->u.s, s, (size_t)n) == 0; }
+
 static Flow exec_for(Interp *in, Stmt *s) {
     int id = s->e->kind == E_CALL && s->e->builtin ? (int)s->e->builtin->id : -1;
-    /* A range is counted, not built. The events of a stream are taken one by one. */
-    bool range = id == B_INT_RANGE;
+    /* A range is counted, not built, and characters are taken from their text.
+     * The events of a stream are taken one by one. */
+    bool range = id == B_INT_RANGE, letters = id == B_TEXT_CHARS;
+    size_t at = 0;
     Stream *stream = NULL;
     Value list = v_unit();
     int64_t i = 0, n = INT64_MAX;
@@ -1617,8 +1659,8 @@ static Flow exec_for(Interp *in, Stmt *s) {
         at_expr(in, s->e);
         stream = stream_open(in, s->e, a);
     } else {
-        list = eval(in, s->e);
-        n = list.u.o->n;
+        list = eval(in, letters ? s->e->args[0] : s->e);
+        n = letters ? list.u.o->chars : list.u.o->n;
     }
     Flow f = FLOW_NEXT;
     Value item;
@@ -1629,7 +1671,7 @@ static Flow exec_for(Interp *in, Stmt *s) {
         }
         charge(in, 1);
         check_invariants(in, s);
-        set_slot(in, s->slot, stream ? item : range ? v_int(i) : incref(list.u.o->u.v[i]));
+        set_slot(in, s->slot, stream ? item : range ? v_int(i) : letters ? next_letter(in, list.u.o, &at) : incref(list.u.o->u.v[i]));
         f = exec_block(in, &s->body);
         if (f == FLOW_BREAK || f == FLOW_RETURN) break;
     }
@@ -1655,6 +1697,8 @@ static Flow exec(Interp *in, Stmt *s) {
     switch (s->kind) {
     case S_LET:
     case S_VAR:
+        if (!s->e) return exec_block(in, &s->body);
+        /* fallthrough */
     case S_SET:
         if (!eval_rhs(in, s->e, &v)) return FLOW_RETURN;
         set_slot(in, s->slot, v);
@@ -1685,6 +1729,16 @@ static Flow exec(Interp *in, Stmt *s) {
     case S_PARALLEL: exec_parallel(in, s); return FLOW_NEXT;
     case S_MATCH: {
         v = eval(in, s->e);
+        if (s->e->type->kind == TY_TEXT || s->e->type->kind == TY_INT) {
+            Arm *hit = NULL;
+            for (int i = 0; i < s->arms.n && !hit; i++) {
+                Arm *a = s->arms.v[i];
+                if (a->other || (a->is->kind == E_INT ? v.u.i == a->is->ival : native_is_text(v, a->is->text, a->is->text_len))) hit = a;
+            }
+            decref(in, v);
+            if (!hit) raise_fault(in, "internal", cur_mod(in), s->start, s->end, "no branch matched");
+            return exec_block(in, &hit->body);
+        }
         int tag = value_tag(v);
         for (int i = 0; i < s->arms.n; i++) {
             Arm *a = s->arms.v[i];

@@ -1,11 +1,7 @@
 fn within(o: Option<Int>, n: Int) -> Bool {
     match o {
-        Some(i) => {
-            return i >= 0 && i < n;
-        }
-        None => {
-            return true;
-        }
+        Some(i) => { return i >= 0 && i < n; }
+        None => { return true; }
     }
 }
 
@@ -20,9 +16,7 @@ fn inside(xs: List<Int>, i: Int) -> Option<Int>
     requires list.length(xs) > 0
     ensures option.or(result, 0) >= 0 && option.or(result, 0) < list.length(xs)
 {
-    if i < 0 || i >= list.length(xs) {
-        return None;
-    }
+    if i < 0 || i >= list.length(xs) { return None; }
     return Some(i);
 }
 
@@ -30,12 +24,8 @@ fn kept(xs: List<Int>, i: Int) -> Int
     requires list.length(xs) > 0
 {
     match inside(xs, i) {
-        Some(at) => {
-            return list.at(xs, at);
-        }
-        None => {
-            return 0;
-        }
+        Some(at) => { return list.at(xs, at); }
+        None => { return 0; }
     }
 }
 

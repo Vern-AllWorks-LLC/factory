@@ -4,18 +4,48 @@ Factory is a small language for code that AI agents write and people audit.
 
 | System | File |
 | --- | --- |
-| Linux, glibc 2.28 or later | `factory-0.4.2-linux-x86_64.tar.gz`, `-arm64` |
-| macOS 11 or later | `factory-0.4.2-macos-arm64.tar.gz`, `-x86_64` |
-| Windows 10 1903 or later | `factory-0.4.2-windows-x86_64.zip`, `-arm64` |
-| Android 7 or later | `factory-0.4.2-android.tar.gz` for adb and Termux, `factory-0.4.2.aar` for apps (Android 8 or later) |
-| iOS 13 or later | `factory-0.4.2-ios.xcframework.zip` for apps |
-| Python 3.8 or later | `factory_lang-0.4.2-*.whl` |
-| Java 11 or later | `factory-java-0.4.2.jar` |
-| Node.js 18 or later | `factory-lang-0.4.2.tgz`, for `npm install` |
+| Linux, glibc 2.28 or later | `factory-0.5.0-linux-x86_64.tar.gz`, `-arm64` |
+| macOS 11 or later | `factory-0.5.0-macos-arm64.tar.gz`, `-x86_64` |
+| Windows 10 1903 or later | `factory-0.5.0-windows-x86_64.zip`, `-arm64` |
+| Android 7 or later | `factory-0.5.0-android.tar.gz` for adb and Termux, `factory-0.5.0.aar` for apps (Android 8 or later) |
+| iOS 13 or later | `factory-0.5.0-ios.xcframework.zip` for apps |
+| Python 3.8 or later | `factory_lang-0.5.0-*.whl` |
+| Java 11 or later | `factory-java-0.5.0.jar` |
+| Node.js 18 or later | `factory-lang-0.5.0.tgz`, for `npm install` |
 
 The archives have the `factory` program, the C library with headers, documentation, samples, and the interfaces for Bash, PowerShell and PHP. `SHA256SUMS` lists the checksums.
 
 The programs are not signed by Apple or Microsoft. On macOS, clear the download mark with `xattr -d com.apple.quarantine factory`. On Windows, choose "More info" and "Run anyway", or build from source.
+
+## New in 0.5.0
+
+**Shorter code**
+
+- `match` and `if` can give a value: `let n: Int = match o { Some(x) => x, None => 0 };`, also after `return` and `set`.
+- `match` works on `Text` and `Int`, with a last `_` for everything else.
+- The formatter puts short branches on one line, and breaks long conditions before `&&` and `||`. **Existing files have to be formatted once**, with `factory fmt . --write`. Until then, `check --strict` fails on their layout.
+
+**Whole projects**
+
+- `check`, `test`, `prove`, `fmt` and `fix` take a folder.
+- `factory rename`, `query refs` and `query impact` cover all files of the project.
+- `factory edit` refuses a change that breaks another file, and `factory edit --batch` changes several files at once, all or none. The MCP server has this as `edit_files`.
+
+**Library**
+
+- Regular expressions whose time only grows with the length of the text: `regex.matches`, `find`, `find_all` and `replace`. Patterns in the code are checked with the program.
+- Dates: `date.format`, `parse`, `parts`, `from_parts` and `weekday`.
+- `result.is_ok`.
+- `factory add URL` copies shared files into the project and tells what they may do. Nothing runs, and imports are pinned.
+
+**Faster and clearer**
+
+- Loops over the characters of a text no longer make a list. With this and regular expressions, the word count sample takes 128 ms instead of 318.
+- `factory fix` repairs `=> return x,`, a `match` that gives a value as the last line, and names that a loop or branch does not use.
+
+A program with a record of its own called `DateParts` has to rename it.
+
+The recorded results of the model tests, `evals/results.jsonl`, were missing from 0.4.2 and are now included.
 
 ## New in 0.4.2
 

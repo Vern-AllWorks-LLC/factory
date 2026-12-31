@@ -16,6 +16,7 @@
 #define CALL_SECONDS 120
 #define MAX_REQUEST ((size_t)16 << 20)
 
+/* `.` stands for all files, where that makes sense. */
 #define FILE_PROP "\"file\":{\"type\":\"string\",\"description\":\"Path of a .fact file, relative to the served folder\"}"
 #define TEXT_PROP(name, about) ",\"" name "\":{\"type\":\"string\",\"description\":\"" about "\"}"
 
@@ -32,11 +33,17 @@ static const struct {
     {"query", "Ask about the program: symbols, node ID, at LINE:COLUMN, refs NAME or impact NAME.",
      FILE_PROP TEXT_PROP("what", "symbols, node, at, refs or impact") TEXT_PROP("subject", "The id, position or name"),
      "\"file\",\"what\""},
-    {"edit", "Replace, delete or insert next to one node. The file changes only if the result has no errors, or fewer than before.",
+    {"edit", "Replace, delete or insert next to one node. The file changes only if the result has no errors, or fewer than before, and files that import it do not break.",
      FILE_PROP TEXT_PROP("node", "Node id, from a diagnostic or a query") TEXT_PROP("action", "with, before, after or delete")
      TEXT_PROP("text", "The new code, except for delete") TEXT_PROP("expect_hash", "Refuse if the node no longer has this hash"),
      "\"file\",\"node\",\"action\""},
-    {"rename", "Rename a declaration and its uses in the file.",
+    {"edit_files", "Several edits at once, in one or more files: all of them, or none. Use it when a change affects other files.",
+     "\"edits\":{\"type\":\"array\",\"description\":\"Applied in order\",\"items\":{\"type\":\"object\",\"properties\":{\"file\":{\"type\":\"string\"},"
+     "\"source\":{\"type\":\"string\",\"description\":\"The whole text of a new or replaced file\"},"
+     "\"node\":{\"type\":\"string\",\"description\":\"Otherwise, the node to edit, with one of with, before, after and delete\"},"
+     "\"with\":{\"type\":\"string\"},\"before\":{\"type\":\"string\"},\"after\":{\"type\":\"string\"},\"delete\":{\"type\":\"boolean\"},"
+     "\"expect_hash\":{\"type\":\"string\"}},\"required\":[\"file\"]}}", "\"edits\""},
+    {"rename", "Rename a declaration and its uses in all files of the project.",
      FILE_PROP TEXT_PROP("old", "Current name") TEXT_PROP("new", "New name"), "\"file\",\"old\",\"new\""},
     {"schema", "JSON Schema of the functions and types in the file.", FILE_PROP, "\"file\""},
     {"builtins", "The standard library: every function with its signature.", "", ""},
@@ -66,12 +73,22 @@ typedef VEC(char *) Words;
 static void word(Words *w, const char *s) { vec_push(*w, arena_strn(s, strlen(s))); }
 
 /* The command line for a tool call. Returns what is wrong with the request, or NULL. */
-static const char *build_call(const char *tool, Raw args, char **run_args, int nrun_args, Words *w) {
+static const char *build_call(const char *tool, Raw args, char **run_args, int nrun_args, Words *w, Raw *input) {
     word(w, os_self() ? os_self() : "factory");
     if (strcmp(tool, "builtins") == 0) return word(w, "builtins"), NULL;
+    if (strcmp(tool, "edit_files") == 0) {
+        if (!member(args, "edits", input)) return "`edits` is required";
+        word(w, "edit");
+        word(w, "--batch=-");
+        word(w, "--write");
+        return NULL;
+    }
     char *file = text_member(args, "file");
     if (!file) return "`file` is required";
-    if (!inside(file)) return "`file` must be an existing file inside the served folder";
+    static const char *const whole[] = {"check", "test", "prove", "fix", "format"};
+    bool all = false;
+    for (int i = 0; i < 5; i++) all |= strcmp(tool, whole[i]) == 0 && strcmp(file, ".") == 0;
+    if (!all && !inside(file)) return "`file` must be an existing file inside the served folder";
     word(w, strcmp(tool, "format") == 0 ? "fmt" : tool);
     word(w, file);
     if (strcmp(tool, "fix") == 0 || strcmp(tool, "format") == 0) {
@@ -176,13 +193,14 @@ static void answer(Buf *b, const char *method, Raw params, char **run_args, int 
         }
         Words w = {0};
         Buf out = {0};
-        const char *bad = build_call(name, args, run_args, nrun_args, &w);
+        Raw input = {"", 0};
+        const char *bad = build_call(name, args, run_args, nrun_args, &w, &input);
         int status = 2;
         if (bad) {
             buf_puts(&out, bad);
         } else {
             vec_push(w, NULL);
-            OsCommand c = {.argv = w.v, .input = "", .timeout_ms = CALL_SECONDS * 1000, .max_output = MAX_REQUEST * 4};
+            OsCommand c = {.argv = w.v, .input = input.s, .input_len = input.n, .timeout_ms = CALL_SECONDS * 1000, .max_output = MAX_REQUEST * 4};
             OsResult o = {0};
             const char *err = os_run(&c, &o);
             status = err ? -1 : o.status;

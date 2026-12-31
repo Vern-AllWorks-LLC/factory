@@ -33,7 +33,7 @@ OBJ := $(SRC:src/%.c=build/%.o)
 HDR := $(wildcard src/*.h)
 
 # What programs made with `factory build` are linked with.
-RUNTIME := $(filter-out build/main.o build/build.o build/lsp.o build/mcp.o build/prove.o build/verify.o build/cve.o,$(OBJ))
+RUNTIME := $(filter-out build/main.o build/build.o build/lsp.o build/mcp.o build/prove.o build/verify.o build/cve.o build/add.o,$(OBJ))
 NATIVE_HDR := $(addprefix src/,util.h os.h ast.h builtins.h interp.h host.h parallel.h native.h)
 EMBED += -DRUNTIME_FILE='"build/runtime.a"' -DHEADERS_FILE='"build/headers.h"'
 
@@ -58,7 +58,7 @@ build/runtime.a: $(RUNTIME)
 
 # The library for host programs: see src/factory.h.
 PIC ?= -fPIC -fvisibility=hidden
-LIB := $(filter-out build/main.o build/build.o build/lsp.o build/mcp.o build/launch.o build/native.o build/cve.o build/bridge.o,$(OBJ))
+LIB := $(filter-out build/main.o build/build.o build/lsp.o build/mcp.o build/launch.o build/native.o build/cve.o build/bridge.o build/add.o,$(OBJ))
 SO ?= so
 
 lib: build/libfactory.a build/libfactory.$(SO)

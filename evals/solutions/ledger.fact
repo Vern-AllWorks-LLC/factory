@@ -6,16 +6,12 @@ enum Entry {
 
 fn take(m: Map<Text, Int>, a: Text, n: Int) -> Result<Map<Text, Int>, Text> {
     let has: Int = option.or(map.get(m, a), 0);
-    if n <= 0 || has < n {
-        return Err("bad");
-    }
+    if n <= 0 || has < n { return Err("bad"); }
     return Ok(map.set(m, a, has - n));
 }
 
 fn give(m: Map<Text, Int>, a: Text, n: Int) -> Result<Map<Text, Int>, Text> {
-    if n <= 0 {
-        return Err("bad");
-    }
+    if n <= 0 { return Err("bad"); }
     return Ok(map.set(m, a, option.or(map.get(m, a), 0) + n));
 }
 
@@ -23,12 +19,8 @@ fn apply(balances: Map<Text, Int>, entries: List<Entry>) -> Result<Map<Text, Int
     var m: Map<Text, Int> = balances;
     for e in entries {
         match e {
-            Entry.Deposit(a, n) => {
-                set m = try give(m, a, n);
-            }
-            Entry.Withdraw(a, n) => {
-                set m = try take(m, a, n);
-            }
+            Entry.Deposit(a, n) => { set m = try give(m, a, n); }
+            Entry.Withdraw(a, n) => { set m = try take(m, a, n); }
             Entry.Transfer(a, b, n) => {
                 set m = try take(m, a, n);
                 set m = try give(m, b, n);

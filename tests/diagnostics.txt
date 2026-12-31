@@ -98,3 +98,5 @@ fn f(token: Text) -> Text { return "https://example.com/?token=" ++ token; }
 fn f(c: Console, password: Text) -> Unit { console.print(c, password); }
 === WEAK_PASSWORD_HASH
 fn f(password: Text) -> Text { return text.sha256(password); }
+=== BAD_PATTERN
+fn f(t: Text) -> Bool { return regex.matches("a(b", t); }

@@ -74,15 +74,16 @@ def source(language, sample):
     return len((HERE / language / names[language]).read_text("utf-8")), 0
 
 
-# The log of the session has the tokens and seconds of each batch of files. They
-# are divided among the programs of the batch by their length.
+# The log of the session has the tokens and seconds of each batch of files. From
+# the length that the files had then follows what a character took, and from that
+# what the programs as they are now would take.
 writing = json.loads((HERE / "writing.json").read_text("utf-8"))
 SHARED = {"cpp": ["http.hpp"], "java": ["Html.java"]}
 WRITTEN = {}
 for batch in writing["batches"]:
     pieces = {(l, s): source(l, s) for l in batch["languages"] for s in SAMPLES}
     shared = {l: sum(len((HERE / l / f).read_text("utf-8")) for f in SHARED.get(l, [])) for l in batch["languages"]}
-    length = sum(code + tests for code, tests in pieces.values()) + sum(shared.values())
+    length = batch["characters"]
     for language in batch["languages"]:
         code = sum(c for (l, _), (c, _) in pieces.items() if l == language) + shared[language]
         WRITTEN[language] = {"tokens": code / length * batch["output_tokens"], "seconds": code / length * batch["seconds"], "samples": {s: pieces[language, s][0] / length * batch["output_tokens"] for s in SAMPLES}}

@@ -1,6 +1,9 @@
 fn work(n: Int, clock: Clock, random: Random, console: Console) -> Int {
     clock.sleep_ms(clock, (8 - n % 8) * 3);
-    console.print(console, "task " ++ int.to_text(n) ++ " " ++ int.to_text(random.int(random, 0, 1000000)));
+    console.print(
+        console,
+        "task " ++ int.to_text(n) ++ " " ++ int.to_text(random.int(random, 0, 1000000)),
+    );
     return n * n;
 }
 
@@ -9,9 +12,7 @@ fn slow_failure(n: Int, clock: Clock) -> Int {
         clock.sleep_ms(clock, 60);
         return 10 / (n - 3);
     }
-    if n > 3 {
-        return list.at([1], n);
-    }
+    if n > 3 { return list.at([1], n); }
     return n;
 }
 

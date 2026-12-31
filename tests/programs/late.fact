@@ -7,14 +7,14 @@ fn work(n: Int, clock: Clock, console: Console) -> Int {
 
 fn spin(n: Int) -> Int {
     var i: Int = n;
-    while i >= 0 {
-        set i = i + 1 - 1;
-    }
+    while i >= 0 { set i = i + 1 - 1; }
     return i;
 }
 
 fn main(console: Console, clock: Clock) -> Int {
-    let xs: List<Option<Int>> = parallel within(clock, 400) work(n, clock, console) for n in [1, 9, 2, 8, 0];
+    let xs: List<Option<Int>> = parallel within(clock, 400) work(n, clock, console) for n in [
+        1, 9, 2, 8, 0,
+    ];
     console.print(console, json.encode(xs));
     parallel within(clock, 100) {
         let a: Option<Int> = work(0, clock, console);

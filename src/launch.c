@@ -78,6 +78,7 @@ int parse_options(Options *o, int argc, char **argv, const char *allowed) {
         bool ok = true;
         if (strcmp(name, "--node") == 0) o->node = val;
         else if (strcmp(name, "--with") == 0) o->with = val;
+        else if (strcmp(name, "--batch") == 0) o->batch = val;
         else if (strcmp(name, "--before") == 0) o->before = val;
         else if (strcmp(name, "--after") == 0) o->after = val;
         else if (strcmp(name, "--expect-hash") == 0) o->expect_hash = val;

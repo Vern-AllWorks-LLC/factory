@@ -6,19 +6,13 @@ fn parse_line(line: Text) -> Result<List<Text>, Text> {
         if state == 0 && c == "\"" {
             set state = 2;
         } else if state == 2 {
-            if c == "\"" {
-                set state = 3;
-            } else {
-                set field = field ++ c;
-            }
+            if c == "\"" { set state = 3; } else { set field = field ++ c; }
         } else if c == "," {
             set out = list.push(out, field);
             set field = "";
             set state = 0;
         } else if state == 3 {
-            if c != "\"" {
-                return Err("text after a quote");
-            }
+            if c != "\"" { return Err("text after a quote"); }
             set field = field ++ c;
             set state = 2;
         } else {
@@ -26,8 +20,6 @@ fn parse_line(line: Text) -> Result<List<Text>, Text> {
             set state = 1;
         }
     }
-    if state == 2 {
-        return Err("open quote");
-    }
+    if state == 2 { return Err("open quote"); }
     return Ok(list.push(out, field));
 }

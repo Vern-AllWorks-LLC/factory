@@ -1,0 +1,145 @@
+// `match` and `if` that give a value.
+enum Shape {
+    Dot,
+    Circle(radius: Int),
+    Box(w: Int, h: Int),
+}
+
+fn area(s: Shape) -> Int
+    ensures result >= 0
+{
+    return match s {
+        Shape.Dot => 0,
+        Shape.Circle(r) => int.max(r, 0),
+        Shape.Box(w, h) => int.max(int.min(w, 9), 0) * int.max(int.min(h, 9), 0),
+    };
+}
+
+fn half(n: Int) -> Result<Int, Text> {
+    return if n % 2 == 0 { Ok(n / 2) } else { Err("odd") };
+}
+
+// A branch can leave instead.
+fn twice(n: Int) -> Result<Int, Text> {
+    let h: Int = match half(n) { Ok(x) => x, Err(e) => { return Err(e ++ "!"); } };
+    var out: Int = 0;
+    set out = if h > 10 { h }
+    else if h > 5 { out + 5 }
+    else { try half(h) };
+    return Ok(out);
+}
+
+fn sizes(xs: List<Int>) -> List<Text> {
+    var out: List<Text> = [];
+    for x in xs {
+        let t: Text = if x > 9 { "big" }
+        else if x < 0 { continue; }
+        else { "small" };
+        if t == "none" { break; }
+        set out = list.push(out, t);
+    }
+    return out;
+}
+
+fn count(words: List<Text>) -> Map<Text, Int> {
+    var m: Map<Text, Int> = map.empty();
+    for w in words {
+        set m = match map.get(m, w) { Some(n) => map.set(m, w, n + 1), None => map.set(m, w, 1) };
+    }
+    return m;
+}
+
+fn pick<T>(o: Option<T>, xs: List<T>) -> Option<T> {
+    return match o { Some(_) => o, None => if_first(xs) };
+}
+
+fn if_first<T>(xs: List<T>) -> Option<T> {
+    return if list.length(xs) == 0 { None } else { Some(list.at(xs, 0)) };
+}
+
+// Proved: factory prove follows each branch.
+fn clamp(n: Int, low: Int, high: Int) -> Int
+    requires low <= high
+    ensures result >= low && result <= high
+{
+    let up: Int = if n < low { low } else { n };
+    return if up > high { high } else { up };
+}
+
+fn safe_at(xs: List<Int>, i: Option<Int>) -> Int {
+    let at: Int = match i { Some(n) => n, None => 0 };
+    let ok: Int = if at >= 0 && at < list.length(xs) { at } else { return -1; };
+    return list.at(xs, ok);
+}
+
+fn name(n: Int) -> Text {
+    var _: Int = 0;
+    let _: Int = if n > 0 { 1 } else { 2 };
+    // Before the statement.
+    // At the end.
+    return match int.parse(int.to_text(n)) {
+        // Before the first.
+        // After the first.
+        Some(m) => int.to_text(m),
+        // Before the second.
+        None => "never",
+    };
+}
+
+fn digit(c: Text) -> Int {
+    return match c { "I" => 1, "V" => 5, "\"é" => -7, _ => 0 };
+}
+
+fn steps(n: Int) -> Text {
+    var out: Text = "";
+    match n {
+        0 => { return "none"; }
+        -3 => { set out = "minus"; }
+        // Not `_ => {}`, which would say nothing.
+        _ => { set out = int.to_text(n); }
+    }
+    return out ++ "!";
+}
+
+fn bounded(n: Int) -> Int
+    ensures result > 0
+{
+    return match n { 0 => 1, -1 => 2, _ => if_positive(n) };
+}
+
+fn if_positive(n: Int) -> Int
+    requires n != 0
+    ensures result > 0
+{
+    return if n > 0 { n } else { 1 };
+}
+
+fn changed(t: Text) -> Text {
+    var s: Text = t;
+    match s {
+        "a" => { set s = "b"; }
+        "b" => { set s = "a"; }
+        _ => {}
+    }
+    return s;
+}
+
+test "values" {
+    expect area(Shape.Box(w: 2, h: 3)) == 6;
+    expect area(Shape.Circle(radius: 1)) == 1;
+    expect [twice(3), twice(40), twice(14), twice(8), twice(6)] == [
+        Err("odd!"), Ok(20), Ok(5), Ok(2), Err("odd"),
+    ];
+    expect sizes([1, 20, -4]) == ["small", "big"];
+    expect count(["a", "b", "a"]) == map.set(map.set(map.empty(), "a", 2), "b", 1);
+    expect pick(None, [4, 5]) == Some(4);
+    expect pick(Some("x"), []) == Some("x");
+    expect [
+        safe_at([7, 8], Some(1)), safe_at([7, 8], None), safe_at([], None), safe_at([7], Some(-1)),
+    ] == [8, 7, -1, -1];
+    expect name(-12) == "-12";
+    expect [digit("I"), digit("V"), digit("\"é"), digit(""), digit("i")] == [1, 5, -7, 0, 0];
+    expect [steps(0), steps(-3), steps(3)] == ["none", "minus!", "3!"];
+    expect [bounded(0), bounded(-1), bounded(-9), bounded(4)] == [1, 2, 1, 4];
+    expect [changed("a"), changed("b"), changed("c")] == ["b", "a", "c"];
+}

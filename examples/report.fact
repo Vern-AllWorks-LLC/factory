@@ -18,14 +18,13 @@ fn main(args: List<Text>, console: Console, files: FileRead) -> Int {
 fn load(files: FileRead, path: Text) -> Result<orders.Order, Text> {
     let text: Text = try file.read(files, path);
     let order: orders.Order = try json.decode(text);
-    if !orders.all_priced(order.items) {
-        return Err("an item has a price out of range");
-    }
+    if !orders.all_priced(order.items) { return Err("an item has a price out of range"); }
     return Ok(order);
 }
 
 fn summary(order: orders.Order) -> Text {
     let id: Text = int.to_text(order.id);
     let cents: Text = int.to_text(orders.total(order));
-    return "order " ++ id ++ " is " ++ orders.describe(order.status) ++ ", total " ++ cents ++ " cents";
+    return "order " ++ id ++ " is " ++ orders.describe(order.status) ++ ", total " ++ cents
+        ++ " cents";
 }

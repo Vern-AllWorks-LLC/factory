@@ -19,9 +19,7 @@ fn biggest(xs: List<Int>) -> Int
     ensures list.contains(xs, result)
 {
     var best: Int = 0;
-    for x in xs {
-        set best = int.max(best, x);
-    }
+    for x in xs { set best = int.max(best, x); }
     return best;
 }
 ```
@@ -81,7 +79,7 @@ make install PREFIX=$HOME/.local
 
 | Command | Purpose |
 | --- | --- |
-| `factory check FILE [--json] [--strict]` | Types, effects, control flow and holes |
+| `factory check FILE [--json] [--strict]` | Types, effects, control flow, holes and vulnerabilities |
 | `factory fix FILE [--write]` | Apply the fixes marked `machine` |
 | `factory fmt FILE [--write]` | Canonical form |
 | `factory test FILE [--json]` | Tests, properties and contract search |
@@ -92,13 +90,15 @@ make install PREFIX=$HOME/.local
 | `factory call FILE FUNCTION [ARGUMENTS]` | Call one function, with JSON in and out |
 | `factory query FILE ...` | Symbols, node types, references, impact |
 | `factory edit FILE --node ID --with TEXT` | Replace one node; refused unless the result checks or has fewer errors |
-| `factory rename FILE OLD NEW` | Rename a declaration and its uses in the file |
+| `factory edit --batch EDITS` | Several changes at once, in any files: all or none |
+| `factory rename FILE OLD NEW` | Rename a declaration and its uses in all files of the project |
+| `factory add URL [--write]` | Copy a shared file into the project, and tell what it may do |
 | `factory hash FILE` | Content hashes that ignore layout and comments |
 | `factory schema FILE [NAME]` | JSON Schema for functions and types |
 | `factory mcp [GRANT...]` | Serve these commands to an agent over MCP |
 | `factory lsp` | Serve an editor: diagnostics, hover, navigation, rename, fixes, completion |
 
-`factory help` lists every option, `factory builtins` the standard library, and `factory explain CODE` any diagnostic.
+`check`, `test`, `prove`, `fmt` and `fix` also take a folder. `factory help` lists every option, `factory builtins` the standard library, and `factory explain CODE` any diagnostic.
 
 A program gets nothing it was not granted:
 
@@ -187,7 +187,7 @@ The program needs neither Factory nor a compiler to run. Its grants are fixed wh
 
 ## Status
 
-Version 0.4.2. The language may still change. A passing search for counterexamples is evidence, not a guarantee. `factory prove` covers every input and shows that the code finishes, as set out in [docs/DESIGN.md](docs/DESIGN.md#what-a-proof-means). It often answers "unknown". The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
+Version 0.5.0. The language may still change. A passing search for counterexamples is evidence, not a guarantee. `factory prove` covers every input and shows that the code finishes, as set out in [docs/DESIGN.md](docs/DESIGN.md#what-a-proof-means). It often answers "unknown". The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
 
 ## Authors
 

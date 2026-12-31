@@ -12,9 +12,7 @@ fn main(args: List<Text>, console: Console, net: Net) -> Int {
     }
     match report(net, place) {
         Ok(lines) => {
-            for line in lines {
-                console.print(console, line);
-            }
+            for line in lines { console.print(console, line); }
             return 0;
         }
         Err(problem) => {
@@ -30,9 +28,7 @@ fn report(net: Net, place: Text) -> Result<List<Text>, Text> {
     let weather: Text = try get(net, forecast.forecast_url(spot, days));
     let ahead: List<forecast.Day> = try forecast.read_days(weather);
     var lines: List<Text> = [forecast.title(spot)];
-    for day in ahead {
-        set lines = list.push(lines, forecast.line(day));
-    }
+    for day in ahead { set lines = list.push(lines, forecast.line(day)); }
     return Ok(lines);
 }
 

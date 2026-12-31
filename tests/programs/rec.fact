@@ -1,5 +1,8 @@
 fn main(args: List<Text>, console: Console, clock: Clock, random: Random, files: FileWrite) -> Int {
-    console.print(console, int.to_text(clock.now_ms(clock)) ++ int.to_text(random.int(random, 0, 1000000000)));
+    console.print(
+        console,
+        int.to_text(clock.now_ms(clock)) ++ int.to_text(random.int(random, 0, 1000000000)),
+    );
     let w: Result<Unit, Text> = file.write(files, "made.txt", list.at(args, 0));
     console.print(console, json.encode(w));
     return 5;

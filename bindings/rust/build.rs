@@ -4,8 +4,8 @@
 use std::{env, path::PathBuf, process::Command};
 
 const FILES: &[&str] = &[
-    "api", "cache", "check", "clone", "diag", "fmt", "host", "interp", "json", "net", "net_win", "os_posix", "os_win", "parallel", "parse",
-    "prove", "query", "secure", "testgen", "util", "verify",
+    "api", "cache", "check", "clone", "dates", "diag", "fmt", "host", "interp", "json", "net", "net_win", "os_posix", "os_win", "parallel", "parse",
+    "patterns", "project", "prove", "query", "regex", "secure", "testgen", "util", "verify",
 ];
 
 fn run(command: &mut Command) {

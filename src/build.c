@@ -432,6 +432,14 @@ static void gen_for(Gen *g, Stmt *s) {
         line(g, "for (int64_t i%d = %s;; i%d++) {", id, from, id);
         line(g, "if (i%d >= n%d) {", id, id);
         value = S("i%d", id);
+    } else if (which == B_TEXT_CHARS) {
+        list = hidden(g);
+        const char *t = gen(g, s->e->args[0]);
+        line(g, "%s = %s;", list, t);
+        line(g, "size_t at%d = 0;", id);
+        line(g, "for (int64_t i%d = 0;; i%d++) {", id, id);
+        line(g, "if (i%d >= %s.u.o->chars) {", id, list);
+        value = S("native_letter(in, %s, &at%d)", list, id);
     } else {
         list = hidden(g);
         const char *xs = gen(g, s->e);
@@ -459,10 +467,34 @@ static void gen_for(Gen *g, Stmt *s) {
     }
 }
 
+static void c_string(Buf *b, const char *s, size_t n);
+
 static void gen_match(Gen *g, Stmt *s) {
     bool owned;
     Type *t = s->e->type;
     const char *v = peek(g, s->e, &owned);
+    if (t->kind == TY_TEXT || t->kind == TY_INT) {
+        /* Which branch it is, before one of them changes what was looked at. */
+        int id = g->temps++;
+        line(g, "int which%d = %d;", id, s->arms.n - 1);
+        for (int i = 0; i < s->arms.n; i++) {
+            Expr *is = s->arms.v[i]->is;
+            if (!is) continue;
+            Buf literal = {0};
+            if (is->kind == E_TEXT) c_string(&literal, is->text, (size_t)is->text_len);
+            const char *test = is->kind == E_TEXT ? S("native_is_text(%s, %s, %d)", v, buf_str(&literal), is->text_len) : S("%s == %s", v, gen(g, is));
+            buf_free(&literal);
+            line(g, "%sif (%s) which%d = %d;", i ? "else " : "", test, id, i);
+        }
+        if (owned) drop(g, v, t);
+        for (int i = 0; i < s->arms.n; i++) {
+            if (i + 1 < s->arms.n) line(g, "%sif (which%d == %d) {", i ? "else " : "", id, i);
+            else line(g, i ? "else {" : "{");
+            gen_block(g, &s->arms.v[i]->body);
+            line(g, "}");
+        }
+        return;
+    }
     /* An arm may change the variable that was looked at, but only after its
      * names are bound. */
     if (!owned) v = temp(g, "Value", v);
@@ -518,13 +550,17 @@ static void gen_stmt(Gen *g, Stmt *s) {
     line(g, "N_STEP(in, 1);");
     switch (s->kind) {
     case S_LET: case S_VAR: {
+        if (!s->e) {
+            gen_block(g, &s->body);
+            break;
+        }
         const char *v = gen_rhs(g, s->e);
         set_local(g, s->slot, v, s->te->type);
         break;
     }
     case S_SET: {
         const char *v = gen_rhs(g, s->e);
-        set_local(g, s->slot, v, g->slots[s->slot]);
+        set_local(g, s->slot, v, s->slot < 0 ? s->e->type : g->slots[s->slot]);
         break;
     }
     case S_EXPR: {

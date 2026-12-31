@@ -10,3 +10,4 @@ __pycache__/
 /bindings/python/build/
 /benchmarks/rust/target/
 /benchmarks/typescript/node_modules/
+!/evals/results.jsonl

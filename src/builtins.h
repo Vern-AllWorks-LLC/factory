@@ -47,6 +47,15 @@
     PURE(URL_DECODE, "url.decode(t: Text) -> Option<Text>", "Undo percent-encoding; None if malformed.") \
     PURE(HTML_ESCAPE, "html.escape(t: Text) -> Text", "Make a text safe inside HTML and quoted attributes.") \
     PURE(HTML_UNESCAPE, "html.unescape(t: Text) -> Text", "Turn named and numeric character references of basic HTML into characters.") \
+    PURE(REGEX_MATCHES, "regex.matches(pattern: Text, t: Text) -> Bool", "Whether the pattern occurs in t; ^ and $ stand for its ends.") \
+    PURE(REGEX_FIND, "regex.find(pattern: Text, t: Text) -> Option<List<Text>>", "The first match: its text, then that of each group, which is empty if the group took no part.") \
+    PURE(REGEX_FIND_ALL, "regex.find_all(pattern: Text, t: Text) -> List<List<Text>>", "All matches that do not overlap, each as in regex.find.") \
+    PURE(REGEX_REPLACE, "regex.replace(pattern: Text, t: Text, new: Text) -> Text", "Replace every match. In new, $1 to $9 are the groups, $0 is the match, and $$ is a dollar sign.") \
+    PURE(DATE_FORMAT, "date.format(ms: Int) -> Text", "ISO 8601 in UTC, such as 2026-12-31T23:59:59Z; ms counts from 1970, as clock.now_ms does. Years 1 to 9999.") \
+    PURE(DATE_PARSE, "date.parse(t: Text) -> Option<Int>", "Milliseconds of 2026-12-31 or 2026-12-31T23:59:59.123+01:00, in UTC if no zone is given.") \
+    PURE(DATE_PARTS, "date.parts(ms: Int) -> DateParts", "Year, month, day and time in UTC. Years 1 to 9999.") \
+    PURE(DATE_FROM_PARTS, "date.from_parts(parts: DateParts) -> Option<Int>", "Milliseconds of a date in UTC; None if there is no such date.") \
+    PURE(DATE_WEEKDAY, "date.weekday(ms: Int) -> Int", "1 for Monday to 7 for Sunday, in UTC. Years 1 to 9999.") \
     PURE(TEXT_SHA256, "text.sha256(t: Text) -> Text", "SHA-256 of the UTF-8 bytes, in hex.")       \
     PURE(BYTES_FROM_TEXT, "bytes.from_text(t: Text) -> Bytes", "The UTF-8 bytes of a text.")       \
     PURE(BYTES_TO_TEXT, "bytes.to_text(b: Bytes) -> Option<Text>", "The text, or None if the bytes are not UTF-8.") \
@@ -77,6 +86,7 @@
     PURE(MAP_REMOVE, "map.remove(m: Map<K, V>, key: K) -> Map<K, V>", "The map without the key.")  \
     PURE(MAP_KEYS, "map.keys(m: Map<K, V>) -> List<K>", "Keys in ascending order.")                \
     PURE(OPTION_OR, "option.or(o: Option<T>, fallback: T) -> T", "The value inside Some, or the fallback.") \
+    PURE(RESULT_IS_OK, "result.is_ok(r: Result<T, E>) -> Bool", "Whether it is Ok.")                \
     PURE(RESULT_OR, "result.or(r: Result<T, E>, fallback: T) -> T", "The value inside Ok, or the fallback.") \
     PURE(JSON_ENCODE, "json.encode(value: T) -> Text", "Canonical JSON for any serializable type.") \
     PURE(JSON_DECODE, "json.decode(t: Text) -> Result<T, Text>", "Parse and validate JSON against the expected type.") \
@@ -127,6 +137,16 @@ Builtin *builtin_table(void);
     "    exit_code: Int,\n"               \
     "    stdout: Text,\n"                 \
     "    stderr: Text,\n"                 \
+    "}\n"                              \
+    "\n"                               \
+    "record DateParts {\n"             \
+    "    year: Int,\n"                 \
+    "    month: Int,\n"                \
+    "    day: Int,\n"                  \
+    "    hour: Int,\n"                 \
+    "    minute: Int,\n"               \
+    "    second: Int,\n"               \
+    "    millisecond: Int,\n"          \
     "}\n"                              \
     "\n"                               \
     "record HttpRequest {\n"           \

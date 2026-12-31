@@ -36,9 +36,7 @@ fn average(a: Percent, b: Percent) -> Percent {
 fn half(n: Int) -> Result<Int, Text>
     ensures result != Ok(1) || n == 2
 {
-    if n % 2 != 0 {
-        return Err("odd");
-    }
+    if n % 2 != 0 { return Err("odd"); }
     return Ok(n / 2);
 }
 

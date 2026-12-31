@@ -11,7 +11,7 @@ rm -rf "dist/$name" dist/aar
 mkdir -p "dist/$name/include" dist/aar/classes
 files=
 for f in src/*.c; do
-    case $f in */main.c | */build.c | */embed.c | */lsp.c | */mcp.c | */launch.c | */native.c | */cve.c | */bridge.c) ;; *) files="$files $f" ;; esac
+    case $f in */main.c | */build.c | */embed.c | */lsp.c | */mcp.c | */launch.c | */native.c | */cve.c | */bridge.c | */add.c) ;; *) files="$files $f" ;; esac
 done
 flags="-std=c11 -D_XOPEN_SOURCE=700 -O2 -Wall -Wextra -Wl,-z,max-page-size=16384"
 for abi in arm64-v8a x86_64; do

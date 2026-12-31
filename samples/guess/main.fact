@@ -16,12 +16,8 @@ fn main(console: Console, random: Random) -> Int {
                     Some(guess) => {
                         set tries = tries + 1;
                         match judge(secret_number, guess) {
-                            Answer.Low => {
-                                console.print(console, "Too low.");
-                            }
-                            Answer.High => {
-                                console.print(console, "Too high.");
-                            }
+                            Answer.Low => { console.print(console, "Too low."); }
+                            Answer.High => { console.print(console, "Too high."); }
                             Answer.Right => {
                                 console.print(
                                     console,
@@ -31,14 +27,10 @@ fn main(console: Console, random: Random) -> Int {
                             }
                         }
                     }
-                    None => {
-                        console.print(console, "That is not a number.");
-                    }
+                    None => { console.print(console, "That is not a number."); }
                 }
             }
-            None => {
-                return 1;
-            }
+            None => { return 1; }
         }
     }
     console.print(console, "It was " ++ int.to_text(secret_number) ++ ".");
@@ -48,12 +40,8 @@ fn main(console: Console, random: Random) -> Int {
 fn judge(right: Int, guess: Int) -> Answer
     ensures (result == Answer.Right) == (guess == right)
 {
-    if guess < right {
-        return Answer.Low;
-    }
-    if guess > right {
-        return Answer.High;
-    }
+    if guess < right { return Answer.Low; }
+    if guess > right { return Answer.High; }
     return Answer.Right;
 }
 

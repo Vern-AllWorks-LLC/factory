@@ -560,7 +560,7 @@ static Expr *parse_primary(Parser *p) {
             bail(p);
         }
         diag(p->m, SEV_ERROR, "SYNTAX", t->start, t->end,
-             "%s is a statement, not an expression; declare a `var` before it, and `set` that in each branch", describe(p, t));
+             "%s gives a value only right after `return` or the `=` of `let`, `var` and `set`; `let` its value first", describe(p, t));
         bail(p);
     default: fail(p, "an expression");
     }
@@ -573,7 +573,8 @@ const char *method_hint(const char *name) {
     static const struct {
         const char *names, *hint;
     } hints[] = {
-        {" is_err is_ok is_some is_none ", "take the value apart with `match`, or compare it, as in `x == None`"},
+        {" is_err is_ok ", "use `result.is_ok(x)`, or take the value apart with `match`"},
+        {" is_some is_none ", "compare it, as in `x == None`, or take the value apart with `match`"},
         {" unwrap unwrap_or expect get_or_else ", "use `match`, `option.or(x, fallback)`, `result.or(x, fallback)`, or `let y: T = try x;`"},
         {" len length size count ", "use `text.length(x)`, `list.length(x)` or `map.length(x)`"},
         {" push append add ", "values do not change; write `set xs = list.push(xs, item);`"},
@@ -776,22 +777,22 @@ static void need_ident(Parser *p, Stmt *s) {
     s->name_end = t->end;
 }
 
-static Arm *parse_arm(Parser *p) {
-    Arm *a = arena(sizeof *a);
-    take_leading(p, &a->comments);
-    a->start = cur(p)->start;
-    if (at(p, T_LOWER) && strcmp(cur(p)->text, "_") == 0) {
-        diag(p->m, SEV_ERROR, "SYNTAX", cur(p)->start, cur(p)->end,
-             "there is no catch-all arm; write one arm for every variant");
-        bail(p);
-    }
+static void parse_value(Parser *p, Stmt *host, Block *b);
+static Stmt *parse_choice(Parser *p, Stmt *host, Stmt *s);
+static void parse_match(Parser *p, Stmt *s, Stmt *host);
+static Stmt *parse_simple(Parser *p);
+
+static Expr *parse_primary(Parser *p);
+
+/* `Some(x)` or `Shape.Circle(radius)` */
+static void parse_variant(Parser *p, Arm *a) {
     if (at(p, T_LOWER) && peek(p, 1)->kind == T_DOT) {
         a->mod = advance(p)->text;
         advance(p);
     }
-    if (at(p, T_TEXT) || at(p, T_INT) || at(p, T_FLOAT) || at(p, T_MINUS) || at(p, T_TRUE) || at(p, T_FALSE)) {
+    if (at(p, T_FLOAT) || at(p, T_MINUS) || at(p, T_TRUE) || at(p, T_FALSE)) {
         diag(p->m, SEV_ERROR, "SYNTAX", cur(p)->start, cur(p)->end,
-             "`match` is for enums, `Option` and `Result`; compare other values with `if x == ... { } else if x == ... { }`");
+             "`match` is for enums, `Option`, `Result`, `Text` and `Int`; use `if` for other values");
         bail(p);
     }
     if (!at(p, T_UPPER)) fail(p, "a variant pattern such as `Some(x)` or `Shape.Circle(radius)`");
@@ -805,20 +806,64 @@ static Arm *parse_arm(Parser *p) {
     }
     if (accept(p, T_LPAREN)) {
         VEC(const char *) binds = {0};
+        VEC(int) places = {0};
         while (!at(p, T_RPAREN)) {
+            keep_push(places, cur(p)->start);
             keep_push(binds, need(p, T_LOWER, "a name or `_` for each field")->text);
             if (!accept(p, T_COMMA)) break;
         }
         need(p, T_RPAREN, "`,` or `)`");
         a->binds = binds.v;
+        a->bind_at = places.v;
         a->nbinds = binds.n;
         a->slots = arena(((size_t)binds.n + 1) * sizeof *a->slots);
     }
+}
+
+/* One branch, which is number `index`. */
+static Arm *parse_arm(Parser *p, Stmt *host, int index) {
+    Arm *a = arena(sizeof *a);
+    take_leading(p, &a->comments);
+    a->start = a->name_start = cur(p)->start;
+    bool minus = at(p, T_MINUS) && peek(p, 1)->kind == T_INT;
+    if (at_word(p, "_")) {
+        a->other = true;
+        a->variant = "other";
+        advance(p);
+    } else if (at(p, T_TEXT) || at(p, T_INT) || minus) {
+        /* A text or number. The checker knows whether that is what is matched. */
+        if (minus) advance(p);
+        a->is = parse_primary(p);
+        a->is->start = a->start;
+        if (minus) a->is->ival = -a->is->ival;
+        a->variant = arena_printf("is%d", index);
+    } else {
+        parse_variant(p, a);
+    }
+    if (a->is || a->other) a->name_end = prev(p)->end;
     a->end = prev(p)->end;
     need(p, T_FATARROW, "`=>`");
+    if (host) {
+        parse_value(p, host, &a->body);
+        if (!accept(p, T_COMMA) && !at(p, T_RBRACE) && prev(p)->kind != T_RBRACE) fail(p, "`,` or `}`");
+        take_trailing(p, &a->comments);
+        return a;
+    }
+    if ((cur(p)->kind >= T_RETURN && cur(p)->kind <= T_CONTINUE) || at_word(p, "set")) {
+        /* `=> return x,` can only mean one thing. */
+        int start = cur(p)->start;
+        a->body.start = start;
+        keep_push(a->body, parse_simple(p));
+        int end = a->body.end = prev(p)->end;
+        bool ended = accept(p, T_SEMI) || accept(p, T_COMMA);
+        Diag *d = diag(p->m, SEV_ERROR, "SYNTAX", start, end, "a branch is a block of statements, also when it is short: `=> { return x; }`");
+        diag_fix(d, FIX_MACHINE, start, ended ? prev(p)->end : end, arena_printf("{ %.*s; }", end - start, p->m->src + start), "put it in braces");
+        accept(p, T_COMMA);
+        return a;
+    }
     if (!at(p, T_LBRACE) && !at(p, T_BAD)) {
         diag(p->m, SEV_ERROR, "SYNTAX", cur(p)->start, cur(p)->end,
-             "a branch is a block of statements, also when it is short: `=> { return x; }` or `=> { set y = x; }`");
+             "this `match` is a statement, so a branch is a block; for a value, write `return match x { ... };` or `let y: T = match x { ... };`");
         bail(p);
     }
     parse_block(p, &a->body);
@@ -849,10 +894,85 @@ static void parse_measure(Parser *p, Measure *out) {
     } while (accept(p, T_COMMA));
 }
 
-static void parse_if(Parser *p, Stmt *s) {
+/* The value of one branch: `x`, or a block that leaves instead of giving one.
+ * `host` is the statement that wants it. */
+static void parse_value(Parser *p, Stmt *host, Block *b) {
+    bool braces = at(p, T_LBRACE);
+    Tok next = peek(p, 1)->kind;
+    bool word = peek(p, 1)->kind == T_LOWER && strcmp(peek(p, 1)->text, "set") == 0 && peek(p, 2)->kind == T_LOWER;
+    if (braces && (word || next == T_RBRACE || (next >= T_LET && next <= T_IF) || (next >= T_WHILE && next <= T_CONTINUE && next != T_IN) || next == T_PARALLEL)) {
+        parse_block(p, b);
+        return;
+    }
+    if (braces) advance(p);
+    b->start = cur(p)->start;
+    Stmt *leaf = arena(sizeof *leaf);
+    take_leading(p, &leaf->comments);
+    leaf->start = cur(p)->start;
+    leaf->kind = host->kind == S_RETURN ? S_RETURN : S_SET;
+    leaf->as_value = true;
+    leaf->name = host->name;
+    leaf->name_start = host->name_start;
+    leaf->name_end = host->name_end;
+    if (at(p, T_IF) || at(p, T_MATCH)) {
+        diag(p->m, SEV_ERROR, "SYNTAX", cur(p)->start, cur(p)->end,
+             "%s inside a branch that gives a value is too much for one statement; move it to a function, or `let` its value first", describe(p, cur(p)));
+        bail(p);
+    }
+    leaf->e = host->kind == S_RETURN ? parse_expr(p) : parse_rhs(p);
+    leaf->end = b->end = prev(p)->end;
+    keep_push(*b, leaf);
+    if (!braces) return;
+    if (at(p, T_SEMI)) {
+        Diag *d = diag(p->m, SEV_ERROR, "SYNTAX", cur(p)->start, cur(p)->end, "a branch that gives a value has no `;`");
+        diag_fix(d, FIX_MACHINE, cur(p)->start, cur(p)->end, "", "remove it");
+        advance(p);
+    }
+    take_leading(p, &b->tail);
+    need(p, T_RBRACE, "`}`, since a branch gives one value,");
+}
+
+static void parse_match(Parser *p, Stmt *s, Stmt *host);
+static void parse_if(Parser *p, Stmt *s, Stmt *host);
+
+/* `if` or `match` where a value is wanted, as the statement that it stands for. */
+static Stmt *parse_choice(Parser *p, Stmt *host, Stmt *s) {
+    s->start = s->start ? s->start : cur(p)->start;
+    if (advance(p)->kind == T_IF) parse_if(p, s, host);
+    else parse_match(p, s, host);
+    s->as_value = true;
+    s->end = prev(p)->end;
+    return s;
+}
+
+static void parse_match(Parser *p, Stmt *s, Stmt *host) {
+    s->kind = S_MATCH;
+    s->e = parse_expr(p);
+    need(p, T_LBRACE, "`{`");
+    enter(p);
+    while (!at(p, T_RBRACE)) {
+        Arm *a = parse_arm(p, host, s->arms.n);
+        keep_push(s->arms, a);
+    }
+    leave(p);
+    /* Comments after the last arm stay with the match. */
+    take_leading(p, &s->comments);
+    advance(p);
+}
+
+static void parse_if(Parser *p, Stmt *s, Stmt *host) {
     s->kind = S_IF;
     s->e = parse_expr(p);
-    parse_block(p, &s->body);
+    if (host) {
+        if (!at(p, T_LBRACE)) fail(p, "`{`");
+        parse_value(p, host, &s->body);
+        if (!at(p, T_ELSE)) {
+            diag(p->m, SEV_ERROR, "SYNTAX", s->e->start, prev(p)->end, "an `if` that gives a value needs an `else`");
+            bail(p);
+        }
+    } else {
+        parse_block(p, &s->body);
+    }
     if (!accept(p, T_ELSE)) return;
     s->has_else = true;
     if (at(p, T_IF)) {
@@ -860,16 +980,35 @@ static void parse_if(Parser *p, Stmt *s) {
         Stmt *inner = arena(sizeof *inner);
         inner->start = advance(p)->start;
         s->els.start = inner->start;
-        parse_if(p, inner);
+        parse_if(p, inner, host);
+        inner->as_value = host != NULL;
         inner->end = s->els.end = prev(p)->end;
         keep_push(s->els, inner);
         leave(p);
+    } else if (host) {
+        if (!at(p, T_LBRACE)) fail(p, "`{`");
+        parse_value(p, host, &s->els);
     } else {
         parse_block(p, &s->els);
     }
 }
 
-static Stmt *parse_stmt(Parser *p) {
+static Stmt *parse_stmt_body(Parser *p, bool ends);
+static Stmt *parse_stmt(Parser *p) { return parse_stmt_body(p, true); }
+/* A statement whose `;` is left to the caller. */
+static Stmt *parse_simple(Parser *p) { return parse_stmt_body(p, false); }
+
+/* Whether the first branch of the `match` here is an expression. */
+static bool bare_value(Parser *p) {
+    int i = 1;
+    while (peek(p, i)->kind != T_FATARROW && peek(p, i)->kind != T_SEMI && peek(p, i)->kind != T_EOF) i++;
+    if (peek(p, i)->kind != T_FATARROW) return false;
+    Token *t = peek(p, i + 1);
+    bool word = t->kind == T_LOWER && strcmp(t->text, "set") == 0 && peek(p, i + 2)->kind == T_LOWER;
+    return !word && t->kind != T_LBRACE && t->kind != T_BAD && t->kind != T_EOF && !(t->kind >= T_RETURN && t->kind <= T_CONTINUE);
+}
+
+static Stmt *parse_stmt_body(Parser *p, bool ends) {
     Stmt *s = arena(sizeof *s);
     take_leading(p, &s->comments);
     Token *t = cur(p);
@@ -889,11 +1028,17 @@ static Stmt *parse_stmt(Parser *p) {
         need_ident(p, s);
         if (accept(p, T_COLON)) s->te = parse_type(p);
         need(p, T_ASSIGN, "`=`");
-        s->e = parse_rhs(p);
+        if (at(p, T_IF) || at(p, T_MATCH)) {
+            s->body.start = cur(p)->start;
+            keep_push(s->body, parse_choice(p, s, arena(sizeof(Stmt))));
+            s->body.end = prev(p)->end;
+        } else {
+            s->e = parse_rhs(p);
+        }
         break;
     case T_IF:
         advance(p);
-        parse_if(p, s);
+        parse_if(p, s, NULL);
         semi = false;
         break;
     case T_WHILE:
@@ -927,16 +1072,16 @@ static Stmt *parse_stmt(Parser *p) {
         semi = false;
         break;
     case T_MATCH:
+        if (bare_value(p)) {
+            /* A `match` that gives a value to nobody, as a last expression does in other languages. */
+            Stmt host = {.kind = S_RETURN};
+            Diag *d = diag(p->m, SEV_ERROR, "SYNTAX", t->start, t->end, "a `match` that gives a value is written `return match ...;` or `let x: T = match ...;`");
+            parse_choice(p, &host, s);
+            diag_fix(d, at(p, T_RBRACE) || at(p, T_SEMI) ? FIX_MACHINE : FIX_SUGGESTION, t->start, t->start, "return ", "return its value");
+            break;
+        }
         advance(p);
-        s->kind = S_MATCH;
-        s->e = parse_expr(p);
-        need(p, T_LBRACE, "`{`");
-        enter(p);
-        while (!at(p, T_RBRACE)) keep_push(s->arms, parse_arm(p));
-        leave(p);
-        /* Comments after the last arm stay with the match. */
-        take_leading(p, &s->comments);
-        advance(p);
+        parse_match(p, s, NULL);
         semi = false;
         break;
     case T_RETURN:
@@ -948,6 +1093,9 @@ static Stmt *parse_stmt(Parser *p) {
             diag_fix(d, FIX_MACHINE, t->end, t->end, " unit", "return unit");
             s->e = new_expr(E_UNIT, t->end);
             s->e->end = t->end;
+        } else if (at(p, T_IF) || at(p, T_MATCH)) {
+            Stmt host = *s;
+            parse_choice(p, &host, s);
         } else {
             s->e = parse_expr(p);
         }
@@ -973,7 +1121,12 @@ static Stmt *parse_stmt(Parser *p) {
                 bail(p);
             }
             need(p, T_ASSIGN, "`=`");
-            s->e = parse_rhs(p);
+            if (at(p, T_IF) || at(p, T_MATCH)) {
+                Stmt host = *s;
+                parse_choice(p, &host, s);
+            } else {
+                s->e = parse_rhs(p);
+            }
             break;
         }
         s->kind = S_EXPR;
@@ -991,7 +1144,7 @@ static Stmt *parse_stmt(Parser *p) {
             s->e = parse_rhs(p);
         }
     }
-    if (semi) need_semi(p);
+    if (semi && ends) need_semi(p);
     s->end = prev(p)->end;
     take_trailing(p, &s->comments);
     return s;

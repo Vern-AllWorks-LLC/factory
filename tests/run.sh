@@ -44,7 +44,7 @@ if [ "$PART" = language ]; then
 # --- the standard library, and every example
 run 0 stdlib-strict "$F" check --strict "$HERE/stdlib.fact"
 run 0 stdlib "$F" test "$HERE/stdlib.fact"
-for n in generics parallel proofs endings bytes; do
+for n in generics parallel proofs endings bytes values library; do
     run 0 "$n-strict" "$F" check --strict "$HERE/$n.fact"
     run 0 "$n" "$F" test "$HERE/$n.fact"
 done
@@ -129,15 +129,33 @@ for w in 'foreign	price	{"sku":"bolt"}' 'result	{"Ok":100}' 'fault	bad_request' 
 awk -v dir="$T" '/^```factory$/{n++; on=1; next} /^```$/{on=0} on{print > (dir "/doc" n ".fact")}' "$HERE/../README.md" "$HERE/../docs/LANGUAGE.md" "$HERE/../docs/EMBEDDING.md"
 for d in doc*.fact; do run 0 "$d" "$F" check --strict "$d"; done
 
+printf 'fn f(p: Text) -> Bool { return regex.matches(p, "a"); } fn main(args: List<Text>, console: Console) -> Int { console.print(console, bool.to_text(f(list.at(args, 0)))); return 0; }' > pattern.fact
+run 0 pattern "$F" run pattern.fact -- '^(a+)+$'
+run 3 pattern-malformed "$F" run pattern.fact -- '(a'
+has pattern-malformed 'malformed at character 1: `(` is not closed'
+run 3 pattern-steps "$F" run pattern.fact --max-steps=2000 -- '((a{1000}){1000}){1000}'
+
 # --- habits from other languages: each gets an answer that says what to write
 habit() { printf '%s\n' "$2" > habit.fact; out=$("$F" check habit.fact 2>&1); has "habit $1" "$3"; }
 habit let-mut 'fn f() -> Int { let mut x: Int = 1; set x = 2; return x; }' 'declared with `var`'
-habit arm-value 'fn f(r: Option<Int>) -> Bool { match r { Some(_) => true, None => false, } }' 'a branch is a block'
+habit arm-value 'fn f(r: Option<Int>) -> Bool { match r { Some(_) => true, None => false, } }' 'is written `return match'
 habit arm-return 'fn f(r: Option<Int>) -> Bool { match r { Some(_) => return true, None => return false, } }' 'a branch is a block'
-habit match-text 'fn f(c: Text) -> Int { match c { "a" => { return 1; } } return 0; }' 'compare other values with `if'
-habit match-value 'fn f(r: Option<Int>) -> Int { let x: Int = match r { Some(n) => n, None => 0 }; return x; }' 'declare a `var` before it'
-habit method 'fn g() -> Result<Int, Text> { return Ok(1); } fn f() -> Bool { return g().is_err(); }' 'take the value apart with `match`'
-habit method-local 'fn f(r: Result<Int, Text>) -> Bool { return r.is_err(); }' 'take the value apart with `match`'
+habit match-text 'fn f(c: Text) -> Int { match c { "a" => { return 1; } } return 0; }' 'needs a last branch `_`'
+habit match-text-value 'fn f(c: Text) -> Int { return match c { "a" => 1, "b" => 2 }; }' 'needs a last branch `_`'
+habit match-twice 'fn f(c: Text) -> Int { return match c { "a" => 1, "a" => 2, _ => 3 }; }' 'already matched above'
+habit match-after 'fn f(c: Int) -> Int { return match c { _ => 3, 1 => 2 }; }' 'nothing can come after it'
+habit match-kinds 'fn f(c: Int) -> Int { return match c { "a" => 3, _ => 2 }; }' 'expected Int, found Text'
+habit match-variant 'fn f(c: Int) -> Int { return match c { Some(x) => 3, _ => 2 }; }' 'expected a number or `_`'
+habit match-enum 'fn f(o: Option<Int>) -> Int { return match o { Some(n) => n, _ => 0 }; }' 'so that none is forgotten'
+habit match-literal 'fn f(o: Option<Int>) -> Int { return match o { Some(n) => n, 1 => 0, None => 2 }; }' 'expected a variant of'
+habit match-bool 'fn f(o: Bool) -> Int { return match o { true => 1, false => 0 }; }' 'use `if` for other values'
+habit match-float 'fn f(o: Float) -> Int { return match o { _ => 1 }; }' 'not Float; use `if`'
+printf 'fn f(o: Result<Int, Text>) -> Int { for i in [1] { return match o { Ok(n) => n, Err(e) => 0 }; } return 1; }\n' > unread.fact
+run 0 unread-fix "$F" fix unread.fact --write
+run 0 unread-fixed "$F" check --strict unread.fact
+habit match-value 'fn f(r: Option<Int>) -> Int { return 1 + match r { Some(n) => n, None => 0 }; }' 'gives a value only right after'
+habit method 'fn g() -> Result<Int, Text> { return Ok(1); } fn f() -> Bool { return g().is_err(); }' 'use `result.is_ok(x)`'
+habit method-local 'fn f(r: Result<Int, Text>) -> Bool { return r.is_err(); }' 'use `result.is_ok(x)`'
 hasnt habit-method-local 'result.is_err'
 habit method-real 'fn f(xs: List<Int>) -> Int { return xs.length(); }' 'write `list.length(xs, ...)`'
 habit option-value 'fn f(o: Option<Int>) -> Int { return o.value; }' 'option.or(x, fallback)'
@@ -153,9 +171,19 @@ run 0 habit-import-fix "$F" fix std.fact --write
 run 0 habit-import-fixed "$F" check --strict std.fact
 echo 'fn one() -> Int { return 1; }' > list.fact
 habit import-own 'import list from "list.fact"; fn f() -> Int { return list.one(); }' 'choose another alias'
+printf 'fn f(o: Option<Int>) -> Int {\n    match o { Some(n) => n, None => 0 }\n}\nfn g(o: Option<Int>) -> Bool { match o { Some(_) => return true, None => return false, } }\ntest "a" { expect f(Some(2)) == 2; expect g(None) == false; }\n' > value.fact
+run 0 habit-value-fix "$F" fix value.fact --write
+run 0 habit-value-check "$F" check --strict value.fact
+run 0 habit-value-test "$F" test value.fact
+habit value-else 'fn a(n: Int) -> Int { let x: Int = if n > 0 { 1 }; return x; }' 'needs an `else`'
+habit value-block 'fn b(n: Int) -> Int { let x: Int = if n > 0 { 1 } else { let y: Int = n; expect y > 0; }; return x; }' 'has to leave with `return`'
+habit value-self 'fn c(n: Int) -> Int { let x: Int = if n > 0 { x } else { 2 }; return x; }' 'no name `x`'
+habit value-type 'fn d(n: Int) -> Int { let x: Int = if n > 0 { "a" } else { 2 }; return x; }' 'expected Int, found Text'
+habit value-nested 'fn j(o: Option<Int>) -> Int { return match o { Some(n) => match o { Some(m) => m, None => n }, None => 0 }; }' 'too much for one statement'
+habit value-missing 'fn f(o: Option<Int>) -> Int { return match o { Some(n) => n }; }' '`match` is missing: None'
 habit match-condition 'fn f(o: Option<Int>) -> Option<Int> ensures match result { Some(n) => n > 0, None => true } { return o; }
-fn g(o: Option<Int>) -> Int { let x: Int = match o { }; return x; }' 'option.or(result, 0)'
-has habit-match-after 'declare a `var` before it'
+fn g(o: Option<Int>) -> Int { return 1 + match o { }; }' 'option.or(result, 0)'
+has habit-match-after 'gives a value only right after'
 cp "$HERE/programs/promise.fact" promise.fact
 run 1 prove-or "$F" prove promise.fact
 [ "$(printf '%s\n' "$out" | awk '/^(proved|unknown) /{print $1, $2}' | sort | tr '\n' ' ')" = 'proved inside proved kept proved nested proved within unknown helped unknown wrong unknown wrong_result ' ] && good || bad "prove-or: other answers" "$out"
@@ -423,6 +451,35 @@ EOF
     hasnt stream-leave 'tick 2'
     run 0 stream-refused "$F" run stream.fact --allow-net=127.0.0.1:1 -- "http://127.0.0.1:1/"
     has stream-refused 'failed: '
+    mkdir added; there=$at
+    add() { want=$1 name=$2; shift 2; out=$(cd added && "$F" add "$@" 2>&1); got=$?; [ "$got" = "$want" ] && good || bad "add $name: status $got, wanted $want" "$out"; }
+    add 0 look "http://$there/pkg/shop-kit.fact"
+    has add-look '"may_ask_for":["FileRead","Net"]'
+    has add-look '"files":["shop-kit.fact","lib/tax.fact","lib/rate.fact"]'
+    [ ! -e added/packages ] && good || bad "add: wrote without --write"
+    add 0 write "http://$there/pkg/shop-kit.fact" shop --write
+    has add-write '"state":"new"'
+    printf '%s\n\ntest "tax" { expect shop.total(100) == 119; }\n' "$(printf '%s' "$out" | sed 's/.*"import":"\(import [^;]*;\)".*/\1/; s/\\"/"/g')" > added/main.fact
+    run 0 add-use sh -c 'cd added && "$1" fmt main.fact --write && "$1" check --strict main.fact && "$1" test main.fact' sh "$F"
+    has add-use '1 passed'
+    run 0 add-project sh -c 'cd added && "$1" check .' sh "$F"
+    has add-project 'ok: 1 file,'
+    add 0 again "http://$there/pkg/shop-kit.fact" shop --write
+    has add-again '"written":false,"state":"unchanged"'
+    echo '// changed' >> added/packages/shop/lib/tax.fact
+    add 0 changed "http://$there/pkg/shop-kit.fact" shop
+    has add-changed '"state":"changed"'
+    add 1 errors "http://$there/pkg/bad.fact"
+    has add-errors TYPE_MISMATCH
+    add 1 lost "http://$there/pkg/lost.fact"
+    has add-lost 'status 404'
+    add 1 outside "http://$there/pkg/out.fact"
+    add 1 moved "http://$there/pkg/moved.fact"
+    has add-moved 'give the address that it leads to'
+    add 1 bytes "http://$there/pkg/bytes.fact"
+    for u in http://example.com/a.fact https://example.com/a.txt 'https://example.com/a.fact?x' https://example.com/.fact https://example.com https://user@example.com/a.fact file:///etc/a.fact; do add 1 "$u" "$u"; done
+    add 1 name "http://$there/pkg/shop-kit.fact" ../x --write
+    [ "$(ls added/packages)" = shop ] && good || bad "add: something else was written"
     run 3 stream-not-granted "$F" run stream.fact --allow-net=localhost -- "http://$at/"
     has stream-not-granted permission_denied
     kill $server
@@ -479,7 +536,7 @@ has impact '"name":"sort"'
 run 0 node "$F" query e.fact node sort.body.1.body.0.value
 has node '"type":"List<Int>"'
 hash=$(printf '%s' "$out" | sed 's/.*"hash":"\([0-9a-f]*\)".*/\1/')
-run 0 at "$F" query e.fact at 8:20
+run 0 at "$F" query e.fact at 7:32
 has at 'insert(done, x)'
 run 1 stale-edit "$F" edit e.fact --node sort.body.1.body.0.value --with 'done' --expect-hash 00 --write
 run 1 ill-typed-edit "$F" edit e.fact --node sort.body.1.body.0.value --with 'x' --write
@@ -515,6 +572,59 @@ if command -v python3 > /dev/null; then
     done
 fi
 
+# --- a project of several files
+mkdir -p proj/lib proj/node_modules proj/.hidden; echo 'broken (' > proj/node_modules/x.fact; echo 'broken (' > proj/.hidden/y.fact
+echo 'record Price { cents: Int } fn add(a: Price, b: Price) -> Price { return Price(cents: a.cents + b.cents); }' > proj/lib/money.fact
+echo 'import money from "money.fact"; fn total(xs: List<money.Price>) -> money.Price { var sum: money.Price = money.Price(cents: 0); for x in xs { set sum = money.add(sum, x); } return sum; }' > proj/lib/shop.fact
+echo 'import shop from "lib/shop.fact"; import money from "lib/money.fact"; test "total" { expect shop.total([money.Price(cents: 1), money.add(money.Price(cents: 1), money.Price(cents: 2))]) == money.Price(cents: 4); }' > proj/main.fact
+echo 'fn alone() -> Int { return 1; }' > proj/alone.fact
+inside() { want=$1 name=$2; shift 2; out=$(cd proj && "$F" "$@" 2>&1); got=$?; [ "$got" = "$want" ] && good || bad "$name: status $got, wanted $want" "$out"; }
+inside 0 folder-fmt fmt . --write
+inside 0 folder-check check . --strict
+has folder-check 'ok: 4 files, 0 with problems'
+inside 0 folder-test test .
+has folder-test 'pass         test total'
+inside 0 folder-json check . --json
+has folder-json '{"file":"lib/money.fact","result":{"ok":true'
+inside 2 folder-none check node_modules/none
+inside 0 project-refs query lib/money.fact refs add
+has project-refs '"file":"main.fact"'
+inside 0 project-impact query lib/money.fact impact add
+has project-impact '{"file":"lib/shop.fact","name":"total"},{"file":"main.fact","name":"test:total"}'
+inside 0 rename-dry rename lib/money.fact add plus
+inside 0 rename-dry-kept test .
+inside 0 rename-all rename ./lib/money.fact add plus --write
+hasnt rename-all alone.fact
+inside 0 rename-type rename lib/money.fact Price Money --write
+inside 0 rename-checks check . --strict
+[ "$(cat proj/*.fact proj/lib/*.fact | grep -c 'add(\|Price')" = 0 ] && good || bad "rename: old names are left"
+cp -r proj proj.kept
+inside 1 edit-breaks edit lib/money.fact --node plus --with 'fn plus(a: Money) -> Money { return a; }' --write
+has edit-breaks 'files that import this one would break'
+diff -r proj proj.kept > /dev/null && good || bad "a refused edit changed something"
+cat > edits.json <<'X'
+[{"file": "lib/money.fact", "node": "plus", "with": "fn plus(xs: List<Money>) -> Money { var n: Int = 0; for x in xs { set n = n + x.cents; } return Money(cents: n); }"},
+ {"file": "lib/shop.fact", "node": "total", "with": "fn total(xs: List<money.Money>) -> money.Money { return money.plus(xs); }"},
+ {"file": "lib/new.fact", "source": "fn one() -> Int { return 1; }"},
+ {"file": "main.fact", "source": "import shop from \"lib/shop.fact\"; import money from \"lib/money.fact\"; test \"total\" { expect shop.total([money.Money(cents: 4)]) == money.Money(cents: 4); }"}]
+X
+sed 's/money.plus(xs)/money.pluss(xs)/' edits.json > wrong.json
+inside 1 batch-wrong edit --batch ../wrong.json --write
+has batch-wrong 'no function `pluss`'
+diff -r proj proj.kept > /dev/null && good || bad "a refused batch changed something"
+inside 0 batch-dry edit --batch ../edits.json
+diff -r proj proj.kept > /dev/null && good || bad "a batch without --write changed something"
+inside 0 batch edit --batch ../edits.json --write
+inside 0 batch-checks check . --strict
+has batch-checks 'ok: 5 files'
+inside 0 batch-tests test .
+ln -s ../../secret.txt proj/lib/link.fact; ln -s .. proj/up
+for e in '{"file":"../x.fact","source":""}' '{"file":"lib/link.fact","source":""}' '{"file":"up/x.fact","source":""}' '{"file":"none/x.fact","source":""}' '{"file":"/tmp/x.fact","source":""}' '{"file":"a.txt","source":""}' '{"file":"main.fact"}' '{"file":"main.fact","node":"x","delete":true}' '{"file":"main.fact","node":"test:total","delete":true,"with":""}' '{}' '3'; do
+    printf '[%s]' "$e" > one.json
+    inside 1 "batch $e" edit --batch ../one.json --write
+done
+rm proj/lib/link.fact proj/up; [ ! -e x.fact ] && [ "$(cat secret.txt)" = outside ] && good || bad "a batch wrote outside the project"
+
 # --- the MCP server
 mkdir -p served; cp worst.fact served/w.fact; ln -s ../secret.txt served/out.fact
 mcp() { (cd served && printf '%s\n' "$@" | "$F" mcp); }
@@ -532,10 +642,14 @@ has mcp-init '"protocolVersion":"2025-06-18"'
 has mcp-list '"name":"prove"'
 has mcp-test 'ensures_failed'
 [ "$(printf '%s\n' "$out" | grep -c 'inside the served folder')" = 2 ] && good || bad "mcp: a file outside was served"
+two=$(cp -r proj.kept/lib proj.kept/*.fact served/ && mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"edit_files","arguments":{"edits":[{"file":"alone.fact","source":"fn alone() -> Int { return 2; }"}]}}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"rename","arguments":{"file":"lib/money.fact","old":"plus","new":"sum"}}}' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"check","arguments":{"file":"."}}}')
 has mcp-edit '\"written\":true'
 has mcp-fixed '\"failed\":0'
 has mcp-method '"code":-32601'
 has mcp-parse '"code":-32700'
+out=$two
+[ "$(printf '%s\n' "$out" | grep -c 'written\\":true')" = 2 ] && good || bad "mcp: edits of several files" "$out"
+has mcp-folder 'lib/shop.fact'
 if command -v python3 > /dev/null; then
     printf '%s\n' "$out" | python3 -I -c 'import json,sys; [json.loads(l) for l in sys.stdin]' && good || bad "mcp output is not JSON"
 fi

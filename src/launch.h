@@ -13,6 +13,8 @@ enum { EXIT_OK = 0, EXIT_PROBLEMS = 1, EXIT_USAGE = 2, EXIT_FAULT = 3 };
 typedef struct {
     bool json, strict, write, check, allow_changed, delete, tests, emit_c;
     bool quiet; /* a compiled program: its findings were reported when it was built */
+    bool folder; /* one of several files */
+    const char *batch;
     const char *node, *with, *before, *after, *expect_hash, *record;
     const char *allow_read, *allow_write, *cache, *output;
     int cases;

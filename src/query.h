@@ -49,6 +49,6 @@ int cmd_query(Program *p, int argc, char **argv, Buf *out);
 typedef enum { EDIT_REPLACE, EDIT_DELETE, EDIT_BEFORE, EDIT_AFTER } EditKind;
 int cmd_edit(const char *path, EditKind kind, const char *node, const char *text, const char *expect_hash,
              bool write, Buf *out);
-int cmd_rename(const char *path, const char *from, const char *to, bool write, Buf *out);
+const char *splice(Program *p, EditKind kind, const char *id, const char *text, const char *expect_hash, Buf *b, Decl **touched);
 
 #endif

@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 version=$(sed -n 's/#define FACTORY_VERSION "\(.*\)"/\1/p' src/ast.h)
 files=
 for f in src/*.c; do
-    case $f in */main.c | */build.c | */embed.c | */lsp.c | */mcp.c | */launch.c | */native.c | */cve.c | */bridge.c) ;; *) files="$files $f" ;; esac
+    case $f in */main.c | */build.c | */embed.c | */lsp.c | */mcp.c | */launch.c | */native.c | */cve.c | */bridge.c | */add.c) ;; *) files="$files $f" ;; esac
 done
 rm -rf build/ios dist/Factory.xcframework
 build() { # NAME SDK TARGET

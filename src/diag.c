@@ -61,6 +61,7 @@ static const struct {
     {"WEAK_PASSWORD_HASH", "SHA-256 is made to be fast, and so is guessing. Passwords need a slow hash made for them, such as Argon2."},
     {"KNOWN_VULNERABILITY", "cve.org lists published vulnerabilities for this version of software that the program uses. Update it."},
     {"SCAN_INCOMPLETE", "The advanced security scan needs cve.org, and could not reach it or understand its answer. Nothing can be concluded from what is missing."},
+    {"BAD_PATTERN", "The regular expression is malformed. Groups, |, *, +, ?, {2,5}, [a-z], ., ^, $, \\d, \\w, \\s, \\b and (?i) at the start are supported; lookaround and references to groups are not."},
     {"NEVER_SET", "The variable is never changed. Use `let`."},
     {"HOLE", "A hole stands for code not written yet. The program checks, and running the hole is a fault."},
 };

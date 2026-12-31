@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "builtins.h"
+#include "dates.h"
 #include "query.h"
 #include "testgen.h"
 #include "verify.h"
@@ -946,6 +947,15 @@ static Sym *builtin_call(Prover *p, State *s, Expr *e, Sym **a) {
     case B_FLOAT_SQRT: case B_FILE_NARROW_READ: case B_FILE_NARROW_WRITE:
         NEED("invalid_argument", f_unknown());
         break;
+    case B_DATE_FORMAT: case B_DATE_PARTS: case B_DATE_WEEKDAY:
+        NEED("invalid_argument", f_and(f_le(lin_const(DATE_FIRST), a[0]->lin), f_le(a[0]->lin, lin_const(DATE_LAST))));
+        break;
+    case B_REGEX_MATCHES: case B_REGEX_FIND: case B_REGEX_FIND_ALL: case B_REGEX_REPLACE:
+        if (e->args[0]->kind != E_TEXT) NEED("invalid_argument", f_unknown()); /* the checker reads the others */
+        break;
+    case B_RESULT_IS_OK:
+        if (a[0]->k == S_AGG) return sym_bool(a[0]->tag == 0 ? &f_true : &f_false);
+        return sym_bool(f_lin_eq(tag_of(s, a[0]->t, e->args[0]->type), lin_const(0)));
     case B_FLOAT_FORMAT: NEED("invalid_argument", f_and(f_le(zero, a[1]->lin), f_le(a[1]->lin, lin_const(20)))); break;
     case B_CLOCK_SLEEP_MS: NEED("invalid_argument", f_le(zero, a[1]->lin)); break;
     case B_RANDOM_INT: {
@@ -978,6 +988,7 @@ static Sym *builtin_call(Prover *p, State *s, Expr *e, Sym **a) {
         if (diff) assume(s, f_and(f_or(f_lt(zero, l), f_le(diff, zero)), f_le(diff, l)));
         break;
     }
+    case B_DATE_WEEKDAY: assume(s, f_and(f_le(lin_const(1), r->lin), f_le(r->lin, lin_const(7)))); break;
     case B_TEXT_COMPARE: assume(s, f_and(f_le(lin_const(-1), r->lin), f_le(r->lin, lin_const(1)))); break;
     default: break;
     }
@@ -1420,6 +1431,18 @@ static Sym *run_rhs(Prover *p, State *s, Expr *e, Outcomes *out) {
 static void run_match(Prover *p, State s, Stmt *x, Outcomes *out) {
     Sym *v = eval(p, &s, x->e);
     Type *t = x->e->type;
+    if (t->kind == TY_TEXT || t->kind == TY_INT) {
+        for (int i = 0; i < x->arms.n; i++) {
+            State arm = fork_state(&s);
+            if (x->arms.v[i]->is) {
+                Form *is = equal(p, &s, v, eval(p, &s, x->arms.v[i]->is), t, 0);
+                assume(&arm, is);
+                assume(&s, f_not(is)); /* for the branches below */
+            }
+            if (!follows(arm.facts, &f_false)) run_block(p, arm, &x->arms.v[i]->body, out);
+        }
+        return;
+    }
     Lin *tag = v->k == S_TERM ? tag_of(&s, v->t, t) : NULL;
     for (int i = 0; i < x->arms.n; i++) {
         Arm *a = x->arms.v[i];
@@ -1439,6 +1462,10 @@ static void run_match(Prover *p, State s, Stmt *x, Outcomes *out) {
 static void run_stmt(Prover *p, State s, Stmt *x, Outcomes *out) {
     switch (x->kind) {
     case S_LET: case S_VAR: case S_SET: {
+        if (!x->e) {
+            run_block(p, s, &x->body, out);
+            return;
+        }
         Sym *v = run_rhs(p, &s, x->e, out);
         if (!v) return;
         if (x->slot >= 0) s.env[x->slot] = v;

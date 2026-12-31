@@ -1,7 +1,5 @@
 fn tree(depth: Int) -> Int {
-    if depth == 0 {
-        return 1;
-    }
+    if depth == 0 { return 1; }
     let below: List<Int> = parallel tree(d) for d in [depth - 1, depth - 1, depth - 1];
     return list.at(below, 0) + list.at(below, 1) + list.at(below, 2);
 }

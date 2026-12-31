@@ -38,9 +38,7 @@ fn main(args: List<Text>, console: Console, net: Net) -> Int {
             }
         }
     }
-    if failures == list.length(sources) {
-        return 1;
-    }
+    if failures == list.length(sources) { return 1; }
     return 0;
 }
 
@@ -53,16 +51,10 @@ fn gather(net: Net, url: Text) -> Result<List<feed.Story>, Text> {
         timeout_ms: 15000,
     );
     let reply: HttpResponse = try net.request(net, request);
-    if reply.status != 200 {
-        return Err("status " ++ int.to_text(reply.status));
-    }
+    if reply.status != 200 { return Err("status " ++ int.to_text(reply.status)); }
     match bytes.to_text(reply.body) {
-        Some(xml) => {
-            return Ok(feed.stories(xml));
-        }
-        None => {
-            return Err("the feed is not UTF-8");
-        }
+        Some(xml) => { return Ok(feed.stories(xml)); }
+        None => { return Err("the feed is not UTF-8"); }
     }
 }
 
