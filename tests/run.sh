@@ -140,7 +140,19 @@ habit() { printf '%s\n' "$2" > habit.fact; out=$("$F" check habit.fact 2>&1); ha
 habit let-mut 'fn f() -> Int { let mut x: Int = 1; set x = 2; return x; }' 'declared with `var`'
 habit arm-value 'fn f(r: Option<Int>) -> Bool { match r { Some(_) => true, None => false, } }' 'is written `return match'
 habit arm-return 'fn f(r: Option<Int>) -> Bool { match r { Some(_) => return true, None => return false, } }' 'a branch is a block'
-habit match-text 'fn f(c: Text) -> Int { match c { "a" => { return 1; } } return 0; }' 'compare other values with `if'
+habit match-text 'fn f(c: Text) -> Int { match c { "a" => { return 1; } } return 0; }' 'needs a last branch `_`'
+habit match-text-value 'fn f(c: Text) -> Int { return match c { "a" => 1, "b" => 2 }; }' 'needs a last branch `_`'
+habit match-twice 'fn f(c: Text) -> Int { return match c { "a" => 1, "a" => 2, _ => 3 }; }' 'already matched above'
+habit match-after 'fn f(c: Int) -> Int { return match c { _ => 3, 1 => 2 }; }' 'nothing can come after it'
+habit match-kinds 'fn f(c: Int) -> Int { return match c { "a" => 3, _ => 2 }; }' 'expected Int, found Text'
+habit match-variant 'fn f(c: Int) -> Int { return match c { Some(x) => 3, _ => 2 }; }' 'expected a number or `_`'
+habit match-enum 'fn f(o: Option<Int>) -> Int { return match o { Some(n) => n, _ => 0 }; }' 'so that none is forgotten'
+habit match-literal 'fn f(o: Option<Int>) -> Int { return match o { Some(n) => n, 1 => 0, None => 2 }; }' 'expected a variant of'
+habit match-bool 'fn f(o: Bool) -> Int { return match o { true => 1, false => 0 }; }' 'use `if` for other values'
+habit match-float 'fn f(o: Float) -> Int { return match o { _ => 1 }; }' 'not Float; use `if`'
+printf 'fn f(o: Result<Int, Text>) -> Int { for i in [1] { return match o { Ok(n) => n, Err(e) => 0 }; } return 1; }\n' > unread.fact
+run 0 unread-fix "$F" fix unread.fact --write
+run 0 unread-fixed "$F" check --strict unread.fact
 habit match-value 'fn f(r: Option<Int>) -> Int { return 1 + match r { Some(n) => n, None => 0 }; }' 'gives a value only right after'
 habit method 'fn g() -> Result<Int, Text> { return Ok(1); } fn f() -> Bool { return g().is_err(); }' 'use `result.is_ok(x)`'
 habit method-local 'fn f(r: Result<Int, Text>) -> Bool { return r.is_err(); }' 'use `result.is_ok(x)`'
@@ -439,6 +451,35 @@ EOF
     hasnt stream-leave 'tick 2'
     run 0 stream-refused "$F" run stream.fact --allow-net=127.0.0.1:1 -- "http://127.0.0.1:1/"
     has stream-refused 'failed: '
+    mkdir added; there=$at
+    add() { want=$1 name=$2; shift 2; out=$(cd added && "$F" add "$@" 2>&1); got=$?; [ "$got" = "$want" ] && good || bad "add $name: status $got, wanted $want" "$out"; }
+    add 0 look "http://$there/pkg/shop-kit.fact"
+    has add-look '"may_ask_for":["FileRead","Net"]'
+    has add-look '"files":["shop-kit.fact","lib/tax.fact","lib/rate.fact"]'
+    [ ! -e added/packages ] && good || bad "add: wrote without --write"
+    add 0 write "http://$there/pkg/shop-kit.fact" shop --write
+    has add-write '"state":"new"'
+    printf '%s\n\ntest "tax" { expect shop.total(100) == 119; }\n' "$(printf '%s' "$out" | sed 's/.*"import":"\(import [^;]*;\)".*/\1/; s/\\"/"/g')" > added/main.fact
+    run 0 add-use sh -c 'cd added && "$1" fmt main.fact --write && "$1" check --strict main.fact && "$1" test main.fact' sh "$F"
+    has add-use '1 passed'
+    run 0 add-project sh -c 'cd added && "$1" check .' sh "$F"
+    has add-project 'ok: 1 file,'
+    add 0 again "http://$there/pkg/shop-kit.fact" shop --write
+    has add-again '"written":false,"state":"unchanged"'
+    echo '// changed' >> added/packages/shop/lib/tax.fact
+    add 0 changed "http://$there/pkg/shop-kit.fact" shop
+    has add-changed '"state":"changed"'
+    add 1 errors "http://$there/pkg/bad.fact"
+    has add-errors TYPE_MISMATCH
+    add 1 lost "http://$there/pkg/lost.fact"
+    has add-lost 'status 404'
+    add 1 outside "http://$there/pkg/out.fact"
+    add 1 moved "http://$there/pkg/moved.fact"
+    has add-moved 'give the address that it leads to'
+    add 1 bytes "http://$there/pkg/bytes.fact"
+    for u in http://example.com/a.fact https://example.com/a.txt 'https://example.com/a.fact?x' https://example.com/.fact https://example.com https://user@example.com/a.fact file:///etc/a.fact; do add 1 "$u" "$u"; done
+    add 1 name "http://$there/pkg/shop-kit.fact" ../x --write
+    [ "$(ls added/packages)" = shop ] && good || bad "add: something else was written"
     run 3 stream-not-granted "$F" run stream.fact --allow-net=localhost -- "http://$at/"
     has stream-not-granted permission_denied
     kill $server

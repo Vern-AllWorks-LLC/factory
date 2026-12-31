@@ -110,7 +110,10 @@ typedef struct {
     int start, end;
     const char *mod, *type_name, *variant;
     int name_start, name_end;
+    Expr *is;    /* a text or number, in a `match` on one */
+    bool other;  /* `_`, for all other texts or numbers */
     const char **binds;
+    int *bind_at; /* where each name starts */
     int *slots; /* -1 for `_` */
     int nbinds;
     int tag;

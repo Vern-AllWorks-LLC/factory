@@ -782,22 +782,17 @@ static Stmt *parse_choice(Parser *p, Stmt *host, Stmt *s);
 static void parse_match(Parser *p, Stmt *s, Stmt *host);
 static Stmt *parse_simple(Parser *p);
 
-static Arm *parse_arm(Parser *p, Stmt *host) {
-    Arm *a = arena(sizeof *a);
-    take_leading(p, &a->comments);
-    a->start = cur(p)->start;
-    if (at(p, T_LOWER) && strcmp(cur(p)->text, "_") == 0) {
-        diag(p->m, SEV_ERROR, "SYNTAX", cur(p)->start, cur(p)->end,
-             "there is no catch-all arm; write one arm for every variant");
-        bail(p);
-    }
+static Expr *parse_primary(Parser *p);
+
+/* `Some(x)` or `Shape.Circle(radius)` */
+static void parse_variant(Parser *p, Arm *a) {
     if (at(p, T_LOWER) && peek(p, 1)->kind == T_DOT) {
         a->mod = advance(p)->text;
         advance(p);
     }
-    if (at(p, T_TEXT) || at(p, T_INT) || at(p, T_FLOAT) || at(p, T_MINUS) || at(p, T_TRUE) || at(p, T_FALSE)) {
+    if (at(p, T_FLOAT) || at(p, T_MINUS) || at(p, T_TRUE) || at(p, T_FALSE)) {
         diag(p->m, SEV_ERROR, "SYNTAX", cur(p)->start, cur(p)->end,
-             "`match` is for enums, `Option` and `Result`; compare other values with `if x == ... { } else if x == ... { }`");
+             "`match` is for enums, `Option`, `Result`, `Text` and `Int`; use `if` for other values");
         bail(p);
     }
     if (!at(p, T_UPPER)) fail(p, "a variant pattern such as `Some(x)` or `Shape.Circle(radius)`");
@@ -811,15 +806,41 @@ static Arm *parse_arm(Parser *p, Stmt *host) {
     }
     if (accept(p, T_LPAREN)) {
         VEC(const char *) binds = {0};
+        VEC(int) places = {0};
         while (!at(p, T_RPAREN)) {
+            keep_push(places, cur(p)->start);
             keep_push(binds, need(p, T_LOWER, "a name or `_` for each field")->text);
             if (!accept(p, T_COMMA)) break;
         }
         need(p, T_RPAREN, "`,` or `)`");
         a->binds = binds.v;
+        a->bind_at = places.v;
         a->nbinds = binds.n;
         a->slots = arena(((size_t)binds.n + 1) * sizeof *a->slots);
     }
+}
+
+/* One branch, which is number `index`. */
+static Arm *parse_arm(Parser *p, Stmt *host, int index) {
+    Arm *a = arena(sizeof *a);
+    take_leading(p, &a->comments);
+    a->start = a->name_start = cur(p)->start;
+    bool minus = at(p, T_MINUS) && peek(p, 1)->kind == T_INT;
+    if (at_word(p, "_")) {
+        a->other = true;
+        a->variant = "other";
+        advance(p);
+    } else if (at(p, T_TEXT) || at(p, T_INT) || minus) {
+        /* A text or number. The checker knows whether that is what is matched. */
+        if (minus) advance(p);
+        a->is = parse_primary(p);
+        a->is->start = a->start;
+        if (minus) a->is->ival = -a->is->ival;
+        a->variant = arena_printf("is%d", index);
+    } else {
+        parse_variant(p, a);
+    }
+    if (a->is || a->other) a->name_end = prev(p)->end;
     a->end = prev(p)->end;
     need(p, T_FATARROW, "`=>`");
     if (host) {
@@ -929,7 +950,10 @@ static void parse_match(Parser *p, Stmt *s, Stmt *host) {
     s->e = parse_expr(p);
     need(p, T_LBRACE, "`{`");
     enter(p);
-    while (!at(p, T_RBRACE)) keep_push(s->arms, parse_arm(p, host));
+    while (!at(p, T_RBRACE)) {
+        Arm *a = parse_arm(p, host, s->arms.n);
+        keep_push(s->arms, a);
+    }
     leave(p);
     /* Comments after the last arm stay with the match. */
     take_leading(p, &s->comments);

@@ -48,6 +48,7 @@ void native_at(Interp *in, Expr *e);
 Value native_const(Interp *in, Expr *e);
 Value native_concat(Interp *in, Expr *e, Value a, Value b);
 Value native_refine(Interp *in, Expr *e, Value v);
+bool native_is_text(Value v, const char *s, int64_t n);
 Value native_letter(Interp *in, Value text, size_t *at);
 int64_t native_within(Interp *in, Expr *e, int64_t ms);
 Value native_task_arguments(Interp *in, int64_t n, int nargs);

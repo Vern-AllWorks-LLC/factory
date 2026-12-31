@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "add.h"
 #include "bridge.h"
 #include "build.h"
 #include "json.h"
@@ -36,6 +37,7 @@ static const char usage[] =
     "               [--expect-hash HASH] [--write]\n"
     "  factory edit --batch EDITS [--write]       several edits as JSON, in several files: all or none\n"
     "  factory rename FILE OLD NEW [--write]      in all files of the project\n"
+    "  factory add URL [NAME] [--write]           a shared file and its imports, into packages/\n"
     "  factory ast FILE                           every node with its id and type\n"
     "  factory hash FILE                          content hashes\n"
     "  factory schema FILE [NAME]                 JSON Schema of functions or types\n"
@@ -252,6 +254,7 @@ static const struct {
     {"query", " ", 2, 3},
     {"edit", " node with delete before after expect-hash batch write ", 0, 1},
     {"rename", " write ", 3, 3},
+    {"add", " write ", 1, 2},
     {"ast", " ", 1, 1},
     {"hash", " ", 1, 1},
     {"schema", " ", 1, 2},
@@ -319,6 +322,11 @@ static int real_main(int argc, char **argv) {
         if (!o.node || modes != 1) return fail_usage("edit needs --node and one of --with, --before, --after, --delete%s", "");
         EditKind k = o.with ? EDIT_REPLACE : o.before ? EDIT_BEFORE : o.after ? EDIT_AFTER : EDIT_DELETE;
         r = cmd_edit(path, k, o.node, o.with ? o.with : o.before ? o.before : o.after ? o.after : "", o.expect_hash, o.write, &b);
+        emit(&b);
+        return r;
+    }
+    if (strcmp(cmd, "add") == 0) {
+        r = cmd_add(path, o.npos > 1 ? o.pos[1] : NULL, o.write, &b);
         emit(&b);
         return r;
     }

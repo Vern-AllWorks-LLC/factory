@@ -329,6 +329,7 @@ typedef struct {
     Type *type;
     int slot;
     bool mutable, read, set, is_param;
+    bool bound; /* by a loop or a branch, so that `_` can take its place */
     int start, end, stmt_start;
 } Local;
 
@@ -594,7 +595,8 @@ static void pop_locals(Checker *c, int to) {
                      "`%s` is never used, so `%s` need not ask for %s", l->name, c->d->name,
                      type_name(l->type));
         } else if (!l->read) {
-            diag(c->m, SEV_WARNING, "UNUSED_NAME", l->start, l->end, "`%s` is never read", l->name);
+            Diag *d = diag(c->m, SEV_WARNING, "UNUSED_NAME", l->start, l->end, "`%s` is never read", l->name);
+            if (l->bound) diag_fix(d, FIX_MACHINE, l->start, l->end, "_", "write `_`, which stands for a value that is not used");
         } else if (l->mutable && !l->set) {
             Diag *d = diag(c->m, SEV_WARNING, "NEVER_SET", l->start, l->end, "`%s` is never changed",
                            l->name);
@@ -1441,6 +1443,11 @@ static const char *arm_text(Type *t, int tag) {
 static bool check_arm(Checker *c, Arm *a, Type *t) {
     int nfields = 0;
     a->tag = -1;
+    if (a->is || a->other) {
+        if (a->other) diag(c->m, SEV_ERROR, "SYNTAX", a->start, a->end, "there is no `_` branch for %s; write one for every variant, so that none is forgotten", type_name(t));
+        else diag(c->m, SEV_ERROR, "TYPE_MISMATCH", a->start, a->end, "expected a variant of %s", type_name(t));
+        return check_block(c, &a->body);
+    }
     if (t->kind == TY_NAMED) {
         Decl *d = t->decl;
         for (int i = 0; i < d->variants.n; i++)
@@ -1482,7 +1489,9 @@ static bool check_arm(Checker *c, Arm *a, Type *t) {
         if (a->tag >= 0 && i < nfields)
             bt = t->kind == TY_NAMED ? t->decl->variants.v[a->tag].fields.v[i].te->type
                  : t->kind == TY_RESULT && a->tag == 1 ? t->b : t->a;
-        a->slots[i] = add_local(c, a->binds[i], bt, a->start, a->end);
+        int start = a->bind_at[i], end = start + (int)strlen(a->binds[i]);
+        a->slots[i] = add_local(c, a->binds[i], bt, start, end);
+        if (a->slots[i] >= 0) c->locals.v[c->locals.n - 1].bound = true;
     }
     bool falls = check_block(c, &a->body);
     pop_locals(c, mark);
@@ -1496,14 +1505,43 @@ static void needs_value(Block *b) {
     b->must_leave = true;
 }
 
+/* `match` on a text or number: `_` stands for all the others, and is needed. */
+static bool match_plain(Checker *c, Stmt *s, Type *t) {
+    bool falls = false, other = false, bad = false;
+    for (int i = 0; i < s->arms.n; i++) {
+        Arm *a = s->arms.v[i];
+        if (!a->is && !a->other) {
+            diag(c->m, SEV_ERROR, "TYPE_MISMATCH", a->start, a->end, "expected %s or `_`, as %s is matched", t->kind == TY_TEXT ? "a text" : "a number", type_name(t));
+            bad = true;
+        } else if (other) {
+            diag(c->m, SEV_ERROR, "DUPLICATE_ARM", a->start, a->end, "`_` stands for everything else, so nothing can come after it");
+        }
+        if (a->is) check_expr(c, a->is, t);
+        for (int j = 0; a->is && j < i; j++) {
+            Expr *b = s->arms.v[j]->is;
+            if (b && b->kind == a->is->kind && (t->kind == TY_TEXT ? b->text_len == a->is->text_len && memcmp(b->text, a->is->text, (size_t)b->text_len) == 0 : b->ival == a->is->ival))
+                diag(c->m, SEV_ERROR, "DUPLICATE_ARM", a->start, a->end, "this is already matched above");
+        }
+        other |= a->other;
+        if (s->as_value) needs_value(&a->body);
+        falls |= check_block(c, &a->body);
+    }
+    if (!other && !bad) {
+        Diag *d = diag(c->m, SEV_ERROR, "NOT_EXHAUSTIVE", s->start, s->e->end, "`match` on %s needs a last branch `_` for everything else", type_name(t));
+        diag_fix(d, FIX_SUGGESTION, s->end - 1, s->end - 1, s->as_value ? "_ => hole \"handle all others\",\n" : "_ => { hole \"handle all others\"; }\n", "add it as a hole");
+    }
+    return falls || !other;
+}
+
 static bool check_match(Checker *c, Stmt *s) {
     Type *t = check_expr(c, s->e, NULL);
+    if (t->kind == TY_TEXT || t->kind == TY_INT) return match_plain(c, s, t);
     bool matchable = t->kind == TY_OPTION || t->kind == TY_RESULT ||
                      (t->kind == TY_NAMED && t->decl->kind == D_ENUM);
     if (!matchable) {
         if (t->kind != TY_ERROR)
             diag(c->m, SEV_ERROR, "BAD_TYPE", s->e->start, s->e->end,
-                 "`match` works on Option, Result and enums, not %s; use `if`", type_name(t));
+                 "`match` works on Option, Result, enums, Text and Int, not %s; use `if`", type_name(t));
         return true;
     }
     if (s->as_value)
@@ -1686,6 +1724,7 @@ static bool check_stmt(Checker *c, Stmt *s) {
         int mark = c->locals.n;
         check_invariants(c, s);
         s->slot = add_local(c, s->name, t->kind == TY_LIST ? t->a : T_ERR_, s->name_start, s->name_end);
+        if (s->slot >= 0) c->locals.v[c->locals.n - 1].bound = true;
         bool outer = c->saw_break;
         c->loops++;
         check_block(c, &s->body);
@@ -2048,7 +2087,9 @@ void check_program(Program *p) {
             if (!m->imports.v[j].used)
                 diag(m, SEV_WARNING, "UNUSED_IMPORT", m->imports.v[j].start, m->imports.v[j].end,
                      "`%s` is never used", m->imports.v[j].alias);
-        if (m != p->prelude && m->parsed_ok) check_canonical(m);
+        /* The layout of a package is up to those who share it. */
+        bool package = m != p->root && (strncmp(m->path, "packages/", 9) == 0 || strstr(m->path, "/packages/"));
+        if (m != p->prelude && m->parsed_ok && !package) check_canonical(m);
     }
     free(c.locals.v);
     if (p->errors) return;

@@ -49,6 +49,7 @@ static Stmt *clone_stmt(Stmt *s) {
         Arm *a = arena(sizeof *a);
         *a = *s->arms.v[i];
         a->slots = arena(((size_t)a->nbinds + 1) * sizeof *a->slots);
+        a->is = clone_expr(a->is);
         a->body = clone_block(&s->arms.v[i]->body);
         keep_push(c->arms, a);
     }

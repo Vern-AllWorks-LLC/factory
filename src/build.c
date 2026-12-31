@@ -467,10 +467,34 @@ static void gen_for(Gen *g, Stmt *s) {
     }
 }
 
+static void c_string(Buf *b, const char *s, size_t n);
+
 static void gen_match(Gen *g, Stmt *s) {
     bool owned;
     Type *t = s->e->type;
     const char *v = peek(g, s->e, &owned);
+    if (t->kind == TY_TEXT || t->kind == TY_INT) {
+        /* Which branch it is, before one of them changes what was looked at. */
+        int id = g->temps++;
+        line(g, "int which%d = %d;", id, s->arms.n - 1);
+        for (int i = 0; i < s->arms.n; i++) {
+            Expr *is = s->arms.v[i]->is;
+            if (!is) continue;
+            Buf literal = {0};
+            if (is->kind == E_TEXT) c_string(&literal, is->text, (size_t)is->text_len);
+            const char *test = is->kind == E_TEXT ? S("native_is_text(%s, %s, %d)", v, buf_str(&literal), is->text_len) : S("%s == %s", v, gen(g, is));
+            buf_free(&literal);
+            line(g, "%sif (%s) which%d = %d;", i ? "else " : "", test, id, i);
+        }
+        if (owned) drop(g, v, t);
+        for (int i = 0; i < s->arms.n; i++) {
+            if (i + 1 < s->arms.n) line(g, "%sif (which%d == %d) {", i ? "else " : "", id, i);
+            else line(g, i ? "else {" : "{");
+            gen_block(g, &s->arms.v[i]->body);
+            line(g, "}");
+        }
+        return;
+    }
     /* An arm may change the variable that was looked at, but only after its
      * names are bound. */
     if (!owned) v = temp(g, "Value", v);

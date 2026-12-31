@@ -26,7 +26,7 @@ static bool ends_with(const char *s, const char *end) {
 static int by_name(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
 
 static void collect(Folder *f, const char *path, const char *prefix, int depth, Files *out) {
-    static const char *const skip[] = {"node_modules", "target", "build", "dist", "vendor", "__pycache__"};
+    static const char *const skip[] = {"node_modules", "target", "build", "dist", "packages", "vendor", "__pycache__"};
     Names names = {0};
     if (depth > 16 || out->n > MAX_FILES || os_list_beneath(f, path, &names)) return;
     if (names.n) qsort(names.v, (size_t)names.n, sizeof *names.v, by_name);

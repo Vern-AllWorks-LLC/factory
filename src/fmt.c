@@ -234,6 +234,12 @@ static bool flat_if(Buf *b, Stmt *s, bool comments) {
 }
 
 static void fmt_pattern(Buf *b, Arm *a) {
+    if (a->is && a->is->kind == E_TEXT) fmt_text_literal(b, a->is->text, (size_t)a->is->text_len);
+    else if (a->is) buf_printf(b, "%lld", (long long)a->is->ival);
+    if (a->is || a->other) {
+        buf_puts(b, a->other ? "_ => " : " => ");
+        return;
+    }
     if (a->mod) buf_printf(b, "%s.", a->mod);
     if (a->type_name) buf_printf(b, "%s.", a->type_name);
     buf_puts(b, a->variant);

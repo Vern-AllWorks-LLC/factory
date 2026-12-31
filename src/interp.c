@@ -1638,6 +1638,8 @@ static void exec_parallel(Interp *in, Stmt *s) {
     decref(in, r);
 }
 
+bool native_is_text(Value v, const char *s, int64_t n) { return v.u.o->n == n && memcmp(v.u.o->u.s, s, (size_t)n) == 0; }
+
 static Flow exec_for(Interp *in, Stmt *s) {
     int id = s->e->kind == E_CALL && s->e->builtin ? (int)s->e->builtin->id : -1;
     /* A range is counted, not built, and characters are taken from their text.
@@ -1727,6 +1729,16 @@ static Flow exec(Interp *in, Stmt *s) {
     case S_PARALLEL: exec_parallel(in, s); return FLOW_NEXT;
     case S_MATCH: {
         v = eval(in, s->e);
+        if (s->e->type->kind == TY_TEXT || s->e->type->kind == TY_INT) {
+            Arm *hit = NULL;
+            for (int i = 0; i < s->arms.n && !hit; i++) {
+                Arm *a = s->arms.v[i];
+                if (a->other || (a->is->kind == E_INT ? v.u.i == a->is->ival : native_is_text(v, a->is->text, a->is->text_len))) hit = a;
+            }
+            decref(in, v);
+            if (!hit) raise_fault(in, "internal", cur_mod(in), s->start, s->end, "no branch matched");
+            return exec_block(in, &hit->body);
+        }
         int tag = value_tag(v);
         for (int i = 0; i < s->arms.n; i++) {
             Arm *a = s->arms.v[i];

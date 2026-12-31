@@ -1431,6 +1431,18 @@ static Sym *run_rhs(Prover *p, State *s, Expr *e, Outcomes *out) {
 static void run_match(Prover *p, State s, Stmt *x, Outcomes *out) {
     Sym *v = eval(p, &s, x->e);
     Type *t = x->e->type;
+    if (t->kind == TY_TEXT || t->kind == TY_INT) {
+        for (int i = 0; i < x->arms.n; i++) {
+            State arm = fork_state(&s);
+            if (x->arms.v[i]->is) {
+                Form *is = equal(p, &s, v, eval(p, &s, x->arms.v[i]->is), t, 0);
+                assume(&arm, is);
+                assume(&s, f_not(is)); /* for the branches below */
+            }
+            if (!follows(arm.facts, &f_false)) run_block(p, arm, &x->arms.v[i]->body, out);
+        }
+        return;
+    }
     Lin *tag = v->k == S_TERM ? tag_of(&s, v->t, t) : NULL;
     for (int i = 0; i < x->arms.n; i++) {
         Arm *a = x->arms.v[i];
