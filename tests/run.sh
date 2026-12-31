@@ -269,7 +269,7 @@ else
     python3 -I server.py > port 2> /dev/null &
     server=$!
     trap 'kill $server 2> /dev/null; rm -rf "$T"' EXIT
-    for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s port ] || sleep 0.2; done
+    n=0; while [ ! -s port ] && [ $n -lt 150 ]; do sleep 0.2; n=$((n + 1)); done
     at=127.0.0.1:$(cat port)
     run 0 net-post "$F" run net.fact --allow-net=$at --record net.jsonl -- POST "http://$at/a/b?q=1" X-A
     has net-post '200 POST /a/b?q=1 ping v1 None'
