@@ -1,0 +1,20 @@
+// Quotient that rounds toward zero.
+fn divide(a: Int, b: Int) -> Int
+    requires b != 0
+    requires !(a == -9223372036854775808 && b == -1)
+    ensures result * b + a % b == a
+{
+    return a / b;
+}
+
+test "divides evenly" {
+    expect divide(12, 4) == 3;
+}
+
+test "undoes multiplication" (a: Small, b: Small)
+    requires b.value != 0
+{
+    expect divide(a.value * b.value, b.value) == a.value;
+}
+
+type Small = Int where value >= -1000000 && value <= 1000000;

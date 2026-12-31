@@ -1,0 +1,108 @@
+/* Factory: builtin functions. Each line gives an identifier, the signature in
+ * Factory syntax (the checker parses it) and a one-line description.
+ * EFFECT builtins act on the outside world, and are recorded and replayed.
+ * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
+#ifndef FACTORY_BUILTINS_H
+#define FACTORY_BUILTINS_H
+
+#include "ast.h"
+
+#define BUILTINS(PURE, EFFECT)                                                                     \
+    PURE(INT_TO_TEXT, "int.to_text(n: Int) -> Text", "Decimal text.")                              \
+    PURE(INT_PARSE, "int.parse(t: Text) -> Option<Int>", "Decimal digits with an optional leading minus; None otherwise.") \
+    PURE(INT_TO_FLOAT, "int.to_float(n: Int) -> Float", "Nearest Float.")                          \
+    PURE(INT_RANGE, "int.range(from: Int, to: Int) -> List<Int>", "from, from + 1, ... up to but not including to. Free in a for loop.") \
+    PURE(INT_MIN, "int.min(a: Int, b: Int) -> Int", "The smaller value.")                          \
+    PURE(INT_MAX, "int.max(a: Int, b: Int) -> Int", "The larger value.")                           \
+    PURE(INT_ABS, "int.abs(n: Int) -> Int", "Absolute value; faults on the least Int.")            \
+    PURE(FLOAT_ADD, "float.add(a: Float, b: Float) -> Float", "Sum. Any Float result that is not finite is a fault.") \
+    PURE(FLOAT_SUB, "float.sub(a: Float, b: Float) -> Float", "Difference.")                       \
+    PURE(FLOAT_MUL, "float.mul(a: Float, b: Float) -> Float", "Product.")                          \
+    PURE(FLOAT_DIV, "float.div(a: Float, b: Float) -> Float", "Quotient; faults when b is zero.")  \
+    PURE(FLOAT_SQRT, "float.sqrt(a: Float) -> Float", "Square root; faults when a is negative.")   \
+    PURE(FLOAT_FLOOR, "float.floor(a: Float) -> Float", "Largest whole Float that is not greater.") \
+    PURE(FLOAT_LESS, "float.less(a: Float, b: Float) -> Bool", "a < b.")                           \
+    PURE(FLOAT_TO_INT, "float.to_int(a: Float) -> Option<Int>", "Truncate toward zero; None if out of range.") \
+    PURE(FLOAT_TO_TEXT, "float.to_text(a: Float) -> Text", "Shortest text that parses back to the same value.") \
+    PURE(FLOAT_PARSE, "float.parse(t: Text) -> Option<Float>", "Parse 1.5, -2 or 1.0e9.")          \
+    PURE(BOOL_TO_TEXT, "bool.to_text(b: Bool) -> Text", "true or false.")                          \
+    PURE(TEXT_LENGTH, "text.length(t: Text) -> Int", "Number of code points.")                     \
+    PURE(TEXT_SLICE, "text.slice(t: Text, from: Int, to: Int) -> Text", "Code points from..to; requires 0 <= from <= to <= length.") \
+    PURE(TEXT_SPLIT, "text.split(t: Text, separator: Text) -> List<Text>", "Split at each separator, which must not be empty.") \
+    PURE(TEXT_JOIN, "text.join(parts: List<Text>, separator: Text) -> Text", "Concatenate with a separator between parts.") \
+    PURE(TEXT_CHARS, "text.chars(t: Text) -> List<Text>", "One Text per code point.")              \
+    PURE(TEXT_INDEX_OF, "text.index_of(t: Text, part: Text) -> Option<Int>", "Code point index of the first occurrence.") \
+    PURE(TEXT_CONTAINS, "text.contains(t: Text, part: Text) -> Bool", "Whether part occurs in t.") \
+    PURE(TEXT_STARTS_WITH, "text.starts_with(t: Text, prefix: Text) -> Bool", "Prefix test.")      \
+    PURE(TEXT_ENDS_WITH, "text.ends_with(t: Text, suffix: Text) -> Bool", "Suffix test.")          \
+    PURE(TEXT_REPLACE, "text.replace(t: Text, old: Text, new: Text) -> Text", "Replace every occurrence; old must not be empty.") \
+    PURE(TEXT_TRIM, "text.trim(t: Text) -> Text", "Remove spaces, tabs and line breaks at both ends.") \
+    PURE(TEXT_LOWER, "text.lower(t: Text) -> Text", "Lower-case ASCII letters.")                   \
+    PURE(TEXT_UPPER, "text.upper(t: Text) -> Text", "Upper-case ASCII letters.")                   \
+    PURE(TEXT_COMPARE, "text.compare(a: Text, b: Text) -> Int", "-1, 0 or 1, by code point.")      \
+    PURE(TEXT_CODE, "text.code(t: Text) -> Int", "First code point; t must not be empty.")         \
+    PURE(TEXT_FROM_CODE, "text.from_code(code: Int) -> Option<Text>", "Text of one code point; None if invalid.") \
+    PURE(TEXT_SHA256, "text.sha256(t: Text) -> Text", "SHA-256 of the UTF-8 bytes, in hex.")       \
+    PURE(LIST_LENGTH, "list.length(xs: List<T>) -> Int", "Number of items.")                       \
+    PURE(LIST_AT, "list.at(xs: List<T>, index: Int) -> T", "The item; requires 0 <= index < length.") \
+    PURE(LIST_GET, "list.get(xs: List<T>, index: Int) -> Option<T>", "The item, or None when out of range.") \
+    PURE(LIST_PUSH, "list.push(xs: List<T>, item: T) -> List<T>", "The list with item at the end.") \
+    PURE(LIST_SET, "list.set(xs: List<T>, index: Int, item: T) -> List<T>", "The list with one item replaced; requires 0 <= index < length.") \
+    PURE(LIST_SLICE, "list.slice(xs: List<T>, from: Int, to: Int) -> List<T>", "Items from..to; requires 0 <= from <= to <= length.") \
+    PURE(LIST_CONCAT, "list.concat(a: List<T>, b: List<T>) -> List<T>", "a followed by b.")        \
+    PURE(LIST_REVERSE, "list.reverse(xs: List<T>) -> List<T>", "Items in reverse order.")          \
+    PURE(LIST_CONTAINS, "list.contains(xs: List<T>, item: T) -> Bool", "Whether an equal item occurs.") \
+    PURE(LIST_SORT_INT, "list.sort_int(xs: List<Int>) -> List<Int>", "Ascending order.")           \
+    PURE(LIST_SORT_TEXT, "list.sort_text(xs: List<Text>) -> List<Text>", "Ascending order, by code point.") \
+    PURE(MAP_EMPTY, "map.empty() -> Map<K, V>", "A map with no entries.")                          \
+    PURE(MAP_LENGTH, "map.length(m: Map<K, V>) -> Int", "Number of entries.")                      \
+    PURE(MAP_GET, "map.get(m: Map<K, V>, key: K) -> Option<V>", "The value, or None.")             \
+    PURE(MAP_HAS, "map.has(m: Map<K, V>, key: K) -> Bool", "Whether the key is present.")          \
+    PURE(MAP_SET, "map.set(m: Map<K, V>, key: K, value: V) -> Map<K, V>", "The map with one entry added or replaced.") \
+    PURE(MAP_REMOVE, "map.remove(m: Map<K, V>, key: K) -> Map<K, V>", "The map without the key.")  \
+    PURE(MAP_KEYS, "map.keys(m: Map<K, V>) -> List<K>", "Keys in ascending order.")                \
+    PURE(OPTION_OR, "option.or(o: Option<T>, fallback: T) -> T", "The value inside Some, or the fallback.") \
+    PURE(RESULT_OR, "result.or(r: Result<T, E>, fallback: T) -> T", "The value inside Ok, or the fallback.") \
+    PURE(JSON_ENCODE, "json.encode(value: T) -> Text", "Canonical JSON for any serializable type.") \
+    PURE(JSON_DECODE, "json.decode(t: Text) -> Result<T, Text>", "Parse and validate JSON against the expected type.") \
+    PURE(FILE_NARROW_READ, "file.narrow_read(files: FileRead, folder: Text) -> FileRead", "A capability limited to a sub-folder.") \
+    PURE(FILE_NARROW_WRITE, "file.narrow_write(files: FileWrite, folder: Text) -> FileWrite", "A capability limited to a sub-folder.") \
+    EFFECT(CONSOLE_PRINT, "console.print(console: Console, line: Text) -> Unit", "Write a line to standard output.") \
+    EFFECT(CONSOLE_ERROR, "console.error(console: Console, line: Text) -> Unit", "Write a line to standard error.") \
+    EFFECT(CONSOLE_READ_LINE, "console.read_line(console: Console) -> Option<Text>", "Read a line from standard input; None at the end.") \
+    EFFECT(FILE_READ, "file.read(files: FileRead, path: Text) -> Result<Text, Text>", "Read a UTF-8 file.") \
+    EFFECT(FILE_LIST, "file.list(files: FileRead, path: Text) -> Result<List<Text>, Text>", "Sorted names in a folder; `.` is the granted folder.") \
+    EFFECT(FILE_WRITE, "file.write(files: FileWrite, path: Text, content: Text) -> Result<Unit, Text>", "Create or replace a file.") \
+    EFFECT(FILE_REMOVE, "file.remove(files: FileWrite, path: Text) -> Result<Unit, Text>", "Delete a file.") \
+    EFFECT(ENV_GET, "env.get(env: Env, name: Text) -> Option<Text>", "Read a granted environment variable.") \
+    EFFECT(CLOCK_NOW_MS, "clock.now_ms(clock: Clock) -> Int", "Milliseconds since 1970-01-01 UTC.") \
+    EFFECT(CLOCK_SLEEP_MS, "clock.sleep_ms(clock: Clock, duration: Int) -> Unit", "Pause; requires duration >= 0.") \
+    EFFECT(RANDOM_INT, "random.int(random: Random, from: Int, to: Int) -> Int", "Uniform, from inclusive to exclusive; requires from < to.") \
+    EFFECT(PROCESS_RUN, "process.run(process: Process, command: List<Text>, input: Text, timeout_ms: Int) -> Result<ProcessOutput, Text>", "Run a granted program directly, without a shell.")
+
+#define AS_ID(id, sig, doc) B_##id,
+typedef enum { BUILTINS(AS_ID, AS_ID) B_COUNT } BuiltinId;
+#undef AS_ID
+
+typedef struct Builtin {
+    BuiltinId id;
+    bool effect;
+    const char *sig, *doc;
+    const char *ns, *name; /* interned */
+    int nparams;
+    const char *param_names[4];
+    Type *params[4];
+    Type *result;
+} Builtin;
+
+extern Builtin builtins[B_COUNT];
+
+/* Types that builtins mention, declared in Factory itself. */
+#define PRELUDE_SOURCE                    \
+    "record ProcessOutput {\n"            \
+    "    exit_code: Int,\n"               \
+    "    stdout: Text,\n"                 \
+    "    stderr: Text,\n"                 \
+    "}\n"
+
+#endif

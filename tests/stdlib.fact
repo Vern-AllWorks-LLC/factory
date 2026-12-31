@@ -1,0 +1,233 @@
+record Pair {
+    left: Int,
+    right: Text,
+}
+
+enum Tree {
+    Leaf,
+    Node(left: Tree, value: Int, right: Tree),
+}
+
+type Even = Int where value % 2 == 0;
+
+type Tiny = Even where value.value >= -8 && value.value <= 8;
+
+const limit: Int = 10 * 10;
+
+const names: List<Text> = ["b", "a"];
+
+fn grow(tree: Tree, value: Int) -> Tree {
+    match tree {
+        Tree.Leaf => {
+            return Tree.Node(left: Tree.Leaf, value: value, right: Tree.Leaf);
+        }
+        Tree.Node(left, here, right) => {
+            if value < here {
+                return Tree.Node(left: grow(left, value), value: here, right: right);
+            }
+            return Tree.Node(left: left, value: here, right: grow(right, value));
+        }
+    }
+}
+
+fn flatten(tree: Tree) -> List<Int> {
+    match tree {
+        Tree.Leaf => {
+            return [];
+        }
+        Tree.Node(left, value, right) => {
+            return list.concat(list.push(flatten(left), value), flatten(right));
+        }
+    }
+}
+
+fn parse_pair(t: Text) -> Result<Pair, Text> {
+    let pair: Pair = try json.decode(t);
+    return Ok(pair);
+}
+
+fn first_over(xs: List<Int>, bound: Int) -> Option<Int> {
+    for x in xs {
+        if x <= bound {
+            continue;
+        }
+        return Some(x);
+    }
+    return None;
+}
+
+fn collatz(from: Int) -> Int
+    requires from > 0
+{
+    var n: Int = from;
+    var steps: Int = 0;
+    while true {
+        if n == 1 {
+            break;
+        } else if n % 2 == 0 {
+            set n = n / 2;
+        } else {
+            set n = 3 * n + 1;
+        }
+        set steps = steps + 1;
+    }
+    return steps;
+}
+
+test "integers" {
+    expect int.to_text(-9223372036854775808) == "-9223372036854775808";
+    expect int.parse("-9223372036854775808") == Some(-9223372036854775808);
+    expect int.parse("9223372036854775808") == None;
+    expect int.parse("") == None;
+    expect int.parse("+1") == None;
+    expect int.parse("12a") == None;
+    expect -7 / 2 == -3;
+    expect -7 % 2 == -1;
+    expect -9223372036854775808 % -1 == 0;
+    expect int.min(2, 1) == 1 && int.max(2, 1) == 2 && int.abs(-3) == 3;
+    expect int.range(2, 5) == [2, 3, 4];
+    expect list.length(int.range(5, 2)) == 0;
+    expect 2 + 3 * 4 - 1 == 13;
+    expect (2 + 3) * (4 - 1) == 15;
+    expect 10 - (4 - 3) == 9;
+}
+
+test "floats" {
+    expect float.add(0.5, 0.25) == 0.75;
+    expect float.to_text(float.div(1.0, 3.0)) == "0.3333333333333333";
+    expect float.to_text(1.0e+30) == "1.0e+30";
+    expect float.parse("1e3") == Some(1000.0);
+    expect float.parse("nan") == None;
+    expect float.parse("1.") == None;
+    expect float.to_int(-2.9) == Some(-2);
+    expect float.to_int(1.0e+19) == None;
+    expect float.floor(-0.5) == -1.0;
+    expect float.sqrt(9.0) == 3.0;
+    expect float.less(1.0, 2.0);
+    expect int.to_float(3) == 3.0;
+}
+
+test "text" {
+    let t: Text = "héllo, 日本 🙂";
+    expect text.length(t) == 11;
+    expect text.slice(t, 1, 2) == "é";
+    expect text.slice(t, 7, 9) == "日本";
+    expect text.slice(t, 11, 11) == "";
+    expect text.index_of(t, "日") == Some(7);
+    expect text.index_of(t, "z") == None;
+    expect text.split("a,b,,c", ",") == ["a", "b", "", "c"];
+    expect text.split("", ",") == [""];
+    expect text.join(["x", "y"], "--") == "x--y";
+    expect text.join([], "--") == "";
+    expect text.chars("aé") == ["a", "é"];
+    expect text.replace("aaa", "a", "bb") == "bbbbbb";
+    expect text.trim(" \t x y \n") == "x y";
+    expect text.upper("aé1") == "Aé1" && text.lower("AB") == "ab";
+    expect text.starts_with(t, "hé") && text.ends_with(t, "🙂");
+    expect !text.contains("abc", "abcd");
+    expect text.compare("a", "b") == -1 && text.compare("b", "a") == 1 && text.compare("", "") == 0;
+    expect text.code("日") == 26085;
+    expect text.from_code(128578) == Some("🙂");
+    expect text.from_code(55296) == None;
+    expect text.code("\u{7}") == 7;
+    expect text.sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    expect text.sha256("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    expect bool.to_text(true) == "true";
+}
+
+test "lists" {
+    let xs: List<Int> = [3, 1, 2];
+    expect list.at(xs, 2) == 2;
+    expect list.get(xs, 3) == None && list.get(xs, 0) == Some(3);
+    expect list.push(xs, 9) == [3, 1, 2, 9];
+    expect list.set(xs, 0, 7) == [7, 1, 2];
+    expect xs == [3, 1, 2];
+    expect list.slice(xs, 1, 3) == [1, 2];
+    expect list.concat(xs, xs) == [3, 1, 2, 3, 1, 2];
+    expect list.reverse(xs) == [2, 1, 3];
+    expect list.contains(xs, 2) && !list.contains(xs, 4);
+    expect list.sort_int(xs) == [1, 2, 3];
+    expect list.sort_text(names) == ["a", "b"];
+    expect first_over(xs, 2) == Some(3) && first_over(xs, 3) == None;
+}
+
+test "changing a variable leaves other holders alone" {
+    var xs: List<Int> = [1];
+    let before: List<Int> = xs;
+    set xs = list.push(xs, 2);
+    for x in xs {
+        set xs = list.push(xs, x * 10);
+    }
+    expect before == [1];
+    expect xs == [1, 2, 10, 20];
+    var t: Text = "a";
+    let old: Text = t;
+    set t = t ++ "b";
+    set t = t ++ t;
+    expect old == "a" && t == "abab";
+}
+
+test "maps" {
+    var m: Map<Text, Int> = map.empty();
+    set m = map.set(m, "b", 2);
+    set m = map.set(m, "a", 1);
+    let old: Map<Text, Int> = m;
+    set m = map.set(m, "a", 5);
+    set m = map.remove(m, "zz");
+    expect map.keys(m) == ["a", "b"];
+    expect map.get(m, "a") == Some(5) && map.get(old, "a") == Some(1);
+    expect map.length(map.remove(m, "a")) == 1 && map.length(m) == 2;
+    expect map.has(m, "b") && !map.has(m, "c");
+    expect json.encode(m) == "{\"a\":5,\"b\":2}";
+}
+
+test "options and results" {
+    expect option.or(None, 3) == 3 && option.or(Some(4), 3) == 4;
+    let bad: Result<Int, Text> = Err("no");
+    expect result.or(bad, 1) == 1;
+    expect Even.from(3) == None && Even.from(4) == Some(Even(4));
+    expect Tiny.from(Even(10)) == None;
+    expect Tiny(Even(-8)).value.value == -8;
+}
+
+test "json is strict" {
+    expect parse_pair("{\"left\": 1, \"right\": \"\\u00e9\\ud83d\\ude42\"}") == Ok(
+        Pair(left: 1, right: "é🙂"),
+    );
+    expect parse_pair("{\"left\": 1}") == Err("$: missing field `right`");
+    expect parse_pair("{\"left\": 1.0, \"right\": \"\"}") == Err(
+        "$.left: expected a whole number in the Int range",
+    );
+    expect parse_pair("{\"left\": 1, \"left\": 1}") == Err("$.left: repeated field");
+    expect parse_pair("{\"other\": 1}") == Err("$.other: unknown field");
+    expect parse_pair("{\"left\": 1, \"right\": \"\"} x") == Err(
+        "$: text after the end of the value",
+    );
+    let odd: Result<List<Even>, Text> = json.decode("[2, 3]");
+    expect odd == Err("$[1]: not a valid Even: requires value % 2 == 0");
+}
+
+test "enums and recursion" {
+    var tree: Tree = Tree.Leaf;
+    for x in [5, 2, 8, 1] {
+        set tree = grow(tree, x);
+    }
+    expect flatten(tree) == [1, 2, 5, 8];
+    expect collatz(27) == 111;
+    expect limit == 100;
+}
+
+test "every tree survives JSON" (tree: Tree, pairs: Map<Int, Option<Pair>>, tiny: Tiny) {
+    let a: Result<Tree, Text> = json.decode(json.encode(tree));
+    expect a == Ok(tree);
+    let b: Result<Map<Int, Option<Pair>>, Text> = json.decode(json.encode(pairs));
+    expect b == Ok(pairs);
+    expect tiny.value.value % 2 == 0;
+}
+
+test "text and floats survive their textual forms" (t: Text, f: Float) {
+    expect text.join(text.chars(t), "") == t;
+    expect float.parse(float.to_text(f)) == Some(f);
+    let back: Result<Text, Text> = json.decode(json.encode(t));
+    expect back == Ok(t);
+}

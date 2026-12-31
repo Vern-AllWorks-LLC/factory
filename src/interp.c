@@ -1,0 +1,1377 @@
+/* Factory: the evaluator.
+ * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
+#include "interp.h"
+
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "host.h"
+#include "json.h"
+#include "query.h"
+
+char *stack_limit;
+
+/* ---- limits and faults ---- */
+
+void guard_stack(Interp *in) {
+    char here;
+    if (stack_limit && &here < stack_limit)
+        raise_fault(in, "call_depth", NULL, 0, 0, "evaluation is nested too deeply");
+}
+
+void charge(Interp *in, uint64_t steps) {
+    in->steps += steps;
+    if (in->steps > in->max_steps) {
+        in->steps = in->max_steps;
+        raise_fault(in, "step_limit", NULL, 0, 0, "the run used its %llu steps",
+                    (unsigned long long)in->max_steps);
+    }
+}
+
+static const char *expr_source(Expr *e) {
+    Buf b = {0};
+    fmt_expr(&b, e);
+    char *s = arena_strn(buf_str(&b), b.len);
+    buf_free(&b);
+    return s;
+}
+
+static const char *shown(Value v, Type *t) {
+    Buf b = {0};
+    show_value(&b, v, t, 200);
+    char *s = arena_strn(buf_str(&b), b.len);
+    buf_free(&b);
+    return s;
+}
+
+#define TRACE_FRAMES 20
+
+static void build_trace(Interp *in, Fault *f) {
+    Buf b = {0};
+    buf_putc(&b, '[');
+    int shown_frames = 0;
+    for (int i = in->depth - 1; i >= 0 && shown_frames < TRACE_FRAMES; i--) {
+        Frame *fr = &in->frames[i];
+        if (fr->d->kind != D_FN && fr->d->kind != D_TEST) continue;
+        buf_puts(&b, shown_frames++ ? ",{\"function\":" : "{\"function\":");
+        json_cstr(&b, fr->d->name);
+        buf_puts(&b, ",\"arguments\":{");
+        bool first = true;
+        for (int j = 0; j < fr->d->params.n; j++) {
+            Param *p = &fr->d->params.v[j];
+            if (p->te->type->kind == TY_CAP) continue;
+            if (!first) buf_putc(&b, ',');
+            first = false;
+            json_cstr(&b, p->name);
+            buf_putc(&b, ':');
+            json_cstr(&b, shown(in->stack[fr->base + j], p->te->type));
+        }
+        buf_putc(&b, '}');
+        if (fr->site && i > 0) {
+            Module *m = in->frames[i - 1].d->mod;
+            int line, col;
+            line_col(m->src, m->len, fr->site->start, &line, &col);
+            buf_puts(&b, ",\"called_from\":");
+            json_cstr(&b, arena_printf("%s:%d:%d", m->path, line, col));
+        }
+        buf_putc(&b, '}');
+    }
+    buf_putc(&b, ']');
+    f->trace = arena_strn(buf_str(&b), b.len);
+    buf_free(&b);
+}
+
+NORETURN void raise_fault(Interp *in, const char *kind, Module *m, int start, int end, const char *fmt, ...) {
+    char msg[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof msg, fmt, ap);
+    va_end(ap);
+    size_t n = strlen(msg);
+    while (n > 0 && utf8_count(msg, n) < 0) n--;
+    if (!m && in->cur) {
+        m = in->cur_mod;
+        start = in->cur->start;
+        end = in->cur->end;
+    }
+    /* `contract`, `left` and `right` are set by the caller beforehand. */
+    in->fault.kind = kind;
+    in->fault.message = arena_strn(msg, n);
+    in->fault.mod = m;
+    in->fault.start = start;
+    in->fault.end = end;
+    build_trace(in, &in->fault);
+    if (!in->handler) {
+        fprintf(stderr, "factory: internal error: unhandled fault: %s\n", msg);
+        exit(70);
+    }
+    longjmp(*in->handler, 1);
+}
+
+void fault_json(Buf *b, Fault *f) {
+    buf_printf(b, "{\"kind\":\"%s\",\"message\":", f->kind);
+    json_cstr(b, f->message);
+    if (f->mod) {
+        int l1, c1;
+        line_col(f->mod->src, f->mod->len, f->start, &l1, &c1);
+        buf_puts(b, ",\"file\":");
+        json_cstr(b, f->mod->path);
+        const char *node = node_at(f->mod, f->start, f->end);
+        if (node) {
+            buf_puts(b, ",\"node\":");
+            json_cstr(b, node);
+        }
+        buf_printf(b, ",\"span\":{\"start\":%d,\"end\":%d,\"line\":%d,\"column\":%d}", f->start, f->end, l1, c1);
+    }
+    if (f->contract) {
+        buf_puts(b, ",\"contract\":");
+        json_cstr(b, f->contract);
+    }
+    if (f->left) {
+        buf_puts(b, ",\"left\":");
+        json_cstr(b, f->left);
+        buf_puts(b, ",\"right\":");
+        json_cstr(b, f->right);
+    }
+    buf_printf(b, ",\"trace\":%s}", f->trace);
+}
+
+void fault_text(Buf *b, Fault *f) {
+    if (f->mod) {
+        int line, col;
+        line_col(f->mod->src, f->mod->len, f->start, &line, &col);
+        buf_printf(b, "%s:%d:%d: ", f->mod->path, line, col);
+    }
+    buf_printf(b, "fault[%s]: %s\n", f->kind, f->message);
+    if (f->contract) buf_printf(b, "    contract: %s\n", f->contract);
+    if (f->left) buf_printf(b, "    left:  %s\n    right: %s\n", f->left, f->right);
+    if (f->trace && strcmp(f->trace, "[]") != 0) buf_printf(b, "    trace: %s\n", f->trace);
+}
+
+bool interp_protect(Interp *in, void (*fn)(Interp *, void *), void *arg) {
+    jmp_buf here;
+    jmp_buf *volatile outer = in->handler;
+    volatile int sp = in->sp, depth = in->depth;
+    /* Everything allocated after the mark belongs to fn. */
+    Obj *mark = xmalloc(sizeof *mark);
+    memset(mark, 0, sizeof *mark);
+    mark->kind = O_MARK;
+    mark->next = in->objs;
+    if (in->objs) in->objs->prev = mark;
+    in->objs = mark;
+    memset(&in->fault, 0, sizeof in->fault);
+    volatile bool ok = false;
+    if (setjmp(here) == 0) {
+        in->handler = &here;
+        fn(in, arg);
+        ok = true;
+    }
+    in->handler = outer;
+    if (!ok) {
+        while (in->objs != mark) {
+            Obj *o = in->objs;
+            in->objs = o->next;
+            size_t item = o->kind == O_TEXT || o->kind == O_CAP ? 1
+                          : o->kind == O_MAP ? 2 * sizeof(Value) : sizeof(Value);
+            if (o->kind != O_MARK) in->mem -= sizeof *o + (size_t)o->cap * item;
+            if (o->kind == O_TEXT || o->kind == O_CAP) free(o->u.s);
+            else free(o->u.v);
+            free(o);
+        }
+        mark->prev = NULL;
+        in->sp = sp;
+        in->depth = depth;
+        in->ret = v_unit();
+        in->cur = NULL;
+    }
+    if (mark->prev) mark->prev->next = mark->next;
+    else in->objs = mark->next;
+    if (mark->next) mark->next->prev = mark->prev;
+    free(mark);
+    return ok;
+}
+
+void interp_init(Interp *in, Program *p, Host *host) {
+    memset(in, 0, sizeof *in);
+    in->prog = p;
+    in->host = host;
+    in->max_steps = DEFAULT_MAX_STEPS;
+    in->max_mem = DEFAULT_MAX_MEM;
+    in->max_depth = DEFAULT_MAX_DEPTH;
+    in->ret = v_unit();
+}
+
+static void obj_free_storage(Obj *o) {
+    if (o->kind == O_TEXT || o->kind == O_CAP) free(o->u.s);
+    else free(o->u.v);
+    free(o);
+}
+
+void interp_reset(Interp *in) {
+    while (in->objs) {
+        Obj *o = in->objs;
+        in->objs = o->next;
+        obj_free_storage(o);
+    }
+    in->mem = 0;
+    in->steps = 0;
+    in->sp = in->depth = 0;
+    in->ret = v_unit();
+}
+
+void interp_free(Interp *in) {
+    interp_reset(in);
+    free(in->stack);
+    free(in->frames);
+}
+
+/* ---- values ---- */
+
+Value v_unit(void) { return (Value){.k = V_UNIT, .u.i = 0}; }
+Value v_int(int64_t i) { return (Value){.k = V_INT, .u.i = i}; }
+Value v_bool(bool b) { return (Value){.k = V_BOOL, .u.i = b}; }
+Value v_float(double f) { return (Value){.k = V_FLOAT, .u.f = f}; }
+Value v_tag(int tag) { return (Value){.k = V_TAG, .u.i = tag}; }
+static Value v_obj(Obj *o) { return (Value){.k = V_OBJ, .u.o = o}; }
+
+static size_t item_size(Obj *o) {
+    return o->kind == O_TEXT || o->kind == O_CAP ? 1 : o->kind == O_MAP ? 2 * sizeof(Value) : sizeof(Value);
+}
+
+static void take_mem(Interp *in, size_t n) {
+    if (n > in->max_mem || in->mem > in->max_mem - n)
+        raise_fault(in, "memory_limit", NULL, 0, 0, "the run needs more than its %llu MB of memory",
+                    (unsigned long long)(in->max_mem >> 20));
+    in->mem += n;
+    charge(in, n / 64);
+}
+
+static void obj_reserve(Interp *in, Obj *o, int64_t cap) {
+    if (cap <= o->cap) return;
+    if (o->cap && cap < o->cap * 2) cap = o->cap * 2;
+    size_t item = item_size(o);
+    if ((uint64_t)cap > SIZE_MAX / item / 2) take_mem(in, SIZE_MAX);
+    take_mem(in, (size_t)(cap - o->cap) * item);
+    if (item == 1) o->u.s = xrealloc(o->u.s, (size_t)cap);
+    else o->u.v = xrealloc(o->u.v, (size_t)cap * item);
+    o->cap = cap;
+}
+
+static Obj *new_obj(Interp *in, ObjKind k, int64_t cap) {
+    take_mem(in, sizeof(Obj));
+    Obj *o = xmalloc(sizeof *o);
+    memset(o, 0, sizeof *o);
+    o->rc = 1;
+    o->kind = k;
+    o->next = in->objs;
+    if (in->objs) in->objs->prev = o;
+    in->objs = o;
+    obj_reserve(in, o, cap);
+    return o;
+}
+
+static Value text_take(Interp *in, const char *s, size_t n, int64_t chars) {
+    Obj *o = new_obj(in, O_TEXT, (int64_t)n + 1);
+    if (n) memcpy(o->u.s, s, n);
+    o->u.s[n] = 0;
+    o->n = (int64_t)n;
+    o->chars = chars;
+    return v_obj(o);
+}
+
+Value new_text(Interp *in, const char *s, size_t n) { return text_take(in, s, n, utf8_count(s, n)); }
+
+Value new_list(Interp *in, int64_t n) {
+    Obj *o = new_obj(in, O_LIST, n);
+    for (int64_t i = 0; i < n; i++) o->u.v[i] = v_unit();
+    o->n = n;
+    return v_obj(o);
+}
+
+Value new_map(Interp *in) { return v_obj(new_obj(in, O_MAP, 0)); }
+
+Value new_agg(Interp *in, int tag, int n) {
+    if (n == 0) return v_tag(tag);
+    Obj *o = new_obj(in, O_AGG, n);
+    for (int i = 0; i < n; i++) o->u.v[i] = v_unit();
+    o->n = n;
+    o->tag = tag;
+    return v_obj(o);
+}
+
+Value new_cap(Interp *in, int cap, const char *prefix) {
+    size_t n = strlen(prefix);
+    Obj *o = new_obj(in, O_CAP, (int64_t)n + 1);
+    memcpy(o->u.s, prefix, n + 1);
+    o->n = (int64_t)n;
+    o->tag = cap;
+    return v_obj(o);
+}
+
+static Value variant1(Interp *in, int tag, Value v) {
+    Value r = new_agg(in, tag, 1);
+    r.u.o->u.v[0] = v;
+    return r;
+}
+
+Value v_some(Interp *in, Value v) { return variant1(in, 1, v); }
+Value v_ok(Interp *in, Value v) { return variant1(in, 0, v); }
+Value v_err(Interp *in, const char *msg) { return variant1(in, 1, new_text(in, msg, strlen(msg))); }
+
+Value incref(Value v) {
+    if (v.k == V_OBJ) v.u.o->rc++;
+    return v;
+}
+
+/* Iterative, so that freeing a long chain cannot exhaust the stack. */
+void decref(Interp *in, Value v) {
+    if (v.k != V_OBJ || --v.u.o->rc > 0) return;
+    Obj *dead = v.u.o;
+#define UNLINK(o)                                    \
+    do {                                             \
+        if ((o)->prev) (o)->prev->next = (o)->next;  \
+        else in->objs = (o)->next;                   \
+        if ((o)->next) (o)->next->prev = (o)->prev;  \
+    } while (0)
+    UNLINK(dead);
+    dead->next = NULL;
+    while (dead) {
+        Obj *o = dead;
+        dead = o->next;
+        if (o->kind != O_TEXT && o->kind != O_CAP) {
+            int64_t n = o->kind == O_MAP ? 2 * o->n : o->n;
+            for (int64_t i = 0; i < n; i++) {
+                Value c = o->u.v[i];
+                if (c.k != V_OBJ || --c.u.o->rc > 0) continue;
+                UNLINK(c.u.o);
+                c.u.o->next = dead;
+                dead = c.u.o;
+            }
+        }
+        in->mem -= sizeof *o + (size_t)o->cap * item_size(o);
+        obj_free_storage(o);
+    }
+#undef UNLINK
+}
+
+int value_tag(Value v) { return v.k == V_OBJ ? v.u.o->tag : (int)v.u.i; }
+Value variant_field(Value v, int i) { return v.u.o->u.v[i]; }
+
+static int text_cmp(Obj *a, Obj *b) {
+    int64_t n = a->n < b->n ? a->n : b->n;
+    int c = memcmp(a->u.s, b->u.s, (size_t)n);
+    return c ? (c < 0 ? -1 : 1) : (a->n > b->n) - (a->n < b->n);
+}
+
+bool value_equal(Interp *in, Value a, Value b) {
+    guard_stack(in);
+    charge(in, 1);
+    if (a.k != b.k) return false;
+    if (a.k == V_FLOAT) return a.u.f == b.u.f;
+    if (a.k != V_OBJ) return a.u.i == b.u.i;
+    Obj *x = a.u.o, *y = b.u.o;
+    if (x == y) return true;
+    if (x->n != y->n || x->tag != y->tag) return false;
+    if (x->kind == O_TEXT || x->kind == O_CAP) {
+        charge(in, (uint64_t)x->n / 64);
+        return memcmp(x->u.s, y->u.s, (size_t)x->n) == 0;
+    }
+    int64_t n = x->kind == O_MAP ? 2 * x->n : x->n;
+    for (int64_t i = 0; i < n; i++)
+        if (!value_equal(in, x->u.v[i], y->u.v[i])) return false;
+    return true;
+}
+
+/* An object that may be changed in place: the argument itself if it has no
+ * other owner, else a shallow copy. Consumes the reference. */
+static Obj *own(Interp *in, Value v) {
+    Obj *o = v.u.o;
+    if (o->rc == 1) return o;
+    Obj *c = new_obj(in, o->kind, o->cap ? o->n + 1 : 0);
+    c->tag = o->tag;
+    c->chars = o->chars;
+    if (o->kind == O_TEXT) {
+        memcpy(c->u.s, o->u.s, (size_t)o->n + 1);
+    } else {
+        int64_t n = o->kind == O_MAP ? 2 * o->n : o->n;
+        for (int64_t i = 0; i < n; i++) c->u.v[i] = incref(o->u.v[i]);
+    }
+    c->n = o->n;
+    o->rc--;
+    return c;
+}
+
+void list_push(Interp *in, Obj *l, Value item) {
+    obj_reserve(in, l, l->n + 1);
+    l->u.v[l->n++] = item;
+}
+
+/* Index of the key, or of the place to insert it. */
+static int64_t map_find(Interp *in, Obj *m, Value key, bool *found) {
+    int64_t lo = 0, hi = m->n;
+    *found = false;
+    while (lo < hi) {
+        int64_t mid = lo + (hi - lo) / 2;
+        Value k = m->u.v[2 * mid];
+        int c = key.k == V_INT ? (k.u.i > key.u.i) - (k.u.i < key.u.i) : text_cmp(k.u.o, key.u.o);
+        if (c == 0) return *found = true, mid;
+        if (c < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    charge(in, 1);
+    return lo;
+}
+
+void map_put(Interp *in, Obj *m, Value key, Value val) {
+    bool found;
+    int64_t i = map_find(in, m, key, &found);
+    if (found) {
+        decref(in, m->u.v[2 * i + 1]);
+        decref(in, key);
+        m->u.v[2 * i + 1] = val;
+        return;
+    }
+    obj_reserve(in, m, m->n + 1);
+    charge(in, (uint64_t)(m->n - i) / 16);
+    memmove(m->u.v + 2 * i + 2, m->u.v + 2 * i, (size_t)(m->n - i) * 2 * sizeof(Value));
+    m->u.v[2 * i] = key;
+    m->u.v[2 * i + 1] = val;
+    m->n++;
+}
+
+/* ---- showing values ---- */
+
+static void show(Buf *b, Value v, Type *t, size_t limit, int depth);
+
+static void show_fields(Buf *b, Value v, Params *ps, size_t limit, int depth) {
+    for (int i = 0; i < ps->n && b->len <= limit; i++) {
+        buf_printf(b, "%s%s: ", i ? ", " : "(", ps->v[i].name);
+        show(b, variant_field(v, i), ps->v[i].te->type, limit, depth);
+    }
+    if (ps->n) buf_putc(b, ')');
+}
+
+static void show(Buf *b, Value v, Type *t, size_t limit, int depth) {
+    if (b->len > limit || depth > 40) {
+        buf_puts(b, "...");
+        return;
+    }
+    depth++;
+    switch (t->kind) {
+    case TY_UNIT: buf_puts(b, "unit"); break;
+    case TY_BOOL: buf_puts(b, v.u.i ? "true" : "false"); break;
+    case TY_INT: buf_printf(b, "%lld", (long long)v.u.i); break;
+    case TY_FLOAT: format_float(b, v.u.f); break;
+    case TY_TEXT: {
+        Obj *o = v.u.o;
+        size_t n = (size_t)o->n;
+        bool cut = n > limit;
+        if (cut)
+            for (n = limit; n > 0 && ((unsigned char)o->u.s[n] & 0xc0) == 0x80;) n--;
+        fmt_text_literal(b, o->u.s, n);
+        if (cut) buf_puts(b, "...");
+        break;
+    }
+    case TY_LIST:
+        buf_putc(b, '[');
+        for (int64_t i = 0; i < v.u.o->n && b->len <= limit; i++) {
+            if (i) buf_puts(b, ", ");
+            show(b, v.u.o->u.v[i], t->a, limit, depth);
+        }
+        buf_putc(b, ']');
+        break;
+    case TY_MAP:
+        /* There is no map literal, so this is a description. */
+        buf_puts(b, "map{");
+        for (int64_t i = 0; i < v.u.o->n && b->len <= limit; i++) {
+            if (i) buf_puts(b, ", ");
+            show(b, v.u.o->u.v[2 * i], t->a, limit, depth);
+            buf_puts(b, ": ");
+            show(b, v.u.o->u.v[2 * i + 1], t->b, limit, depth);
+        }
+        buf_putc(b, '}');
+        break;
+    case TY_OPTION:
+    case TY_RESULT: {
+        int tag = value_tag(v);
+        if (t->kind == TY_OPTION && !tag) {
+            buf_puts(b, "None");
+            break;
+        }
+        buf_puts(b, t->kind == TY_OPTION ? "Some(" : tag ? "Err(" : "Ok(");
+        show(b, variant_field(v, 0), t->kind == TY_RESULT && tag ? t->b : t->a, limit, depth);
+        buf_putc(b, ')');
+        break;
+    }
+    case TY_NAMED: {
+        Decl *d = t->decl;
+        buf_puts(b, d->name);
+        if (d->kind == D_REFINE) {
+            buf_putc(b, '(');
+            show(b, v, d->te->type, limit, depth);
+            buf_putc(b, ')');
+        } else if (d->kind == D_RECORD) {
+            show_fields(b, v, &d->params, limit, depth);
+        } else {
+            Variant *var = &d->variants.v[value_tag(v)];
+            buf_printf(b, ".%s", var->name);
+            show_fields(b, v, &var->fields, limit, depth);
+        }
+        break;
+    }
+    default: buf_puts(b, type_name(t));
+    }
+}
+
+void show_value(Buf *b, Value v, Type *t, size_t limit) { show(b, v, t, b->len + limit, 0); }
+
+/* ---- pure builtins ---- */
+
+static NORETURN void bad_argument(Interp *in, const char *msg) {
+    raise_fault(in, "invalid_argument", NULL, 0, 0, "%s", msg);
+}
+
+static Value finite(Interp *in, double d) {
+    if (!isfinite(d)) raise_fault(in, "float_range", NULL, 0, 0, "the Float result is not finite");
+    return v_float(d);
+}
+
+/* Byte offset of a code point index. */
+static size_t text_offset(Obj *t, int64_t index) {
+    if (t->chars == t->n) return (size_t)index;
+    size_t i = 0;
+    while (index > 0) {
+        i++;
+        while (((unsigned char)t->u.s[i] & 0xc0) == 0x80) i++;
+        index--;
+    }
+    return i;
+}
+
+/* Byte offset of a part at or after `from`, or -1. */
+static int64_t text_find(Obj *t, Obj *part, int64_t from) {
+    if (part->n == 0) return from;
+    for (int64_t i = from; i + part->n <= t->n; i++) {
+        const char *p = memchr(t->u.s + i, part->u.s[0], (size_t)(t->n - part->n - i + 1));
+        if (!p) return -1;
+        i = p - t->u.s;
+        if (memcmp(p, part->u.s, (size_t)part->n) == 0) return i;
+    }
+    return -1;
+}
+
+static int cmp_int(const void *a, const void *b) {
+    int64_t x = ((const Value *)a)->u.i, y = ((const Value *)b)->u.i;
+    return (x > y) - (x < y);
+}
+static int cmp_text(const void *a, const void *b) {
+    return text_cmp(((const Value *)a)->u.o, ((const Value *)b)->u.o);
+}
+
+static void check_range(Interp *in, int64_t from, int64_t to, int64_t n) {
+    if (from < 0 || to < from || to > n)
+        raise_fault(in, "index_out_of_range", NULL, 0, 0,
+                    "range %lld..%lld is not within length %lld", (long long)from, (long long)to, (long long)n);
+}
+
+static void check_index(Interp *in, int64_t i, int64_t n) {
+    if (i < 0 || i >= n)
+        raise_fault(in, "index_out_of_range", NULL, 0, 0, "index %lld is not within length %lld", (long long)i,
+                    (long long)n);
+}
+
+static Value ascii_case(Interp *in, Value t, char from, char to, int delta) {
+    Obj *o = own(in, t);
+    for (int64_t i = 0; i < o->n; i++)
+        if (o->u.s[i] >= from && o->u.s[i] <= to) o->u.s[i] = (char)(o->u.s[i] + delta);
+    return v_obj(o);
+}
+
+static bool numeric_text(Obj *t, bool is_float) {
+    const char *s = t->u.s;
+    int64_t i = 0, n = t->n, digits = 0;
+    if (i < n && s[i] == '-') i++;
+    while (i < n && s[i] >= '0' && s[i] <= '9') i++, digits++;
+    if (!digits) return false;
+    if (is_float && i < n && s[i] == '.') {
+        i++;
+        for (digits = 0; i < n && s[i] >= '0' && s[i] <= '9'; i++) digits++;
+        if (!digits) return false;
+    }
+    if (is_float && i < n && (s[i] == 'e' || s[i] == 'E')) {
+        i++;
+        if (i < n && (s[i] == '-' || s[i] == '+')) i++;
+        for (digits = 0; i < n && s[i] >= '0' && s[i] <= '9'; i++) digits++;
+        if (!digits) return false;
+    }
+    return i == n;
+}
+
+static Value parse_int_text(Interp *in, Obj *t) {
+    if (!numeric_text(t, false)) return v_tag(0);
+    int64_t v = 0;
+    bool neg = t->u.s[0] == '-';
+    for (int64_t i = neg; i < t->n; i++) {
+        int d = t->u.s[i] - '0';
+        if (!mul_i64(v, 10, &v) || !(neg ? sub_i64(v, d, &v) : add_i64(v, d, &v))) return v_tag(0);
+    }
+    return v_some(in, v_int(v));
+}
+
+static Value split_text(Interp *in, Obj *t, Obj *sep) {
+    if (sep->n == 0) bad_argument(in, "text.split needs a separator that is not empty; see text.chars");
+    Value r = new_list(in, 0);
+    int64_t from = 0;
+    for (;;) {
+        int64_t at = text_find(t, sep, from), to = at < 0 ? t->n : at;
+        list_push(in, r.u.o, new_text(in, t->u.s + from, (size_t)(to - from)));
+        if (at < 0) return r;
+        from = at + sep->n;
+    }
+}
+
+static Value join_text(Interp *in, Obj *parts, Obj *sep) {
+    uint64_t total = 0;
+    int64_t chars = 0;
+    for (int64_t i = 0; i < parts->n; i++) {
+        Obj *p = parts->u.v[i].u.o;
+        total += (uint64_t)p->n + (i ? (uint64_t)sep->n : 0);
+        chars += p->chars + (i ? sep->chars : 0);
+        if (total > in->max_mem) take_mem(in, SIZE_MAX);
+    }
+    Obj *o = new_obj(in, O_TEXT, (int64_t)total + 1);
+    char *w = o->u.s;
+    for (int64_t i = 0; i < parts->n; i++) {
+        Obj *p = parts->u.v[i].u.o;
+        if (i && sep->n) memcpy(w, sep->u.s, (size_t)sep->n), w += sep->n;
+        if (p->n) memcpy(w, p->u.s, (size_t)p->n), w += p->n;
+    }
+    *w = 0;
+    o->n = (int64_t)total;
+    o->chars = chars;
+    return v_obj(o);
+}
+
+/* Relative, with no empty, `.` or `..` parts and no NUL: it cannot leave its folder. */
+static bool safe_folder(Obj *t) {
+    if (t->n == 0 || memchr(t->u.s, 0, (size_t)t->n)) return false;
+    for (const char *p = t->u.s;;) {
+        size_t k = strcspn(p, "/");
+        if (k == 0 || (k == 1 && p[0] == '.') || (k == 2 && p[0] == '.' && p[1] == '.')) return false;
+        if (!p[k]) return true;
+        p += k + 1;
+    }
+}
+
+/* Take ownership of argument i. */
+static Value taken(Value *a, int i) {
+    Value v = a[i];
+    a[i] = v_unit();
+    return v;
+}
+
+/* Borrows the arguments, except those it takes. */
+static Value call_pure(Interp *in, Expr *e, Value *a) {
+#define TXT(k) (a[k].u.o)
+#define INT(k) (a[k].u.i)
+#define FLT(k) (a[k].u.f)
+    char tmp[80];
+    switch (e->builtin->id) {
+    case B_INT_TO_TEXT:
+        snprintf(tmp, sizeof tmp, "%lld", (long long)INT(0));
+        return new_text(in, tmp, strlen(tmp));
+    case B_INT_PARSE: return parse_int_text(in, TXT(0));
+    case B_INT_TO_FLOAT: return v_float((double)INT(0));
+    case B_INT_RANGE: {
+        int64_t n = 0;
+        if (INT(1) > INT(0) && !sub_i64(INT(1), INT(0), &n)) take_mem(in, SIZE_MAX);
+        if ((uint64_t)n > in->max_mem / sizeof(Value)) take_mem(in, SIZE_MAX);
+        Value r = new_list(in, n);
+        for (int64_t i = 0; i < n; i++) r.u.o->u.v[i] = v_int(INT(0) + i);
+        return r;
+    }
+    case B_INT_MIN: return v_int(INT(0) < INT(1) ? INT(0) : INT(1));
+    case B_INT_MAX: return v_int(INT(0) > INT(1) ? INT(0) : INT(1));
+    case B_INT_ABS:
+        if (INT(0) == INT64_MIN) raise_fault(in, "overflow", NULL, 0, 0, "Int overflow in int.abs");
+        return v_int(INT(0) < 0 ? -INT(0) : INT(0));
+    case B_FLOAT_ADD: return finite(in, FLT(0) + FLT(1));
+    case B_FLOAT_SUB: return finite(in, FLT(0) - FLT(1));
+    case B_FLOAT_MUL: return finite(in, FLT(0) * FLT(1));
+    case B_FLOAT_DIV:
+        if (FLT(1) == 0) raise_fault(in, "divide_by_zero", NULL, 0, 0, "Float division by zero");
+        return finite(in, FLT(0) / FLT(1));
+    case B_FLOAT_SQRT:
+        if (FLT(0) < 0) bad_argument(in, "square root of a negative number");
+        return v_float(sqrt(FLT(0)));
+    case B_FLOAT_FLOOR: return v_float(floor(FLT(0)));
+    case B_FLOAT_LESS: return v_bool(FLT(0) < FLT(1));
+    case B_FLOAT_TO_INT:
+        if (!(FLT(0) >= -9223372036854775808.0 && FLT(0) < 9223372036854775808.0)) return v_tag(0);
+        return v_some(in, v_int((int64_t)FLT(0)));
+    case B_FLOAT_TO_TEXT: {
+        Buf b = {0};
+        format_float(&b, FLT(0));
+        snprintf(tmp, sizeof tmp, "%s", buf_str(&b));
+        buf_free(&b);
+        return new_text(in, tmp, strlen(tmp));
+    }
+    case B_FLOAT_PARSE: {
+        if (!numeric_text(TXT(0), true)) return v_tag(0);
+        double d = strtod(TXT(0)->u.s, NULL);
+        return isfinite(d) ? v_some(in, v_float(d)) : v_tag(0);
+    }
+    case B_BOOL_TO_TEXT: return INT(0) ? new_text(in, "true", 4) : new_text(in, "false", 5);
+
+    case B_TEXT_LENGTH: return v_int(TXT(0)->chars);
+    case B_TEXT_SLICE: {
+        check_range(in, INT(1), INT(2), TXT(0)->chars);
+        size_t from = text_offset(TXT(0), INT(1)), to = text_offset(TXT(0), INT(2));
+        return text_take(in, TXT(0)->u.s + from, to - from, INT(2) - INT(1));
+    }
+    case B_TEXT_SPLIT: return split_text(in, TXT(0), TXT(1));
+    case B_TEXT_JOIN: return join_text(in, TXT(0), TXT(1));
+    case B_TEXT_CHARS: {
+        Obj *t = TXT(0);
+        Value r = new_list(in, t->chars);
+        size_t off = 0;
+        for (int64_t i = 0; i < t->chars; i++) {
+            uint32_t cp;
+            int k = utf8_decode((unsigned char *)t->u.s + off, (size_t)t->n - off, &cp);
+            r.u.o->u.v[i] = text_take(in, t->u.s + off, (size_t)k, 1);
+            off += (size_t)k;
+        }
+        return r;
+    }
+    case B_TEXT_INDEX_OF: {
+        charge(in, (uint64_t)TXT(0)->n / 16);
+        int64_t at = text_find(TXT(0), TXT(1), 0);
+        return at < 0 ? v_tag(0) : v_some(in, v_int(utf8_count(TXT(0)->u.s, (size_t)at)));
+    }
+    case B_TEXT_CONTAINS:
+        charge(in, (uint64_t)TXT(0)->n / 16);
+        return v_bool(text_find(TXT(0), TXT(1), 0) >= 0);
+    case B_TEXT_STARTS_WITH:
+        return v_bool(TXT(1)->n <= TXT(0)->n && memcmp(TXT(0)->u.s, TXT(1)->u.s, (size_t)TXT(1)->n) == 0);
+    case B_TEXT_ENDS_WITH:
+        return v_bool(TXT(1)->n <= TXT(0)->n &&
+                      memcmp(TXT(0)->u.s + TXT(0)->n - TXT(1)->n, TXT(1)->u.s, (size_t)TXT(1)->n) == 0);
+    case B_TEXT_REPLACE: {
+        if (TXT(1)->n == 0) bad_argument(in, "text.replace needs an `old` text that is not empty");
+        Value parts = split_text(in, TXT(0), TXT(1));
+        Value r = join_text(in, parts.u.o, TXT(2));
+        decref(in, parts);
+        return r;
+    }
+    case B_TEXT_TRIM: {
+        const char *s = TXT(0)->u.s;
+        size_t i = 0, n = (size_t)TXT(0)->n;
+        while (i < n && (s[i] == ' ' || (s[i] >= '\t' && s[i] <= '\r'))) i++;
+        while (n > i && (s[n - 1] == ' ' || (s[n - 1] >= '\t' && s[n - 1] <= '\r'))) n--;
+        return new_text(in, s + i, n - i);
+    }
+    case B_TEXT_LOWER: return ascii_case(in, taken(a, 0), 'A', 'Z', 32);
+    case B_TEXT_UPPER: return ascii_case(in, taken(a, 0), 'a', 'z', -32);
+    case B_TEXT_COMPARE: return v_int(text_cmp(TXT(0), TXT(1)));
+    case B_TEXT_CODE: {
+        uint32_t cp;
+        if (TXT(0)->n == 0) bad_argument(in, "text.code needs text that is not empty");
+        utf8_decode((unsigned char *)TXT(0)->u.s, (size_t)TXT(0)->n, &cp);
+        return v_int(cp);
+    }
+    case B_TEXT_FROM_CODE: {
+        char enc[4];
+        int k = INT(0) >= 0 && INT(0) <= 0x10ffff ? utf8_encode((uint32_t)INT(0), enc) : 0;
+        return k ? v_some(in, new_text(in, enc, (size_t)k)) : v_tag(0);
+    }
+    case B_TEXT_SHA256: {
+        charge(in, (uint64_t)TXT(0)->n / 16);
+        sha256_hex(TXT(0)->u.s, (size_t)TXT(0)->n, tmp);
+        return new_text(in, tmp, 64);
+    }
+
+    case B_LIST_LENGTH:
+    case B_MAP_LENGTH: return v_int(TXT(0)->n);
+    case B_LIST_AT:
+        check_index(in, INT(1), TXT(0)->n);
+        return incref(TXT(0)->u.v[INT(1)]);
+    case B_LIST_GET:
+        if (INT(1) < 0 || INT(1) >= TXT(0)->n) return v_tag(0);
+        return v_some(in, incref(TXT(0)->u.v[INT(1)]));
+    case B_LIST_PUSH: {
+        Obj *l = own(in, taken(a, 0));
+        list_push(in, l, taken(a, 1));
+        return v_obj(l);
+    }
+    case B_LIST_SET: {
+        check_index(in, INT(1), TXT(0)->n);
+        Obj *l = own(in, taken(a, 0));
+        decref(in, l->u.v[INT(1)]);
+        l->u.v[INT(1)] = taken(a, 2);
+        return v_obj(l);
+    }
+    case B_LIST_SLICE: {
+        check_range(in, INT(1), INT(2), TXT(0)->n);
+        Value r = new_list(in, INT(2) - INT(1));
+        for (int64_t i = INT(1); i < INT(2); i++) r.u.o->u.v[i - INT(1)] = incref(TXT(0)->u.v[i]);
+        return r;
+    }
+    case B_LIST_CONCAT: {
+        Obj *l = own(in, taken(a, 0));
+        for (int64_t i = 0; i < TXT(1)->n; i++) list_push(in, l, incref(TXT(1)->u.v[i]));
+        return v_obj(l);
+    }
+    case B_LIST_REVERSE: {
+        Obj *l = own(in, taken(a, 0));
+        charge(in, (uint64_t)l->n / 4);
+        for (int64_t i = 0, j = l->n - 1; i < j; i++, j--) {
+            Value t = l->u.v[i];
+            l->u.v[i] = l->u.v[j];
+            l->u.v[j] = t;
+        }
+        return v_obj(l);
+    }
+    case B_LIST_CONTAINS:
+        for (int64_t i = 0; i < TXT(0)->n; i++)
+            if (value_equal(in, TXT(0)->u.v[i], a[1])) return v_bool(true);
+        return v_bool(false);
+    case B_LIST_SORT_INT:
+    case B_LIST_SORT_TEXT: {
+        Obj *l = own(in, taken(a, 0));
+        uint64_t log = 1;
+        while (l->n >> log) log++;
+        charge(in, (uint64_t)l->n * log / 4);
+        if (l->n > 1)
+            qsort(l->u.v, (size_t)l->n, sizeof(Value), e->builtin->id == B_LIST_SORT_INT ? cmp_int : cmp_text);
+        return v_obj(l);
+    }
+
+    case B_MAP_EMPTY: return new_map(in);
+    case B_MAP_GET:
+    case B_MAP_HAS: {
+        bool found;
+        int64_t i = map_find(in, TXT(0), a[1], &found);
+        if (e->builtin->id == B_MAP_HAS) return v_bool(found);
+        return found ? v_some(in, incref(TXT(0)->u.v[2 * i + 1])) : v_tag(0);
+    }
+    case B_MAP_SET: {
+        Obj *m = own(in, taken(a, 0));
+        Value key = taken(a, 1), val = taken(a, 2);
+        map_put(in, m, key, val);
+        return v_obj(m);
+    }
+    case B_MAP_REMOVE: {
+        bool found;
+        int64_t i = map_find(in, TXT(0), a[1], &found);
+        if (!found) return taken(a, 0);
+        Obj *m = own(in, taken(a, 0));
+        decref(in, m->u.v[2 * i]);
+        decref(in, m->u.v[2 * i + 1]);
+        charge(in, (uint64_t)(m->n - i) / 16);
+        memmove(m->u.v + 2 * i, m->u.v + 2 * i + 2, (size_t)(m->n - i - 1) * 2 * sizeof(Value));
+        m->n--;
+        return v_obj(m);
+    }
+    case B_MAP_KEYS: {
+        Value r = new_list(in, TXT(0)->n);
+        for (int64_t i = 0; i < TXT(0)->n; i++) r.u.o->u.v[i] = incref(TXT(0)->u.v[2 * i]);
+        return r;
+    }
+    case B_OPTION_OR: return value_tag(a[0]) == 1 ? incref(variant_field(a[0], 0)) : taken(a, 1);
+    case B_RESULT_OR: return value_tag(a[0]) == 0 ? incref(variant_field(a[0], 0)) : taken(a, 1);
+
+    case B_JSON_ENCODE: {
+        Buf b = {0};
+        json_encode(in, &b, a[0], e->args[0]->type);
+        if (b.len > in->max_mem) buf_free(&b), take_mem(in, SIZE_MAX);
+        Value r = new_text(in, buf_str(&b), b.len);
+        buf_free(&b);
+        return r;
+    }
+    case B_JSON_DECODE: {
+        Buf msg = {0};
+        Value v;
+        bool ok = json_decode(in, TXT(0)->u.s, (size_t)TXT(0)->n, e->type->a, &v, &msg);
+        Value r = ok ? v_ok(in, v) : v_err(in, buf_str(&msg));
+        buf_free(&msg);
+        return r;
+    }
+    case B_FILE_NARROW_READ:
+    case B_FILE_NARROW_WRITE: {
+        if (!safe_folder(TXT(1)))
+            raise_fault(in, "permission_denied", NULL, 0, 0,
+                        "a folder must be a relative path without `.` or `..` parts");
+        const char *p = TXT(0)->n ? arena_printf("%s/%s", TXT(0)->u.s, TXT(1)->u.s) : TXT(1)->u.s;
+        return new_cap(in, TXT(0)->tag, p);
+    }
+    default: break;
+    }
+#undef TXT
+#undef INT
+#undef FLT
+    raise_fault(in, "internal", NULL, 0, 0, "unknown builtin");
+}
+
+/* ---- expressions ---- */
+
+static Value eval(Interp *in, Expr *e);
+
+static void push_frame(Interp *in, Decl *d, Expr *site) {
+    guard_stack(in);
+    if (in->depth >= in->max_depth)
+        raise_fault(in, "call_depth", NULL, 0, 0, "calls are nested more than %d deep", in->max_depth);
+    if (in->depth == in->frames_cap) {
+        in->frames_cap = in->frames_cap ? in->frames_cap * 2 : 64;
+        in->frames = xrealloc(in->frames, (size_t)in->frames_cap * sizeof *in->frames);
+    }
+    int need = in->sp + d->nslots;
+    if (need > in->stack_cap) {
+        while (in->stack_cap < need) in->stack_cap = in->stack_cap ? in->stack_cap * 2 : 256;
+        in->stack = xrealloc(in->stack, (size_t)in->stack_cap * sizeof *in->stack);
+    }
+    for (int i = in->sp; i < need; i++) in->stack[i] = v_unit();
+    in->frames[in->depth++] = (Frame){d, in->sp, site};
+    in->sp = need;
+}
+
+static void pop_frame(Interp *in) {
+    int base = in->frames[--in->depth].base;
+    while (in->sp > base) {
+        Value v = in->stack[--in->sp];
+        decref(in, v);
+    }
+}
+
+static void at_expr(Interp *in, Expr *e) {
+    in->cur = e;
+    in->cur_mod = in->depth ? in->frames[in->depth - 1].d->mod : NULL;
+}
+
+static Value *slot(Interp *in, int i) { return &in->stack[in->frames[in->depth - 1].base + i]; }
+static Module *cur_mod(Interp *in) { return in->depth ? in->frames[in->depth - 1].d->mod : NULL; }
+
+static void set_slot(Interp *in, int i, Value v) {
+    if (i < 0) {
+        decref(in, v);
+        return;
+    }
+    Value old = *slot(in, i);
+    *slot(in, i) = v;
+    decref(in, old);
+}
+
+bool refinement_holds(Interp *in, Decl *d, Value v) {
+    /* A refinement of a refinement holds only if the inner one does. */
+    if (d->te->type->kind == TY_NAMED && d->te->type->decl->kind == D_REFINE &&
+        !refinement_holds(in, d->te->type->decl, v))
+        return false;
+    push_frame(in, d, NULL);
+    *slot(in, 0) = incref(v);
+    bool ok = eval(in, d->e).u.i;
+    pop_frame(in);
+    return ok;
+}
+
+/* Evaluate a condition; when it is a false comparison, keep both sides for the report. */
+static bool condition(Interp *in, Expr *e) {
+    if (e->kind != E_BINARY || e->op < OP_EQ || e->op > OP_GE) return eval(in, e).u.i;
+    Value a = eval(in, e->args[0]), b = eval(in, e->args[1]);
+    bool r;
+    switch (e->op) {
+    case OP_EQ: r = value_equal(in, a, b); break;
+    case OP_NE: r = !value_equal(in, a, b); break;
+    case OP_LT: r = a.u.i < b.u.i; break;
+    case OP_LE: r = a.u.i <= b.u.i; break;
+    case OP_GT: r = a.u.i > b.u.i; break;
+    default: r = a.u.i >= b.u.i; break;
+    }
+    if (!r) {
+        in->fault.left = shown(a, e->args[0]->type);
+        in->fault.right = shown(b, e->args[1]->type);
+    }
+    decref(in, a);
+    decref(in, b);
+    return r;
+}
+
+static void clear_operands(Interp *in) { in->fault.left = in->fault.right = in->fault.contract = NULL; }
+
+static Contract *first_failing(Interp *in, Decl *d, bool ensures) {
+    for (int i = 0; i < d->contracts.n; i++) {
+        Contract *c = &d->contracts.v[i];
+        if (c->ensures == ensures && !condition(in, c->e)) return c;
+    }
+    return NULL;
+}
+
+bool requires_hold(Interp *in, Decl *d, Value *args) {
+    push_frame(in, d, NULL);
+    for (int i = 0; i < d->params.n; i++) *slot(in, i) = incref(args[i]);
+    bool ok = first_failing(in, d, false) == NULL;
+    pop_frame(in);
+    clear_operands(in);
+    return ok;
+}
+
+typedef enum { FLOW_NEXT, FLOW_RETURN, FLOW_BREAK, FLOW_CONTINUE } Flow;
+static Flow exec_block(Interp *in, Block *b);
+
+Value call_function(Interp *in, Decl *d, Value *args, Expr *site) {
+    charge(in, 1);
+    push_frame(in, d, site);
+    for (int i = 0; i < d->params.n; i++) *slot(in, i) = args[i];
+    Contract *bad = d->contracts.n ? first_failing(in, d, false) : NULL;
+    if (bad) {
+        /* The caller is at fault, so report the call. */
+        in->fault.contract = expr_source(bad->e);
+        bool has_caller = site && in->depth > 1;
+        Module *m = has_caller ? in->frames[in->depth - 2].d->mod : d->mod;
+        raise_fault(in, "requires_failed", m, has_caller ? site->start : bad->start,
+                    has_caller ? site->end : bad->end, "a precondition of `%s` does not hold", d->name);
+    }
+    exec_block(in, &d->body);
+    Value r = in->ret;
+    in->ret = v_unit();
+    if (d->contracts.n) {
+        set_slot(in, d->params.n, incref(r));
+        bad = first_failing(in, d, true);
+        if (bad) {
+            in->fault.contract = expr_source(bad->e);
+            raise_fault(in, "ensures_failed", d->mod, bad->start, bad->end,
+                        "`%s` returned %s, which breaks its postcondition", d->name, shown(r, d->te->type));
+        }
+    }
+    pop_frame(in);
+    return r;
+}
+
+static Value refine(Interp *in, Expr *e, Value v) {
+    if (e->kind == E_REFINE_FROM) {
+        if (refinement_holds(in, e->decl, v)) return v_some(in, v);
+        decref(in, v);
+        return v_tag(0);
+    }
+    if (!refinement_holds(in, e->decl, v)) {
+        in->fault.contract = expr_source(e->decl->e);
+        raise_fault(in, "refinement_failed", cur_mod(in), e->start, e->end, "%s is not a valid `%s`",
+                    shown(v, e->args[0]->type), e->decl->name);
+    }
+    return v;
+}
+
+static Value eval_aggregate(Interp *in, Expr *e) {
+    Value r = new_agg(in, e->kind == E_VARIANT ? e->index : 0, e->nargs);
+    for (int i = 0; i < e->nargs; i++) {
+        Value v = eval(in, e->args[i]);
+        r.u.o->u.v[e->order[i]] = v;
+    }
+    return r;
+}
+
+#define MAX_ARGS 16
+
+static Value eval_call(Interp *in, Expr *e) {
+    Value small[MAX_ARGS], *a = small;
+    /* Wide calls are rare; their array is an object so that a fault frees it. */
+    Value wide = v_unit();
+    if (e->nargs > MAX_ARGS) {
+        wide = new_list(in, e->nargs);
+        a = wide.u.o->u.v;
+    }
+    for (int i = 0; i < e->nargs; i++) a[i] = eval(in, e->args[i]);
+    at_expr(in, e);
+    Value r;
+    if (e->decl) {
+        r = call_function(in, e->decl, a, e);
+        if (wide.k == V_OBJ) wide.u.o->n = 0; /* the callee consumed them */
+    } else {
+        charge(in, 1);
+        r = e->builtin->effect ? host_effect(in, e, a) : call_pure(in, e, a);
+        for (int i = 0; i < e->nargs; i++) decref(in, a[i]);
+        if (wide.k == V_OBJ) wide.u.o->n = 0;
+    }
+    decref(in, wide);
+    return r;
+}
+
+static Value concat(Interp *in, Value a, Value b) {
+    Obj *x = own(in, a), *y = b.u.o;
+    obj_reserve(in, x, x->n + y->n + 1);
+    memcpy(x->u.s + x->n, y->u.s, (size_t)y->n + 1);
+    x->n += y->n;
+    x->chars += y->chars;
+    decref(in, b);
+    return v_obj(x);
+}
+
+static NORETURN void arithmetic_fault(Interp *in, Expr *e, Value a, Value b) {
+    static const char *const sym[] = {[OP_ADD] = "+", [OP_SUB] = "-", [OP_MUL] = "*", [OP_DIV] = "/", [OP_REM] = "%"};
+    if (b.u.i == 0 && (e->op == OP_DIV || e->op == OP_REM))
+        raise_fault(in, "divide_by_zero", cur_mod(in), e->start, e->end, "division by zero");
+    raise_fault(in, "overflow", cur_mod(in), e->start, e->end, "Int overflow in %lld %s %lld", (long long)a.u.i,
+                sym[e->op], (long long)b.u.i);
+}
+
+static Value eval_binary(Interp *in, Expr *e) {
+    Value a = eval(in, e->args[0]);
+    if (e->op == OP_AND) return a.u.i ? eval(in, e->args[1]) : a;
+    if (e->op == OP_OR) return a.u.i ? a : eval(in, e->args[1]);
+    Value b = eval(in, e->args[1]);
+    int64_t x = a.u.i, y = b.u.i, r = 0;
+    bool ok = true;
+    switch (e->op) {
+    case OP_EQ:
+    case OP_NE:
+        if (a.k == V_INT) {
+            r = x == y;
+        } else {
+            r = value_equal(in, a, b);
+            decref(in, a);
+            decref(in, b);
+        }
+        return v_bool(r == (e->op == OP_EQ));
+    case OP_LT: return v_bool(x < y);
+    case OP_LE: return v_bool(x <= y);
+    case OP_GT: return v_bool(x > y);
+    case OP_GE: return v_bool(x >= y);
+    case OP_CONCAT:
+        at_expr(in, e);
+        return concat(in, a, b);
+    case OP_ADD: ok = add_i64(x, y, &r); break;
+    case OP_SUB: ok = sub_i64(x, y, &r); break;
+    case OP_MUL: ok = mul_i64(x, y, &r); break;
+    case OP_DIV:
+        ok = y != 0 && !(x == INT64_MIN && y == -1);
+        if (ok) r = x / y;
+        break;
+    case OP_REM:
+        ok = y != 0;
+        if (ok) r = y == -1 ? 0 : x % y;
+        break;
+    default: break;
+    }
+    if (!ok) arithmetic_fault(in, e, a, b);
+    return v_int(r);
+}
+
+static Value eval(Interp *in, Expr *e) {
+    switch (e->kind) {
+    case E_INT: return v_int(e->ival);
+    case E_FLOAT: return v_float(e->fval);
+    case E_BOOL: return v_bool(e->ival);
+    case E_UNIT: return v_unit();
+    case E_TEXT: at_expr(in, e); return new_text(in, e->text, (size_t)e->text_len);
+    case E_LOCAL: {
+        Value *s = slot(in, e->index);
+        if (!e->move) return incref(*s);
+        Value v = *s;
+        *s = v_unit();
+        return v;
+    }
+    case E_CONST: {
+        push_frame(in, e->decl, e);
+        Value v = eval(in, e->decl->e);
+        pop_frame(in);
+        return v;
+    }
+    case E_LIST: {
+        at_expr(in, e);
+        Value r = new_list(in, e->nargs);
+        for (int i = 0; i < e->nargs; i++) {
+            Value v = eval(in, e->args[i]);
+            r.u.o->u.v[i] = v;
+        }
+        return r;
+    }
+    case E_CALL: return eval_call(in, e);
+    case E_RECORD:
+    case E_VARIANT: at_expr(in, e); return eval_aggregate(in, e);
+    case E_REFINE:
+    case E_REFINE_FROM: return refine(in, e, eval(in, e->args[0]));
+    case E_FIELD: {
+        Value o = eval(in, e->args[0]);
+        if (e->index == -2) return o; /* `.value` of a refinement */
+        Value v = incref(variant_field(o, e->index));
+        decref(in, o);
+        return v;
+    }
+    case E_BINARY: return eval_binary(in, e);
+    case E_UNARY: {
+        Value v = eval(in, e->args[0]);
+        if (e->op == OP_NOT) return v_bool(!v.u.i);
+        if (v.u.i == INT64_MIN)
+            raise_fault(in, "overflow", cur_mod(in), e->start, e->end, "Int overflow in negation");
+        return v_int(-v.u.i);
+    }
+    case E_HOLE:
+        raise_fault(in, "hole_reached", cur_mod(in), e->start, e->end, "reached a hole: %s",
+                    e->text ? e->text : "not written yet");
+    default: break;
+    }
+    raise_fault(in, "internal", cur_mod(in), e->start, e->end, "unchecked expression");
+}
+
+/* ---- statements ---- */
+
+/* Evaluate a right-hand side. Returns false if `try` met an Err, which is now in->ret. */
+static bool eval_rhs(Interp *in, Expr *e, Value *out) {
+    if (e->kind != E_TRY) return *out = eval(in, e), true;
+    Value r = eval(in, e->args[0]);
+    if (value_tag(r) == 1) return in->ret = r, false;
+    *out = incref(variant_field(r, 0));
+    decref(in, r);
+    return true;
+}
+
+static Flow exec_for(Interp *in, Stmt *s) {
+    /* A range is counted, not built. */
+    bool range = s->e->kind == E_CALL && s->e->builtin && s->e->builtin->id == B_INT_RANGE;
+    Value list = v_unit();
+    int64_t i = 0, n;
+    if (range) {
+        i = eval(in, s->e->args[0]).u.i;
+        n = eval(in, s->e->args[1]).u.i;
+    } else {
+        list = eval(in, s->e);
+        n = list.u.o->n;
+    }
+    Flow f = FLOW_NEXT;
+    for (; i < n; i++) {
+        charge(in, 1);
+        set_slot(in, s->slot, range ? v_int(i) : incref(list.u.o->u.v[i]));
+        f = exec_block(in, &s->body);
+        if (f == FLOW_BREAK || f == FLOW_RETURN) break;
+    }
+    decref(in, list);
+    return f == FLOW_RETURN ? f : FLOW_NEXT;
+}
+
+static Flow exec(Interp *in, Stmt *s) {
+    charge(in, 1);
+    Value v;
+    switch (s->kind) {
+    case S_LET:
+    case S_VAR:
+    case S_SET:
+        if (!eval_rhs(in, s->e, &v)) return FLOW_RETURN;
+        set_slot(in, s->slot, v);
+        return FLOW_NEXT;
+    case S_EXPR:
+        if (!eval_rhs(in, s->e, &v)) return FLOW_RETURN;
+        decref(in, v);
+        return FLOW_NEXT;
+    case S_IF:
+        if (eval(in, s->e).u.i) return exec_block(in, &s->body);
+        return s->has_else ? exec_block(in, &s->els) : FLOW_NEXT;
+    case S_WHILE:
+        while (eval(in, s->e).u.i) {
+            charge(in, 1);
+            Flow f = exec_block(in, &s->body);
+            if (f == FLOW_RETURN) return f;
+            if (f == FLOW_BREAK) break;
+        }
+        return FLOW_NEXT;
+    case S_FOR: return exec_for(in, s);
+    case S_MATCH: {
+        v = eval(in, s->e);
+        int tag = value_tag(v);
+        for (int i = 0; i < s->arms.n; i++) {
+            Arm *a = s->arms.v[i];
+            if (a->tag != tag) continue;
+            for (int j = 0; j < a->nbinds; j++)
+                if (a->slots[j] >= 0) set_slot(in, a->slots[j], incref(variant_field(v, j)));
+            decref(in, v);
+            return exec_block(in, &a->body);
+        }
+        raise_fault(in, "internal", cur_mod(in), s->start, s->end, "no arm matched");
+    }
+    case S_RETURN:
+        in->ret = eval(in, s->e);
+        return FLOW_RETURN;
+    case S_EXPECT:
+        if (!condition(in, s->e))
+            raise_fault(in, "expect_failed", cur_mod(in), s->start, s->end, "expected `%s` to be true",
+                        expr_source(s->e));
+        return FLOW_NEXT;
+    case S_BREAK: return FLOW_BREAK;
+    case S_CONTINUE: return FLOW_CONTINUE;
+    }
+    return FLOW_NEXT;
+}
+
+static Flow exec_block(Interp *in, Block *b) {
+    for (int i = 0; i < b->n; i++) {
+        Flow f = exec(in, b->v[i]);
+        if (f != FLOW_NEXT) return f;
+    }
+    return FLOW_NEXT;
+}
+
+/* ---- contracts on literal arguments ---- */
+
+typedef struct {
+    Expr *e;
+    bool holds;
+} StaticCall;
+
+static void run_static(Interp *in, void *arg) {
+    StaticCall *c = arg;
+    Value args[MAX_ARGS];
+    for (int i = 0; i < c->e->nargs; i++) args[i] = eval(in, c->e->args[i]);
+    c->holds = c->e->kind == E_REFINE ? refinement_holds(in, c->e->decl, args[0])
+                                      : requires_hold(in, c->e->decl, args);
+}
+
+typedef struct {
+    Decl *d;
+} StaticConst;
+
+static void run_const(Interp *in, void *arg) {
+    Decl *d = ((StaticConst *)arg)->d;
+    push_frame(in, d, NULL);
+    Value v = eval(in, d->e);
+    pop_frame(in);
+    decref(in, v);
+}
+
+void check_static_contracts(Program *p) {
+    Interp in;
+    interp_init(&in, p, NULL);
+    for (int i = 0; i < p->static_calls.n; i++) {
+        StaticCall c = {p->static_calls.v[i], true};
+        if (c.e->nargs > MAX_ARGS) continue;
+        in.max_steps = 100000;
+        in.max_mem = 16u << 20;
+        bool ran = interp_protect(&in, run_static, &c);
+        interp_reset(&in);
+        if (!ran || c.holds) continue; /* a condition that faults is left to run time */
+        Buf why = {0};
+        if (c.e->kind == E_REFINE) {
+            fmt_expr(&why, c.e->decl->e);
+        } else {
+            for (int j = 0; j < c.e->decl->contracts.n; j++) {
+                if (c.e->decl->contracts.v[j].ensures) continue;
+                if (why.len) buf_puts(&why, " and ");
+                fmt_expr(&why, c.e->decl->contracts.v[j].e);
+            }
+        }
+        diag(p->static_mods.v[i], SEV_ERROR, "CONTRACT_VIOLATED", c.e->start, c.e->end,
+             "these arguments break the condition of `%s`: %s", c.e->decl->name, buf_str(&why));
+        buf_free(&why);
+    }
+    for (int i = 0; i < p->mods.n; i++)
+        for (int j = 0; j < p->mods.v[i]->decls.n; j++) {
+            StaticConst c = {p->mods.v[i]->decls.v[j]};
+            if (c.d->kind != D_CONST) continue;
+            in.max_steps = 1000000;
+            in.max_mem = 64u << 20;
+            if (!interp_protect(&in, run_const, &c) && strcmp(in.fault.kind, "hole_reached") != 0)
+                diag(c.d->mod, SEV_ERROR, "BAD_CONST", c.d->e->start, c.d->e->end,
+                     "the value of `%s` cannot be computed: %s", c.d->name, in.fault.message);
+            interp_reset(&in);
+        }
+    interp_free(&in);
+}

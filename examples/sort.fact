@@ -1,0 +1,56 @@
+// The contract says what sorting means. The body says how it is done.
+fn sort(xs: List<Int>) -> List<Int>
+    ensures is_sorted(result)
+    ensures is_permutation(xs, result)
+{
+    var done: List<Int> = [];
+    for x in xs {
+        set done = insert(done, x);
+    }
+    return done;
+}
+
+// Put x before the first larger item.
+fn insert(sorted: List<Int>, x: Int) -> List<Int>
+    requires is_sorted(sorted)
+    ensures is_sorted(result)
+{
+    var out: List<Int> = [];
+    var placed: Bool = false;
+    for y in sorted {
+        if !placed && x < y {
+            set out = list.push(out, x);
+            set placed = true;
+        }
+        set out = list.push(out, y);
+    }
+    if !placed {
+        set out = list.push(out, x);
+    }
+    return out;
+}
+
+fn is_sorted(xs: List<Int>) -> Bool {
+    for i in int.range(1, list.length(xs)) {
+        if list.at(xs, i - 1) > list.at(xs, i) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn is_permutation(a: List<Int>, b: List<Int>) -> Bool {
+    return counts(a) == counts(b);
+}
+
+fn counts(xs: List<Int>) -> Map<Int, Int> {
+    var seen: Map<Int, Int> = map.empty();
+    for x in xs {
+        set seen = map.set(seen, x, option.or(map.get(seen, x), 0) + 1);
+    }
+    return seen;
+}
+
+test "sorts" {
+    expect sort([3, 1, 2]) == [1, 2, 3];
+}

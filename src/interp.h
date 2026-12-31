@@ -1,0 +1,133 @@
+/* Factory: values, the evaluator and its host interface.
+ * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
+#ifndef FACTORY_INTERP_H
+#define FACTORY_INTERP_H
+
+#include <setjmp.h>
+
+#include "builtins.h"
+
+typedef enum { V_UNIT, V_INT, V_FLOAT, V_BOOL, V_TAG, V_OBJ } ValueKind;
+typedef struct Obj Obj;
+
+/* The checker fixes every type, so a value only records what memory
+ * management needs. V_TAG is a variant without fields. */
+typedef struct {
+    ValueKind k;
+    union {
+        int64_t i;
+        double f;
+        Obj *o;
+    } u;
+} Value;
+
+typedef enum { O_TEXT, O_LIST, O_MAP, O_AGG, O_CAP, O_MARK } ObjKind;
+
+/* Values are immutable and therefore acyclic, so reference counting is exact.
+ * An object with one reference may be updated in place. */
+struct Obj {
+    Obj *prev, *next; /* all live objects, newest first */
+    int64_t rc;
+    ObjKind kind;
+    int tag;          /* variant or capability kind */
+    int64_t n, cap;   /* bytes, items, map entries or fields */
+    int64_t chars;    /* code points, for O_TEXT */
+    union {
+        Value *v;     /* maps hold sorted key/value pairs */
+        char *s;
+    } u;
+};
+
+typedef struct {
+    Decl *d;
+    int base;
+    Expr *site; /* the call expression, in the caller's module */
+} Frame;
+
+typedef struct {
+    const char *kind;
+    const char *message;
+    Module *mod;
+    int start, end;
+    const char *contract;      /* source of the clause that failed */
+    const char *left, *right;  /* operands of a failed comparison */
+    const char *trace;         /* JSON array, innermost call first */
+} Fault;
+
+typedef struct Host Host;
+
+typedef struct {
+    Program *prog;
+    Host *host;
+    Obj *objs;
+    size_t mem, max_mem;
+    uint64_t steps, max_steps;
+    int max_depth;
+    Value *stack;
+    int sp, stack_cap;
+    Frame *frames;
+    int depth, frames_cap;
+    jmp_buf *handler;
+    Expr *cur; /* the operation in progress, for fault locations */
+    Module *cur_mod;
+    Fault fault;
+    Value ret;
+} Interp;
+
+#define DEFAULT_MAX_STEPS 1000000000u
+#define DEFAULT_MAX_MEM ((size_t)512 << 20)
+#define DEFAULT_MAX_DEPTH 10000
+
+void interp_init(Interp *in, Program *p, Host *host);
+void interp_free(Interp *in);
+/* Release every object, whether or not a fault left it referenced. */
+void interp_reset(Interp *in);
+
+/* Run fn(arg). On a fault, undo the stack, free what fn allocated, fill
+ * in->fault and return false. */
+bool interp_protect(Interp *in, void (*fn)(Interp *, void *), void *arg);
+NORETURN void raise_fault(Interp *in, const char *kind, Module *m, int start, int end,
+                          const char *fmt, ...) PRINTF_LIKE(6, 7);
+void fault_json(Buf *b, Fault *f);
+void fault_text(Buf *b, Fault *f);
+
+/* Takes ownership of the arguments. */
+Value call_function(Interp *in, Decl *d, Value *args, Expr *site);
+/* Whether a value satisfies a refinement. Borrows the value. */
+bool refinement_holds(Interp *in, Decl *d, Value v);
+bool requires_hold(Interp *in, Decl *d, Value *args);
+
+/* Charge work and check limits. */
+void charge(Interp *in, uint64_t steps);
+void guard_stack(Interp *in);
+extern char *stack_limit; /* lowest usable address of the evaluator's stack */
+
+/* Value construction. new_agg and new_list start with unit fields. */
+Value v_int(int64_t i);
+Value v_bool(bool b);
+Value v_float(double f);
+Value v_unit(void);
+Value v_tag(int tag);
+Value new_text(Interp *in, const char *s, size_t n);
+Value new_list(Interp *in, int64_t n);
+Value new_map(Interp *in);
+Value new_agg(Interp *in, int tag, int n);
+Value new_cap(Interp *in, int cap, const char *prefix);
+Value v_some(Interp *in, Value v);
+Value v_ok(Interp *in, Value v);
+Value v_err(Interp *in, const char *msg);
+Value incref(Value v);
+void decref(Interp *in, Value v);
+void list_push(Interp *in, Obj *list, Value item);
+void map_put(Interp *in, Obj *map, Value key, Value val);
+bool value_equal(Interp *in, Value a, Value b);
+int value_tag(Value v);
+Value variant_field(Value v, int i);
+
+/* Factory syntax for a value, cut off after `limit` bytes. */
+void show_value(Buf *b, Value v, Type *t, size_t limit);
+
+/* Report calls with literal arguments that must fail. */
+void check_static_contracts(Program *p);
+
+#endif

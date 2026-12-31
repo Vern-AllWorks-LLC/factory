@@ -1,0 +1,59 @@
+type Port = Int where value >= 1 && value <= 65535;
+
+type Quantity = Int where value > 0 && value <= 1000;
+
+enum Status {
+    Open,
+    Shipped(carrier: Text),
+}
+
+record Item {
+    name: Text,
+    // Price of one, in cents.
+    cents: Int,
+    quantity: Quantity,
+}
+
+record Order {
+    id: Int,
+    status: Status,
+    items: List<Item>,
+    note: Option<Text>,
+}
+
+// Total price of an order in cents.
+fn total(order: Order) -> Int
+    requires all_priced(order.items)
+    ensures result >= 0
+{
+    var sum: Int = 0;
+    for item in order.items {
+        set sum = sum + item.cents * item.quantity.value;
+    }
+    return sum;
+}
+
+fn all_priced(items: List<Item>) -> Bool {
+    for item in items {
+        if item.cents < 0 || item.cents > 100000000 {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn describe(status: Status) -> Text {
+    match status {
+        Status.Open => {
+            return "open";
+        }
+        Status.Shipped(carrier) => {
+            return "shipped by " ++ carrier;
+        }
+    }
+}
+
+test "an order survives a round trip through JSON" (order: Order) {
+    let back: Result<Order, Text> = json.decode(json.encode(order));
+    expect back == Ok(order);
+}

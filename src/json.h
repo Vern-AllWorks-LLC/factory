@@ -1,0 +1,22 @@
+/* Factory: JSON encoding, validation and schemas driven by types.
+ * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
+#ifndef FACTORY_JSON_H
+#define FACTORY_JSON_H
+
+#include "interp.h"
+
+/* Why a type has no JSON form, or NULL if it has one. */
+const char *json_unsupported(Type *t);
+void json_encode(Interp *in, Buf *b, Value v, Type *t);
+/* Strict: unknown, missing and repeated fields are errors, as are values that
+ * break a refinement. On failure, writes a message with the JSON path. */
+bool json_decode(Interp *in, const char *s, size_t n, Type *t, Value *out, Buf *error);
+
+/* The raw text of one member of a JSON object, or false. */
+bool json_member(const char *s, size_t n, const char *key, const char **val, size_t *vn);
+
+/* JSON Schema for the parameters of a function, or for one type. */
+void json_schema_params(Buf *b, Params *ps);
+void json_schema_type(Buf *b, Type *t);
+
+#endif

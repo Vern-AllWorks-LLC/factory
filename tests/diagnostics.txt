@@ -1,0 +1,76 @@
+=== SYNTAX
+fn f() -> Int { return 1 +; }
+=== MISSING_SEMICOLON
+fn f() -> Int { return 1 }
+=== MISSING_SET
+fn f() -> Int { var x: Int = 1; x = 2; return x; }
+=== MISSING_TYPE
+fn f() -> Int { let x = 1; return x; }
+=== NOT_CANONICAL
+fn f()->Int { return 1; }
+=== IMPORT_FAILED
+import a from "../a.fact";
+=== IMPORT_HASH
+import a from "a.fact" hash "sha256:00";
+=== IMPORT_CYCLE
+import c from "cycle.fact";
+=== DUPLICATE_NAME
+fn f(x: Int) -> Int { let x: Int = 1; return x; }
+=== UNKNOWN_NAME
+fn f(count: Int) -> Int { return cuont; }
+=== UNKNOWN_TYPE
+fn f(count: string) -> Int { return 1; }
+=== UNKNOWN_FIELD
+record P { name: Text } fn f(p: P) -> Text { return p.nam; }
+=== MISSING_FIELD
+record P { x: Int, y: Int } fn f() -> P { return P(x: 1); }
+=== TYPE_MISMATCH
+fn f() -> Int { return "a"; }
+=== TYPE_UNKNOWN
+fn f() -> Bool { return [] == []; }
+=== BAD_TYPE
+fn f(m: Map<Bool, Int>) -> Int { return 1; }
+=== INFINITE_TYPE
+record P { next: P }
+=== ARGUMENT_COUNT
+fn f(x: Int) -> Int { return f(); }
+=== NO_METHODS
+fn f(xs: List<Int>) -> Int { return xs.length(); }
+=== NOT_MUTABLE
+fn f() -> Int { let x: Int = 1; set x = 2; return x; }
+=== NOT_EXHAUSTIVE
+fn f(x: Option<Int>) -> Int { match x { Some(y) => { return y; } } return 0; }
+=== DUPLICATE_ARM
+fn f(x: Option<Int>) -> Int { match x { None => {} None => {} Some(_) => {} } return 0; }
+=== MISSING_RETURN
+fn f(x: Bool) -> Int { if x { return 1; } }
+=== UNREACHABLE
+fn f() -> Int { return 1; return 2; }
+=== UNUSED_RESULT
+fn f() -> Unit { int.abs(1); }
+=== BAD_TRY
+fn f(r: Result<Int, Text>) -> Int { let x: Int = try r; return x; }
+=== BAD_BREAK
+fn f() -> Unit { break; }
+=== CAPABILITY_ESCAPE
+record P { files: FileRead }
+=== IMPURE_CONTRACT
+fn f(c: Clock) -> Unit requires clock.now_ms(c) > 0 {}
+=== BAD_CONST
+const a: Int = 1 / 0;
+=== BAD_MAIN
+fn main(x: Int) -> Int { return x; }
+=== CONTRACT_VIOLATED
+type Port = Int where value > 0; fn f() -> Port { return Port(-1); }
+=== NOT_SERIALIZABLE
+fn f(x: Option<Option<Int>>) -> Text { return json.encode(x); }
+=== UNUSED_NAME
+fn f() -> Unit { let x: Int = 1; }
+=== UNUSED_IMPORT
+import a from "a.fact";
+=== UNUSED_CAPABILITY
+fn f(c: Clock) -> Unit {}
+=== NEVER_SET
+fn f() -> Int { var x: Int = 1; return x; }
+=== HOLE
+fn f() -> Int { return hole "later"; }

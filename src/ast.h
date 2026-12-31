@@ -1,0 +1,277 @@
+/* Factory: syntax tree, types, program and diagnostics.
+ * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
+#ifndef FACTORY_AST_H
+#define FACTORY_AST_H
+
+#include "util.h"
+
+#define FACTORY_VERSION "0.1.0"
+
+typedef struct Decl Decl;
+typedef struct Module Module;
+typedef struct Program Program;
+typedef struct Type Type;
+typedef struct Expr Expr;
+typedef struct Stmt Stmt;
+
+/* ---- types ---- */
+
+typedef enum {
+    TY_ERROR, TY_UNIT, TY_BOOL, TY_INT, TY_FLOAT, TY_TEXT,
+    TY_LIST, TY_OPTION, TY_RESULT, TY_MAP, TY_NAMED, TY_CAP, TY_VAR
+} TypeKind;
+
+typedef enum {
+    CAP_CONSOLE, CAP_FILE_READ, CAP_FILE_WRITE, CAP_ENV, CAP_CLOCK, CAP_RANDOM, CAP_PROCESS,
+    CAP_COUNT
+} CapKind;
+
+/* Types are interned: equal types are the same pointer. */
+struct Type {
+    TypeKind kind;
+    Type *a, *b;      /* element, or key/value, or ok/err */
+    Decl *decl;       /* TY_NAMED */
+    int cap;          /* TY_CAP */
+    const char *name; /* TY_VAR */
+    Type *next;
+};
+
+/* A type as written in source. */
+typedef struct TypeExpr {
+    int start, end;
+    const char *mod, *name;
+    int name_start, name_end;
+    struct TypeExpr *args[2];
+    int nargs;
+    Type *type; /* filled in by the checker */
+} TypeExpr;
+
+/* ---- expressions ---- */
+
+typedef enum {
+    E_INT, E_FLOAT, E_BOOL, E_TEXT, E_UNIT, E_LIST,
+    E_NAME,      /* unresolved until checked */
+    E_LOCAL, E_CONST,
+    E_CALL,      /* user function once `decl` is set, builtin once `builtin` is set */
+    E_CONSTRUCT, /* unresolved: record, variant, refinement, Some/None/Ok/Err */
+    E_RECORD, E_VARIANT, E_REFINE, E_REFINE_FROM,
+    E_FIELD, E_BINARY, E_UNARY, E_TRY, E_HOLE
+} ExprKind;
+
+typedef enum {
+    OP_OR, OP_AND, OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE,
+    OP_ADD, OP_SUB, OP_CONCAT, OP_MUL, OP_DIV, OP_REM, OP_NEG, OP_NOT
+} Op;
+
+struct Builtin;
+
+struct Expr {
+    ExprKind kind;
+    int start, end;
+    Type *type;
+    const char *mod, *name, *variant;
+    int name_start, name_end; /* span of `name`, used by rename */
+    int64_t ival;
+    double fval;
+    const char *text;
+    int text_len;
+    Op op;
+    Expr **args;
+    const char **labels; /* field labels in constructions; entries may be NULL */
+    int *order;          /* argument index -> field index */
+    int nargs;
+    bool has_parens; /* source was parenthesised, or a construction had an argument list */
+    bool move;       /* last use of this local before it is overwritten */
+    int index;       /* slot, field index or variant tag */
+    Decl *decl;
+    const struct Builtin *builtin;
+};
+
+/* ---- statements ---- */
+
+typedef VEC(const char *) Comments;
+
+typedef struct {
+    Stmt **v;
+    int n, cap;
+    int start, end;
+    Comments tail;
+} Block;
+
+typedef struct {
+    Comments comments;
+    int start, end;
+    const char *mod, *type_name, *variant;
+    int name_start, name_end;
+    const char **binds;
+    int *slots; /* -1 for `_` */
+    int nbinds;
+    int tag;
+    Decl *decl;
+    Block body;
+} Arm;
+
+typedef enum {
+    S_LET, S_VAR, S_SET, S_IF, S_WHILE, S_FOR, S_MATCH, S_RETURN, S_EXPECT, S_EXPR,
+    S_BREAK, S_CONTINUE
+} StmtKind;
+
+struct Stmt {
+    StmtKind kind;
+    int start, end;
+    Comments comments;
+    const char *name;
+    int name_start, name_end;
+    TypeExpr *te;
+    Expr *e;
+    Block body, els;
+    bool has_else;
+    VEC(Arm *) arms;
+    int slot;
+};
+
+/* ---- declarations ---- */
+
+typedef struct {
+    Comments comments;
+    const char *name;
+    int start, end;
+    TypeExpr *te;
+} Param;
+
+typedef VEC(Param) Params;
+
+typedef struct {
+    Comments comments;
+    const char *name;
+    int start, end;
+    Params fields;
+} Variant;
+
+typedef struct {
+    bool ensures;
+    int start, end;
+    Expr *e;
+} Contract;
+
+typedef enum { D_RECORD, D_ENUM, D_REFINE, D_CONST, D_FN, D_TEST } DeclKind;
+
+struct Decl {
+    DeclKind kind;
+    Module *mod;
+    Comments comments;
+    const char *name;
+    int name_start, name_end;
+    int start, end;
+    Params params; /* function or test parameters, or record fields */
+    VEC(Variant) variants;
+    TypeExpr *te; /* const type, refinement base, or function result */
+    Expr *e;      /* const value or refinement predicate */
+    VEC(Contract) contracts;
+    Block body;
+    int nslots;
+    Type *type;
+    int min_depth; /* least nesting of a value of this type; 0 = not constructible */
+    int mark;
+};
+
+typedef struct {
+    Comments comments;
+    const char *alias, *path, *hash;
+    int start, end, hash_start, hash_end;
+    Module *mod;
+    bool used;
+} Import;
+
+struct Module {
+    Program *prog;
+    const char *path; /* as displayed */
+    const char *src;
+    int len;
+    VEC(Import) imports;
+    VEC(Decl *) decls;
+    Comments tail;
+    bool parsed_ok; /* no syntax errors at all */
+    bool broken;    /* some declaration was skipped, so checking would only cascade */
+    int state; /* 1 = loading, 2 = loaded */
+};
+
+/* ---- diagnostics ---- */
+
+typedef enum { SEV_ERROR, SEV_WARNING, SEV_HOLE } Severity;
+
+/* MACHINE: preserves the meaning the author evidently intended; `factory fix`
+ * applies it. SUGGESTION: a candidate that needs judgement. */
+typedef enum { FIX_MACHINE, FIX_SUGGESTION } FixKind;
+
+typedef struct {
+    const char *title;
+    FixKind kind;
+    int start, end;
+    const char *text;
+} Fix;
+
+typedef struct {
+    const char *name;
+    Type *type;
+} ScopeEntry;
+
+typedef struct {
+    Severity sev;
+    const char *code;
+    Module *mod;
+    int start, end;
+    const char *message;
+    const char *expected, *actual;
+    VEC(Fix) fixes;
+    VEC(ScopeEntry) scope;
+} Diag;
+
+struct Program {
+    VEC(Module *) mods;  /* mods.v[0] is the prelude, mods.v[1] the root file */
+    VEC(Module *) order; /* every module after the modules it imports */
+    Module *prelude, *root;
+    const char *root_dir;
+    VEC(Diag *) diags;
+    VEC(Expr *) static_calls; /* literal calls whose contracts are checked early */
+    VEC(Module *) static_mods;
+    int errors, warnings, holes;
+};
+
+Diag *diag(Module *m, Severity sev, const char *code, int start, int end, const char *fmt, ...)
+    PRINTF_LIKE(6, 7);
+void diag_fix(Diag *d, FixKind kind, int start, int end, const char *text, const char *title);
+void line_col(const char *src, int len, int off, int *line, int *col);
+void diags_json(Program *p, Buf *out);
+void diags_text(Program *p, Buf *out);
+/* Explanation for a diagnostic code, or NULL. */
+const char *diag_explain(const char *code);
+void diag_codes(Buf *out);
+
+/* ---- phases ---- */
+
+/* Parse one module's source, appending its declarations. */
+void parse_module(Module *m);
+/* Parse a standalone fragment; returns NULL if it is not exactly one expression. */
+Expr *parse_expr_fragment(const char *src);
+/* Load the root file and its imports. If `override` is set, it replaces the root text. */
+Program *load_program(const char *path, const char *override);
+void check_program(Program *p);
+
+/* Canonical source text. */
+void fmt_module(Buf *b, Module *m);
+void fmt_decl(Buf *b, Decl *d, bool comments);
+void fmt_expr(Buf *b, Expr *e);
+void fmt_type(Buf *b, TypeExpr *t);
+void fmt_text_literal(Buf *b, const char *s, size_t n);
+void fmt_signature(Buf *b, Decl *d);
+
+/* Type helpers. */
+Type *type_make(TypeKind k, Type *a, Type *b, Decl *d, int cap, const char *name);
+const char *type_name(Type *t);
+extern const char *const cap_names[CAP_COUNT];
+int decl_find_field(Params *ps, const char *name);
+/* Least nesting depth of values for these fields. */
+int fields_depth(Params *ps);
+
+#endif
