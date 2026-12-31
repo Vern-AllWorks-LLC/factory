@@ -8,12 +8,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "foreign.h"
 #include "host.h"
 #include "json.h"
 #include "parallel.h"
 #include "query.h"
 
-uintptr_t main_stack_limit;
+_Thread_local uintptr_t main_stack_limit;
 
 /* Objects that hold bytes rather than values. */
 static bool raw(Obj *o) { return o->kind == O_TEXT || o->kind == O_CAP || o->kind == O_BYTES; }
@@ -30,7 +31,7 @@ bool interp_cancelled(Interp *in) {
     int64_t now = 0;
     for (Cancel *c = in->cancel; c; c = c->up) {
         if (atomic_load_explicit(&c->on, memory_order_relaxed)) return true;
-        if (c->deadline && (now = now ? now : monotonic_ms()) >= c->deadline) return true;
+        if (c->deadline && (now = now ? now : os_monotonic_ms()) >= c->deadline) return true;
     }
     return false;
 }
@@ -599,7 +600,7 @@ static NORETURN void bad_argument(Interp *in, const char *msg) {
     raise_fault(in, "invalid_argument", NULL, 0, 0, "%s", msg);
 }
 
-static Value finite(Interp *in, double d) {
+static Value finite_float(Interp *in, double d) {
     if (!isfinite(d)) raise_fault(in, "float_range", NULL, 0, 0, "the Float result is not finite");
     return v_float(d);
 }
@@ -763,12 +764,12 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
     case B_INT_ABS:
         if (INT(0) == INT64_MIN) raise_fault(in, "overflow", NULL, 0, 0, "Int overflow in int.abs");
         return v_int(INT(0) < 0 ? -INT(0) : INT(0));
-    case B_FLOAT_ADD: return finite(in, FLT(0) + FLT(1));
-    case B_FLOAT_SUB: return finite(in, FLT(0) - FLT(1));
-    case B_FLOAT_MUL: return finite(in, FLT(0) * FLT(1));
+    case B_FLOAT_ADD: return finite_float(in, FLT(0) + FLT(1));
+    case B_FLOAT_SUB: return finite_float(in, FLT(0) - FLT(1));
+    case B_FLOAT_MUL: return finite_float(in, FLT(0) * FLT(1));
     case B_FLOAT_DIV:
         if (FLT(1) == 0) raise_fault(in, "divide_by_zero", NULL, 0, 0, "Float division by zero");
-        return finite(in, FLT(0) / FLT(1));
+        return finite_float(in, FLT(0) / FLT(1));
     case B_FLOAT_SQRT:
         if (FLT(0) < 0) bad_argument(in, "square root of a negative number");
         return v_float(sqrt(FLT(0)));
@@ -1183,7 +1184,12 @@ Value call_function(Interp *in, Decl *d, Value *args, Expr *site) {
     Contract *bad = d->contracts.n ? first_failing(in, d, false) : NULL;
     if (bad) requires_fault(in, d, bad, site);
     if (d->measure.n) check_call_measure(in, d, site);
-    exec_block(in, &d->body);
+    if (d->foreign) {
+        in->cur = site;
+        in->ret = call_foreign(in, d, args);
+    } else {
+        exec_block(in, &d->body);
+    }
     Value r = in->ret;
     in->ret = v_unit();
     if (d->contracts.n) {

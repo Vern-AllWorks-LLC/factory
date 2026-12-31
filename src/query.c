@@ -101,7 +101,7 @@ const char *decl_id(Decl *d) { return d->kind == D_TEST ? arena_printf("test:%s"
 
 static const char *decl_kind(Decl *d) {
     static const char *const names[] = {"record", "enum", "refinement", "const", "fn", "test"};
-    return names[d->kind];
+    return d->foreign ? "foreign fn" : names[d->kind];
 }
 
 static void walk_decl(Walk *w, Decl *d) {
@@ -330,8 +330,8 @@ static void reach(void *ctx, Decl *t, int start, int end) {
 }
 
 int closure(Decl *d, Decl ***out) {
-    static int stamps;
-    Reach r = {.stamp = ++stamps};
+    int *stamps = heap_data(HEAP_STAMP, sizeof *stamps);
+    Reach r = {.stamp = ++*stamps};
     reach(&r, d, 0, 0);
     for (int i = 0; i < r.set.n; i++) visit_refs(r.set.v[i], reach, &r);
     *out = r.set.v;
@@ -501,7 +501,7 @@ int cmd_schema(Program *p, const char *name, Buf *out) {
     for (int i = 0; i < p->root->decls.n; i++) {
         Decl *d = p->root->decls.v[i];
         if (name ? strcmp(d->name, name) != 0 : d->kind != D_FN || strcmp(d->name, "main") == 0) continue;
-        if (d->kind == D_TEST || d->kind == D_CONST) continue;
+        if (d->kind == D_TEST || d->kind == D_CONST || d->foreign) continue;
         const char *why = NULL;
         for (int j = 0; j < d->params.n && !why; j++)
             if (d->params.v[j].te->type->kind != TY_CAP) why = json_unsupported(d->params.v[j].te->type);

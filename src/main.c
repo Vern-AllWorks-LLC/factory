@@ -199,6 +199,7 @@ static int real_main(int argc, char **argv) {
         puts("factory " FACTORY_VERSION);
         return EXIT_OK;
     }
+    if (strcmp(cmd, "lsp-worker") == 0) return lsp_worker();
     size_t c = 0, count = sizeof commands / sizeof *commands;
     while (c < count && strcmp(commands[c].name, cmd) != 0) c++;
     if (c == count) return fail_usage("unknown command `%s`", cmd);
@@ -216,7 +217,7 @@ static int real_main(int argc, char **argv) {
         return r;
     }
     if (strcmp(cmd, "lsp") == 0) return serve_lsp();
-    if (strcmp(cmd, "mcp") == 0) return serve_mcp(real_main, argv + 2, argc - 2);
+    if (strcmp(cmd, "mcp") == 0) return serve_mcp(argv + 2, argc - 2);
     if (strcmp(cmd, "explain") == 0) {
         if (!o.npos) diag_codes(&b);
         else if (!diag_explain(o.pos[0])) return fail_usage("there is no diagnostic `%s`", o.pos[0]);

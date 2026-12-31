@@ -1,0 +1,10 @@
+[package]
+name = "factory-lang"
+version = "0.3.0"
+edition = "2021"
+description = "Use programs written in Factory, a language for code that AI agents write"
+license = "MIT"
+authors = ["levyn cabanero"]
+repository = "https://github.com/Vern-AllWorks-LLC/factory"
+links = "factory"
+build = "build.rs"

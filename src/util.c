@@ -3,15 +3,13 @@
 #include "util.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <time.h>
-#include <unistd.h>
+
+#include "os.h"
 
 static NORETURN void out_of_memory(void) {
     fputs("factory: out of memory\n", stderr);
@@ -114,28 +112,88 @@ typedef struct Chunk {
     max_align_t data[];
 } Chunk;
 
-static Chunk *chunks;
-/* Parallel tasks allocate messages and names here. */
-static pthread_mutex_t arena_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t intern_lock = PTHREAD_MUTEX_INITIALIZER;
+typedef struct Interned {
+    struct Interned *next;
+    size_t n;
+    const char *s;
+} Interned;
 
-void *arena(size_t n) {
+#define INTERN_BUCKETS 4096
+
+struct Heap {
+    Heap *parent;
+    Chunk *chunks;
+    /* Parallel tasks share the heap of the call that started them. */
+    pthread_mutex_t lock;
+    /* Only in a root: */
+    pthread_mutex_t tables;
+    Interned **interned;
+    void *data[HEAP_DATA_COUNT];
+};
+
+static Heap process_heap = {.lock = PTHREAD_MUTEX_INITIALIZER, .tables = PTHREAD_MUTEX_INITIALIZER};
+static _Thread_local Heap *thread_heap;
+
+Heap *heap_current(void) { return thread_heap ? thread_heap : &process_heap; }
+
+Heap *heap_use(Heap *h) {
+    Heap *before = heap_current();
+    thread_heap = h;
+    return before;
+}
+
+static Heap *heap_root(void) {
+    Heap *h = heap_current();
+    return h->parent ? h->parent : h;
+}
+
+Heap *heap_new(Heap *parent) {
+    Heap *h = xmalloc(sizeof *h);
+    memset(h, 0, sizeof *h);
+    h->parent = parent;
+    pthread_mutex_init(&h->lock, NULL);
+    pthread_mutex_init(&h->tables, NULL);
+    return h;
+}
+
+void heap_free(Heap *h) {
+    for (Chunk *c = h->chunks, *next; c; c = next) {
+        next = c->next;
+        free(c);
+    }
+    pthread_mutex_destroy(&h->lock);
+    pthread_mutex_destroy(&h->tables);
+    free(h);
+}
+
+static void *heap_alloc(Heap *h, size_t n) {
     const size_t align = sizeof(max_align_t);
     n = (n + align - 1) / align * align;
-    pthread_mutex_lock(&arena_lock);
-    if (!chunks || chunks->cap - chunks->used < n) {
+    pthread_mutex_lock(&h->lock);
+    if (!h->chunks || h->chunks->cap - h->chunks->used < n) {
         size_t cap = n > 65536 ? n : 65536;
         Chunk *c = xmalloc(sizeof *c + cap);
-        c->next = chunks;
+        c->next = h->chunks;
         c->used = 0;
         c->cap = cap;
-        chunks = c;
+        h->chunks = c;
     }
-    void *p = (char *)chunks->data + chunks->used;
-    chunks->used += n;
-    pthread_mutex_unlock(&arena_lock);
+    void *p = (char *)h->chunks->data + h->chunks->used;
+    h->chunks->used += n;
+    pthread_mutex_unlock(&h->lock);
     memset(p, 0, n);
     return p;
+}
+
+void *arena(size_t n) { return heap_alloc(heap_current(), n); }
+void *arena_root(size_t n) { return heap_alloc(heap_root(), n); }
+void heap_lock(void) { pthread_mutex_lock(&heap_root()->tables); }
+void heap_unlock(void) { pthread_mutex_unlock(&heap_root()->tables); }
+
+void *heap_data(int which, size_t size) {
+    Heap *h = heap_root();
+    if (!h->data[which]) h->data[which] = heap_alloc(h, size);
+    return h->data[which];
 }
 
 char *arena_strn(const char *s, size_t n) {
@@ -155,30 +213,24 @@ char *arena_printf(const char *fmt, ...) {
     return s;
 }
 
-typedef struct Interned {
-    struct Interned *next;
-    size_t n;
-    const char *s;
-} Interned;
-
-#define INTERN_BUCKETS 4096
-static Interned *interned[INTERN_BUCKETS];
-
 const char *intern(const char *s, size_t n) {
     uint32_t h = 2166136261u;
     for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)s[i]) * 16777619u;
-    Interned **slot = &interned[h % INTERN_BUCKETS];
-    pthread_mutex_lock(&intern_lock);
-    Interned *e = *slot;
+    Heap *root = heap_root();
+    pthread_mutex_lock(&root->tables);
+    if (!root->interned) root->interned = heap_alloc(root, INTERN_BUCKETS * sizeof *root->interned);
+    Interned **slot = &root->interned[h % INTERN_BUCKETS], *e = *slot;
     while (e && !(e->n == n && memcmp(e->s, s, n) == 0)) e = e->next;
     if (!e) {
-        e = arena(sizeof *e);
+        e = heap_alloc(root, sizeof *e);
+        char *text = heap_alloc(root, n + 1);
+        if (n) memcpy(text, s, n);
         e->n = n;
-        e->s = arena_strn(s, n);
+        e->s = text;
         e->next = *slot;
         *slot = e;
     }
-    pthread_mutex_unlock(&intern_lock);
+    pthread_mutex_unlock(&root->tables);
     return e->s;
 }
 
@@ -325,12 +377,6 @@ bool base64_decode(Buf *b, const char *s, size_t n) {
     return true;
 }
 
-int64_t monotonic_ms(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
-
 /* ---- files ---- */
 
 bool read_file(const char *path, Buf *out) {
@@ -346,29 +392,18 @@ bool read_file(const char *path, Buf *out) {
 }
 
 bool write_file_atomic(const char *path, const char *data, size_t n) {
-    char *tmp = arena_printf("%s.tmp.%ld", path, (long)getpid());
-    struct stat st;
-    mode_t mode = stat(path, &st) == 0 ? st.st_mode & 0777 : 0644;
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, mode);
-    if (fd < 0) return false;
-    for (size_t off = 0; off < n;) {
-        ssize_t k = write(fd, data + off, n - off);
-        if (k < 0 && errno == EINTR) continue;
-        if (k < 0) goto fail;
-        off += (size_t)k;
-    }
-    if (close(fd) != 0) {
-        fd = -1;
-        goto fail;
-    }
-    if (rename(tmp, path) == 0) return true;
-    fd = -1;
-fail:;
+    uint64_t r = 0;
+    os_random(&r, sizeof r);
+    char *tmp = arena_printf("%s.tmp-%016llx", path, (unsigned long long)r);
+    FILE *f = fopen(tmp, "wbx");
+    if (!f) return false;
+    bool ok = fwrite(data, 1, n, f) == n;
+    ok = fclose(f) == 0 && ok;
+    ok = ok && os_replace(tmp, path);
     int err = errno;
-    if (fd >= 0) close(fd);
-    unlink(tmp);
+    if (!ok) os_remove_file(tmp);
     errno = err;
-    return false;
+    return ok;
 }
 
 /* ---- numbers and text ---- */

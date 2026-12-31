@@ -321,7 +321,7 @@ static Token *member_name(Parser *p) {
 
 static void take_comments_before(Parser *p, Comments *out, int off) {
     while (p->next_comment < p->comments.n && p->comments.v[p->next_comment].start < off)
-        vec_push(*out, p->comments.v[p->next_comment++].text);
+        keep_push(*out, p->comments.v[p->next_comment++].text);
 }
 
 static void take_leading(Parser *p, Comments *out) { take_comments_before(p, out, cur(p)->start); }
@@ -390,8 +390,8 @@ static void parse_args(Parser *p, Expr *e, Tok close, const char *close_name) {
             label = advance(p)->text;
             advance(p);
         }
-        vec_push(labels, label);
-        vec_push(args, parse_expr(p));
+        keep_push(labels, label);
+        keep_push(args, parse_expr(p));
         if (!accept(p, T_COMMA)) break;
     }
     need(p, close, close_name);
@@ -728,7 +728,7 @@ static Arm *parse_arm(Parser *p) {
     if (accept(p, T_LPAREN)) {
         VEC(const char *) binds = {0};
         while (!at(p, T_RPAREN)) {
-            vec_push(binds, need(p, T_LOWER, "a name or `_` for each field")->text);
+            keep_push(binds, need(p, T_LOWER, "a name or `_` for each field")->text);
             if (!accept(p, T_COMMA)) break;
         }
         need(p, T_RPAREN, "`,` or `)`");
@@ -751,7 +751,7 @@ static void parse_invariants(Parser *p, Contracts *out) {
         c.start = advance(p)->start;
         c.e = parse_expr(p);
         c.end = prev(p)->end;
-        vec_push(*out, c);
+        keep_push(*out, c);
     }
 }
 
@@ -760,7 +760,7 @@ static void parse_measure(Parser *p, Measure *out) {
     advance(p);
     do {
         if (out->n == MAX_MEASURE) fail(p, "at most three measures");
-        vec_push(*out, parse_expr(p));
+        keep_push(*out, parse_expr(p));
     } while (accept(p, T_COMMA));
 }
 
@@ -777,7 +777,7 @@ static void parse_if(Parser *p, Stmt *s) {
         s->els.start = inner->start;
         parse_if(p, inner);
         inner->end = s->els.end = prev(p)->end;
-        vec_push(s->els, inner);
+        keep_push(s->els, inner);
         leave(p);
     } else {
         parse_block(p, &s->els);
@@ -841,7 +841,7 @@ static Stmt *parse_stmt(Parser *p) {
         s->e = parse_expr(p);
         need(p, T_LBRACE, "`{`");
         enter(p);
-        while (!at(p, T_RBRACE)) vec_push(s->arms, parse_arm(p));
+        while (!at(p, T_RBRACE)) keep_push(s->arms, parse_arm(p));
         leave(p);
         /* Comments after the last arm stay with the match. */
         take_leading(p, &s->comments);
@@ -911,7 +911,7 @@ static void parse_block(Parser *p, Block *b) {
     b->start = need(p, T_LBRACE, "`{`")->start;
     while (!at(p, T_RBRACE)) {
         if (at(p, T_EOF)) fail(p, "`}`");
-        vec_push(*b, parse_stmt(p));
+        keep_push(*b, parse_stmt(p));
     }
     take_leading(p, &b->tail);
     b->end = advance(p)->end;
@@ -932,7 +932,7 @@ static void parse_params(Parser *p, Params *out, Tok close, const char *close_na
         f.end = prev(p)->end;
         bool more = accept(p, T_COMMA);
         take_trailing(p, &f.comments);
-        vec_push(*out, f);
+        keep_push(*out, f);
         if (!more) break;
     }
     need(p, close, close_name);
@@ -945,7 +945,7 @@ static void parse_contracts(Parser *p, Decl *d) {
         c.start = advance(p)->start;
         c.e = parse_expr(p);
         c.end = prev(p)->end;
-        vec_push(d->contracts, c);
+        keep_push(d->contracts, c);
     }
 }
 
@@ -957,7 +957,7 @@ static void decl_name(Parser *p, Decl *d, Tok k, const char *wanted) {
     if (!accept(p, T_LT)) return;
     do {
         if (d->tparams.n == 4) fail(p, "at most four type parameters");
-        vec_push(d->tparams, need(p, T_UPPER, "a type parameter such as T")->text);
+        keep_push(d->tparams, need(p, T_UPPER, "a type parameter such as T")->text);
     } while (accept(p, T_COMMA));
     need(p, T_GT, "`>`");
 }
@@ -967,6 +967,10 @@ static void parse_decl(Parser *p) {
     d->mod = p->m;
     take_leading(p, &d->comments);
     d->start = cur(p)->start;
+    if (at_word(p, "foreign") && peek(p, 1)->kind == T_FN) {
+        advance(p);
+        d->foreign = true;
+    }
     if (accept(p, T_FN)) {
         d->kind = D_FN;
         decl_name(p, d, T_LOWER, "a function name in lower_snake_case");
@@ -977,7 +981,8 @@ static void parse_decl(Parser *p) {
         d->te = parse_type(p);
         parse_contracts(p, d);
         parse_measure(p, &d->measure);
-        parse_block(p, &d->body);
+        if (d->foreign) need_semi(p);
+        else parse_block(p, &d->body);
     } else if (at_word(p, "test") && peek(p, 1)->kind == T_TEXT) {
         advance(p);
         d->kind = D_TEST;
@@ -1007,7 +1012,7 @@ static void parse_decl(Parser *p) {
             v.end = prev(p)->end;
             bool more = accept(p, T_COMMA);
             take_trailing(p, &v.comments);
-            vec_push(d->variants, v);
+            keep_push(d->variants, v);
             if (!more) break;
         }
         need(p, T_RBRACE, "`,` or `}`");
@@ -1039,7 +1044,7 @@ static void parse_decl(Parser *p) {
     }
     d->end = prev(p)->end;
     take_trailing(p, &d->comments);
-    vec_push(p->m->decls, d);
+    keep_push(p->m->decls, d);
 }
 
 static void parse_import(Parser *p) {
@@ -1059,14 +1064,14 @@ static void parse_import(Parser *p) {
     need_semi(p);
     im.end = prev(p)->end;
     take_trailing(p, &im.comments);
-    vec_push(p->m->imports, im);
+    keep_push(p->m->imports, im);
 }
 
 static bool starts_decl(Parser *p) {
     switch (cur(p)->kind) {
     case T_FN: case T_RECORD: case T_ENUM: case T_CONST: return true;
     case T_LOWER:
-        return (at_word(p, "test") && peek(p, 1)->kind == T_TEXT) ||
+        return (at_word(p, "foreign") && peek(p, 1)->kind == T_FN) || (at_word(p, "test") && peek(p, 1)->kind == T_TEXT) ||
                (at_word(p, "type") && peek(p, 1)->kind == T_UPPER);
     default: return false;
     }
@@ -1088,7 +1093,7 @@ static void init_parser(Parser *p, Module *m) {
 }
 
 void parse_module(Module *m) {
-    static Parser parser;
+    static _Thread_local Parser parser;
     Parser *p = &parser;
     int before = m->prog->errors;
     if (utf8_count(m->src, (size_t)m->len) < 0) {
@@ -1112,7 +1117,7 @@ void parse_module(Module *m) {
 }
 
 Expr *parse_expr_fragment(const char *src) {
-    static Parser parser;
+    static _Thread_local Parser parser;
     Parser *p = &parser;
     Program *prog = arena(sizeof *prog);
     Module *m = arena(sizeof *m);

@@ -7,36 +7,27 @@
  * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
 #include "host.h"
 
-#include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
-#include <poll.h>
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
 #include <time.h>
-#include <unistd.h>
 
+#include "foreign.h"
 #include "json.h"
 #include "net.h"
 
 #define MAX_IO ((size_t)64 << 20)
 
-extern char **environ;
-
 void host_init(Host *h) {
     memset(h, 0, sizeof *h);
-    h->read_fd = h->write_fd = -1;
     h->granted[CAP_CONSOLE] = true;
     pthread_mutex_init(&h->lock, NULL);
     atomic_init(&h->effects, 0);
 }
 
 void host_free(Host *h) {
-    if (h->read_fd >= 0) close(h->read_fd);
-    if (h->write_fd >= 0) close(h->write_fd);
+    os_close_folder(h->read_folder);
+    os_close_folder(h->write_folder);
     if (h->journal) fclose(h->journal);
     free(h->env_names.v);
     free(h->programs.v);
@@ -69,34 +60,6 @@ static Effect failure(Interp *in, const char *what, const char *path) {
 
 /* ---- files ---- */
 
-/* Open rel beneath root, one component at a time, without following symbolic
- * links, so that no path can name anything outside the granted folder. */
-static int open_beneath(int root, const char *rel, int flags, mode_t mode) {
-    int dir = dup(root);
-    const char *p = rel;
-    while (dir >= 0) {
-        size_t n = strcspn(p, "/");
-        char name[256];
-        if (n >= sizeof name) {
-            close(dir);
-            errno = ENAMETOOLONG;
-            return -1;
-        }
-        memcpy(name, p, n);
-        name[n] = 0;
-        bool last = p[n] == 0;
-        int f = last ? flags | O_NOFOLLOW | O_CLOEXEC : O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-        int next = openat(dir, name, f, mode);
-        int saved = errno;
-        close(dir);
-        errno = saved;
-        if (last || next < 0) return next;
-        dir = next;
-        p += n + 1;
-    }
-    return -1;
-}
-
 /* Join the capability's folder and the path; NULL if the path tries to leave. */
 static const char *beneath(Obj *cap, Obj *path, bool allow_dot) {
     if (memchr(path->u.s, 0, (size_t)path->n)) return NULL;
@@ -110,27 +73,11 @@ static const char *beneath(Obj *cap, Obj *path, bool allow_dot) {
     return cap->n ? arena_printf("%s/%s", cap->u.s, path->u.s) : path->u.s;
 }
 
-static const char *open_error(void) {
-    return errno == ELOOP ? "symbolic links are not followed" : strerror(errno);
-}
-
-static Effect file_read(Interp *in, int root, const char *rel, bool binary) {
-    int fd = open_beneath(root, rel, O_RDONLY | O_NONBLOCK, 0);
-    if (fd < 0) return failure(in, open_error(), rel);
-    struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
-        close(fd);
-        return failure(in, "not a regular file", rel);
-    }
+static Effect file_read(Interp *in, Folder *root, const char *rel, bool binary) {
     Buf b = {0};
-    char tmp[65536];
-    ssize_t k;
-    while (((k = read(fd, tmp, sizeof tmp)) > 0 || (k < 0 && errno == EINTR)) && b.len <= MAX_IO)
-        if (k > 0) buf_putn(&b, tmp, (size_t)k);
-    int err = k < 0 ? errno : 0;
-    close(fd);
+    const char *err = os_read_beneath(root, rel, MAX_IO, &b);
     Effect r;
-    if (err) r = failure(in, strerror(err), rel);
+    if (err) r = failure(in, err, rel);
     else if (b.len > MAX_IO) r = failure(in, "the file is larger than 64 MB", rel);
     else if (binary) r = done(v_ok(in, new_bytes(in, buf_str(&b), b.len)));
     else if (utf8_count(buf_str(&b), b.len) < 0) r = failure(in, "the file is not valid UTF-8; see file.read_bytes", rel);
@@ -143,85 +90,42 @@ static int by_name(const void *a, const void *b) {
     return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
-static Effect file_list(Interp *in, int root, const char *rel) {
-    int fd = strcmp(rel, ".") == 0 ? openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-                                   : open_beneath(root, rel, O_RDONLY | O_DIRECTORY, 0);
-    DIR *dir = fd < 0 ? NULL : fdopendir(fd);
-    if (!dir) {
-        Effect r = failure(in, open_error(), rel);
-        if (fd >= 0) close(fd);
-        return r;
-    }
-    VEC(const char *) names = {0};
-    bool bad = false;
-    for (struct dirent *d; (d = readdir(dir));) {
-        if (strcmp(d->d_name, ".") == 0 || strcmp(d->d_name, "..") == 0) continue;
-        size_t n = strlen(d->d_name);
-        bad |= utf8_count(d->d_name, n) < 0;
-        vec_push(names, arena_strn(d->d_name, n));
-    }
-    closedir(dir);
-    if (names.n > 1) qsort(names.v, (size_t)names.n, sizeof *names.v, by_name);
+static Effect file_list(Interp *in, Folder *root, const char *rel) {
+    Names names = {0};
+    const char *err = os_list_beneath(root, rel, &names);
+    for (int i = 0; i < names.n && !err; i++)
+        if (utf8_count(names.v[i], strlen(names.v[i])) < 0) err = "a name in the folder is not valid UTF-8";
     Effect r;
-    if (bad) {
-        r = failure(in, "a name in the folder is not valid UTF-8", rel);
+    if (err) {
+        r = failure(in, err, rel);
     } else {
+        if (names.n > 1) qsort(names.v, (size_t)names.n, sizeof *names.v, by_name);
         Value l = new_list(in, 0);
-        for (int i = 0; i < names.n; i++)
-            list_push(in, l.u.o, new_text(in, names.v[i], strlen(names.v[i])));
+        for (int i = 0; i < names.n; i++) list_push(in, l.u.o, new_text(in, names.v[i], strlen(names.v[i])));
         r = done(v_ok(in, l));
     }
     free(names.v);
     return r;
 }
 
-static Effect file_write(Interp *in, int root, const char *rel, Obj *content) {
-    int fd = open_beneath(root, rel, O_WRONLY | O_CREAT | O_NONBLOCK, 0644);
-    if (fd < 0) return failure(in, open_error(), rel);
-    struct stat st;
-    const char *err = NULL;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) err = "not a regular file";
-    else if (ftruncate(fd, 0) != 0) err = strerror(errno);
-    for (int64_t off = 0; !err && off < content->n;) {
-        ssize_t k = write(fd, content->u.s + off, (size_t)(content->n - off));
-        if (k < 0 && errno == EINTR) continue;
-        if (k < 0) err = strerror(errno);
-        else off += k;
-    }
-    if (close(fd) != 0 && !err) err = strerror(errno);
-    return err ? failure(in, err, rel) : done(v_ok(in, v_unit()));
-}
-
-static Effect file_remove(Interp *in, int root, const char *rel) {
-    const char *slash = strrchr(rel, '/');
-    int dir = slash ? open_beneath(root, arena_strn(rel, (size_t)(slash - rel)), O_RDONLY | O_DIRECTORY, 0)
-                    : dup(root);
-    if (dir < 0) return failure(in, open_error(), rel);
-    int bad = unlinkat(dir, slash ? slash + 1 : rel, 0);
-    const char *err = bad ? strerror(errno) : NULL;
-    close(dir);
+static Effect file_done(Interp *in, const char *err, const char *rel) {
     return err ? failure(in, err, rel) : done(v_ok(in, v_unit()));
 }
 
 /* ---- processes ---- */
 
-/* The child sees PATH, HOME, LANG and granted variables only. */
+/* A child sees what every program needs, and granted variables. */
 static char **child_env(Host *h) {
-    static const char *const base[] = {"PATH", "HOME", "LANG"};
     VEC(char *) env = {0};
-    for (int i = 0; i < 3 + h->env_names.n; i++) {
-        const char *name = i < 3 ? base[i] : h->env_names.v[i - 3], *val = getenv(name);
+    for (int i = 0; i < os_basic_env_count + h->env_names.n; i++) {
+        const char *name = i < os_basic_env_count ? os_basic_env[i] : h->env_names.v[i - os_basic_env_count], *val = getenv(name);
         if (val) vec_push(env, arena_printf("%s=%s", name, val));
     }
     vec_push(env, NULL);
     return env.v;
 }
 
-static void close_all(int fds[4][2]) {
-    for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 2; j++)
-            if (fds[i][j] >= 0) close(fds[i][j]), fds[i][j] = -1;
-}
+static bool stop_waiting(void *in) { return interp_cancelled(in); }
 
 static Effect process_run(Interp *in, Host *h, Obj *cmd, Obj *input, int64_t timeout) {
     if (cmd->n == 0) return fault("invalid_argument", "process.run needs a command that is not empty");
@@ -239,125 +143,30 @@ static Effect process_run(Interp *in, Host *h, Obj *cmd, Obj *input, int64_t tim
         return fault("permission_denied", arena_printf("program `%s` was not granted; allow it with --allow-run=%s",
                                                        argv[0], argv[0]));
     fflush(stdout);
-    int fds[4][2] = {{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}}; /* stdin, stdout, stderr, exec status */
-    for (int i = 0; i < 4; i++)
-        if (pipe(fds[i]) != 0) {
-            Effect r = failure(in, strerror(errno), argv[0]);
-            close_all(fds);
-            return r;
-        }
-    fcntl(fds[3][1], F_SETFD, FD_CLOEXEC);
     char **env = child_env(h);
-    /* Writing to a child that has gone must be an error, not a signal. The mask
-     * is this thread's own, so parallel tasks do not disturb each other. */
-    sigset_t pipe_set, old_mask;
-    sigemptyset(&pipe_set);
-    sigaddset(&pipe_set, SIGPIPE);
-    pthread_sigmask(SIG_BLOCK, &pipe_set, &old_mask);
-    pid_t pid = fork();
-    if (pid == 0) {
-        setpgid(0, 0);
-        dup2(fds[0][0], 0);
-        dup2(fds[1][1], 1);
-        dup2(fds[2][1], 2);
-        /* Keep only the standard streams and the status pipe, which exec closes. */
-        for (int fd = 3; fd < 1024; fd++)
-            if (fd != fds[3][1]) close(fd);
-        pthread_sigmask(SIG_SETMASK, &old_mask, NULL);
-        environ = env;
-        execvp(argv[0], argv);
-        int e = errno;
-        ssize_t ignored = write(fds[3][1], &e, sizeof e);
-        (void)ignored;
-        _exit(127);
-    }
+    OsCommand c = {.argv = argv, .env = env, .input = input->u.s, .input_len = (size_t)input->n, .timeout_ms = timeout,
+                   .max_output = MAX_IO, .cancelled = stop_waiting, .ctx = in};
+    OsResult o = {0};
+    const char *err = os_run(&c, &o);
     free(env);
-    if (pid < 0) {
-        pthread_sigmask(SIG_SETMASK, &old_mask, NULL);
-        Effect r = failure(in, strerror(errno), argv[0]);
-        close_all(fds);
-        return r;
-    }
-    setpgid(pid, pid);
-    close(fds[0][0]), close(fds[1][1]), close(fds[2][1]), close(fds[3][1]);
-    fds[0][0] = fds[1][1] = fds[2][1] = fds[3][1] = -1;
-    int exec_error = 0;
-    ssize_t got;
-    while ((got = read(fds[3][0], &exec_error, sizeof exec_error)) < 0 && errno == EINTR) {}
-    if (got <= 0) exec_error = 0;
-
-    fcntl(fds[0][1], F_SETFL, O_NONBLOCK);
-    Buf out[2] = {{0}, {0}};
-    int64_t sent = 0, deadline = monotonic_ms() + (timeout > 86400000 ? 86400000 : timeout);
-    const char *err = exec_error ? strerror(exec_error) : NULL;
-    while (!err && (fds[1][0] >= 0 || fds[2][0] >= 0)) {
-        if (fds[0][1] >= 0 && sent == input->n) close(fds[0][1]), fds[0][1] = -1;
-        struct pollfd p[3] = {{fds[1][0], POLLIN, 0}, {fds[2][0], POLLIN, 0}, {fds[0][1], POLLOUT, 0}};
-        int64_t left = deadline - monotonic_ms();
-        if (interp_cancelled(in)) {
-            err = "cancelled";
-            break;
-        }
-        int ready = left > 0 ? poll(p, 3, left < 50 ? (int)left : 50) : 0;
-        if ((ready < 0 && errno == EINTR) || (ready == 0 && left > 0)) continue;
-        if (ready <= 0) {
-            err = "timed out";
-            break;
-        }
-        for (int i = 0; i < 2; i++) {
-            if (!p[i].revents) continue;
-            char tmp[65536];
-            ssize_t k = read(p[i].fd, tmp, sizeof tmp);
-            if (k > 0) buf_putn(&out[i], tmp, (size_t)k);
-            else if (k == 0 || errno != EINTR) close(fds[i + 1][0]), fds[i + 1][0] = -1;
-            if (out[i].len > MAX_IO) err = "the output is larger than 64 MB";
-        }
-        if (p[2].revents) {
-            ssize_t k = write(fds[0][1], input->u.s + sent, (size_t)(input->n - sent));
-            if (k > 0) sent += k;
-            else if (errno != EAGAIN && errno != EINTR) close(fds[0][1]), fds[0][1] = -1;
-        }
-    }
-    if (err) kill(-pid, SIGKILL);
-    close_all(fds);
-    int status = 0;
-    /* A child that closed its output may still be running. */
-    while (waitpid(pid, &status, err ? 0 : WNOHANG) == 0) {
-        if (monotonic_ms() >= deadline || interp_cancelled(in)) {
-            err = "timed out";
-            kill(-pid, SIGKILL);
-        } else {
-            nanosleep(&(struct timespec){0, 2000000}, NULL);
-        }
-    }
-    sigset_t pending;
-    int sig;
-    if (sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE) && !sigismember(&old_mask, SIGPIPE))
-        sigwait(&pipe_set, &sig);
-    pthread_sigmask(SIG_SETMASK, &old_mask, NULL);
-    if (!err)
-        for (int i = 0; i < 2; i++)
-            if (utf8_count(buf_str(&out[i]), out[i].len) < 0) err = "the output is not valid UTF-8";
+    if (!err && (utf8_count(buf_str(&o.out), o.out.len) < 0 || utf8_count(buf_str(&o.err), o.err.len) < 0))
+        err = "the output is not valid UTF-8";
     Effect r;
     if (err) {
         r = failure(in, err, argv[0]);
     } else {
-        Value v = new_agg(in, 0, 3);
-        v.u.o->u.v[0] = v_int(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
-        for (int i = 0; i < 2; i++) {
-            Value t = new_text(in, buf_str(&out[i]), out[i].len);
-            v.u.o->u.v[i + 1] = t;
-        }
+        Value v = new_agg(in, 0, 3), out = new_text(in, buf_str(&o.out), o.out.len), e = new_text(in, buf_str(&o.err), o.err.len);
+        v.u.o->u.v[0] = v_int(o.status);
+        v.u.o->u.v[1] = out;
+        v.u.o->u.v[2] = e;
         r = done(v_ok(in, v));
     }
-    buf_free(&out[0]);
-    buf_free(&out[1]);
+    buf_free(&o.out);
+    buf_free(&o.err);
     return r;
 }
 
 /* ---- HTTP ---- */
-
-static bool request_cancelled(void *in) { return interp_cancelled(in); }
 
 /* Text that C code will read as a string must not contain U+0000. */
 static bool plain(Obj *t) { return !memchr(t->u.s, 0, (size_t)t->n); }
@@ -370,7 +179,7 @@ static HttpCall read_request(Interp *in, Host *h, Value request, const char **ho
     Obj *method = variant_field(request, METHOD).u.o, *url = variant_field(request, URL).u.o;
     HttpCall c = {.method = method->u.s, .url = url->u.s, .nheaders = (int)headers->n, .body = body->u.s,
                   .body_len = (size_t)body->n, .timeout_ms = variant_field(request, TIMEOUT).u.i,
-                  .cancelled = request_cancelled, .ctx = in};
+                  .cancelled = stop_waiting, .ctx = in};
     bool ok = plain(method) && plain(url);
     c.headers = arena(((size_t)headers->n + 1) * sizeof *c.headers);
     for (int i = 0; i < c.nheaders; i++) {
@@ -406,13 +215,26 @@ static Value header_map(Interp *in, HttpReply *reply) {
     return map;
 }
 
-static Effect net_request(Interp *in, Host *h, Value request) {
+static int64_t read_upload(void *file, char *out, size_t n) { return os_read_file(file, out, n); }
+
+/* With an upload, the body is that file, of any size, and is never held in memory. */
+static Effect net_request(Interp *in, Host *h, Value request, const char *upload) {
     const char *host;
     Effect r;
+    OsFile *file = NULL;
     HttpCall c = read_request(in, h, request, &host, &r);
     if (r.kind) return r;
+    if (upload) {
+        if (!h->granted[CAP_FILE_READ]) return fault("permission_denied", "FileRead was not granted");
+        if (c.body_len) return fault("invalid_argument", "net.upload sends the file, so the body of the request must be empty");
+        const char *bad = os_open_beneath(h->read_folder, upload, &file, &c.upload_size);
+        if (bad) return failure(in, bad, upload);
+        c.read = read_upload;
+        c.read_ctx = file;
+    }
     HttpReply reply = {0};
     const char *err = http_send(&c, &reply);
+    if (file) os_close_file(file);
     if (err) {
         r = failure(in, err, host);
     } else {
@@ -444,14 +266,101 @@ static Effect print_line(Interp *in, Host *h, bool err, Obj *t) {
     return done(v_unit());
 }
 
+/* Standard input is read by a thread of its own, one line when one is asked for,
+ * so that whoever waits for it can stop waiting. A line that arrives too late
+ * for one reader is there for the next. */
+static struct {
+    pthread_mutex_t lock;
+    pthread_cond_t changed;
+    bool started, wanted, ready, over;
+    Buf line;
+} keyboard = {.lock = PTHREAD_MUTEX_INITIALIZER, .changed = PTHREAD_COND_INITIALIZER};
+
+static void *read_keyboard(void *arg) {
+    static char buf[65536];
+    int at = 0, n = 0;
+    (void)arg;
+    pthread_mutex_lock(&keyboard.lock);
+    for (;;) {
+        while (!keyboard.wanted) pthread_cond_wait(&keyboard.changed, &keyboard.lock);
+        pthread_mutex_unlock(&keyboard.lock);
+        Buf line = {0};
+        bool end = false, eof = false;
+        while (!end && !eof && line.len <= MAX_IO) {
+            if (at == n) n = os_read_input(buf, sizeof buf), at = 0;
+            if (n <= 0) {
+                n = 0;
+                eof = true;
+                break;
+            }
+            char *nl = memchr(buf + at, '\n', (size_t)(n - at));
+            int to = nl ? (int)(nl - buf) : n;
+            buf_putn(&line, buf + at, (size_t)(to - at));
+            end = nl != NULL;
+            at = to + end;
+        }
+        pthread_mutex_lock(&keyboard.lock);
+        buf_free(&keyboard.line);
+        keyboard.line = line;
+        keyboard.ready = end || line.len > 0;
+        keyboard.over = eof && !keyboard.ready;
+        keyboard.wanted = false;
+        pthread_cond_broadcast(&keyboard.changed);
+        if (keyboard.over) break;
+    }
+    pthread_mutex_unlock(&keyboard.lock);
+    return NULL;
+}
+
+/* Wait for a line. Returns false at the end of input, or when the task must stop. */
+static bool next_line(Interp *in, Buf *out) {
+    pthread_mutex_lock(&keyboard.lock);
+    if (!keyboard.started) {
+        pthread_t t;
+        keyboard.started = true;
+        keyboard.over = pthread_create(&t, NULL, read_keyboard, NULL) != 0;
+        if (!keyboard.over) pthread_detach(t);
+    }
+    while (!keyboard.ready && !keyboard.over && !interp_cancelled(in)) {
+        struct timespec until;
+        int64_t ms = os_now_ms() + 50;
+        until.tv_sec = (time_t)(ms / 1000);
+        until.tv_nsec = (long)(ms % 1000) * 1000000;
+        if (!keyboard.wanted) {
+            keyboard.wanted = true;
+            pthread_cond_broadcast(&keyboard.changed);
+        }
+        pthread_cond_timedwait(&keyboard.changed, &keyboard.lock, &until);
+    }
+    bool got = keyboard.ready && !interp_cancelled(in);
+    if (got) {
+        *out = keyboard.line;
+        memset(&keyboard.line, 0, sizeof keyboard.line);
+        keyboard.ready = false;
+    }
+    pthread_mutex_unlock(&keyboard.lock);
+    return got;
+}
+
+static bool next_given_line(Host *h, Buf *out) {
+    pthread_mutex_lock(&h->lock);
+    bool got = h->input_len > 0;
+    if (got) {
+        const char *nl = memchr(h->input, '\n', h->input_len);
+        size_t n = nl ? (size_t)(nl - h->input) : h->input_len;
+        buf_putn(out, h->input, n);
+        n += nl != NULL;
+        h->input += n;
+        h->input_len -= n;
+    }
+    pthread_mutex_unlock(&h->lock);
+    return got;
+}
+
 static Effect read_line(Interp *in, Host *h) {
     Buf b = {0};
-    int c;
-    pthread_mutex_lock(&h->lock);
     fflush(stdout);
-    while ((c = getchar()) != EOF && c != '\n' && b.len <= MAX_IO) buf_putc(&b, (char)c);
-    pthread_mutex_unlock(&h->lock);
-    if (c == EOF && b.len == 0) return done(v_tag(0));
+    if (!(h->has_input ? next_given_line(h, &b) : next_line(in, &b))) return buf_free(&b), done(v_tag(0));
     if (b.len && b.p[b.len - 1] == '\r') b.p[--b.len] = 0;
     Effect r;
     if (b.len > MAX_IO) r = fault("invalid_input", "a line of standard input is larger than 64 MB");
@@ -472,10 +381,7 @@ static Effect random_int(Interp *in, Host *h, int64_t from, int64_t to) {
         in->rng_ready = true;
     }
     if (!in->rng_ready) {
-        FILE *f = fopen("/dev/urandom", "rb");
-        bool ok = f && fread(&in->rng, sizeof in->rng, 1, f) == 1;
-        if (f) fclose(f);
-        if (!ok) return fault("invalid_input", "no source of randomness");
+        if (!os_random(&in->rng, sizeof in->rng)) return fault("invalid_input", "no source of randomness");
         in->rng_ready = true;
     }
     uint64_t span = (uint64_t)to - (uint64_t)from, r;
@@ -490,9 +396,10 @@ static Effect perform(Interp *in, Host *h, const Builtin *b, Value *a) {
     if (!h->granted[cap])
         return fault("permission_denied", arena_printf("%s was not granted", cap_names[cap]));
     const char *rel = NULL;
-    int root = cap == CAP_FILE_READ ? h->read_fd : h->write_fd;
-    if (cap == CAP_FILE_READ || cap == CAP_FILE_WRITE) {
-        rel = beneath(a[0].u.o, a[1].u.o, b->id == B_FILE_LIST);
+    Folder *root = cap == CAP_FILE_READ ? h->read_folder : h->write_folder;
+    bool upload = b->id == B_NET_UPLOAD;
+    if (cap == CAP_FILE_READ || cap == CAP_FILE_WRITE || upload) {
+        rel = beneath(a[upload ? 1 : 0].u.o, a[upload ? 3 : 1].u.o, b->id == B_FILE_LIST);
         if (!rel)
             return fault("permission_denied",
                          "a path must be relative to the granted folder, without `.` or `..` parts");
@@ -504,8 +411,9 @@ static Effect perform(Interp *in, Host *h, const Builtin *b, Value *a) {
     case B_FILE_READ: return file_read(in, root, rel, false);
     case B_FILE_READ_BYTES: return file_read(in, root, rel, true);
     case B_FILE_LIST: return file_list(in, root, rel);
-    case B_FILE_WRITE: case B_FILE_WRITE_BYTES: return file_write(in, root, rel, a[2].u.o);
-    case B_FILE_REMOVE: return file_remove(in, root, rel);
+    case B_FILE_WRITE: case B_FILE_WRITE_BYTES: case B_FILE_APPEND:
+        return file_done(in, os_write_beneath(root, rel, a[2].u.o->u.s, (size_t)a[2].u.o->n, b->id == B_FILE_APPEND), rel);
+    case B_FILE_REMOVE: return file_done(in, os_remove_beneath(root, rel), rel);
     case B_ENV_GET: {
         const char *name = a[1].u.o->u.s;
         bool allowed = false;
@@ -518,26 +426,23 @@ static Effect perform(Interp *in, Host *h, const Builtin *b, Value *a) {
         if (utf8_count(val, strlen(val)) < 0) return fault("invalid_input", "the variable is not valid UTF-8");
         return done(v_some(in, new_text(in, val, strlen(val))));
     }
-    case B_CLOCK_NOW_MS: {
-        struct timespec t;
-        clock_gettime(CLOCK_REALTIME, &t);
-        return done(v_int((int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000));
-    }
+    case B_CLOCK_NOW_MS: return done(v_int(os_now_ms()));
     case B_CLOCK_SLEEP_MS: {
         int64_t ms = a[1].u.i;
         if (ms < 0) return fault("invalid_argument", "clock.sleep_ms needs a duration that is not negative");
         fflush(stdout);
         /* In short naps, so that a cancelled task ends soon. */
-        int64_t end = monotonic_ms(), left;
+        int64_t end = os_monotonic_ms(), left;
         if (!add_i64(end, ms, &end)) end = INT64_MAX;
-        while ((left = end - monotonic_ms()) > 0 && !interp_cancelled(in)) {
+        while ((left = end - os_monotonic_ms()) > 0 && !interp_cancelled(in)) {
             if (left > 50) left = 50;
-            nanosleep(&(struct timespec){0, (long)left * 1000000}, NULL);
+            os_sleep_ms((int)left);
         }
         return done(v_unit());
     }
     case B_RANDOM_INT: return random_int(in, h, a[1].u.i, a[2].u.i);
-    case B_NET_REQUEST: return net_request(in, h, a[1]);
+    case B_NET_REQUEST: return net_request(in, h, a[1], NULL);
+    case B_NET_UPLOAD: return net_request(in, h, a[2], rel);
     case B_PROCESS_RUN: return process_run(in, h, a[1].u.o, a[2].u.o, a[3].u.i);
     default: return fault("internal", "unknown effect");
     }
@@ -846,4 +751,49 @@ bool recall_late(Interp *in, int64_t within, int64_t n, bool *late) {
     }
     decref(in, r.v);
     return true;
+}
+
+/* ---- functions of the host program ---- */
+
+typedef struct {
+    Decl *d;
+    const char *arguments;
+} Foreign;
+
+static Effect perform_foreign(Interp *in, Host *h, void *ctx) {
+    Foreign *f = ctx;
+    Type *t = f->d->te->type->a;
+    if (!h->ask) return fault("permission_denied", "Host was not granted; only a program that embeds Factory can grant it");
+    Buf out = {0}, err = {0};
+    Effect r;
+    Value v;
+    /* The host is not trusted to answer in the right form, or in UTF-8. */
+    if (!h->ask(h->ask_ctx, f->d->name, f->arguments, &out)) {
+        bool ok = utf8_count(buf_str(&out), out.len) >= 0;
+        r = done(v_err(in, ok ? out.p : "the host gave a message that is not UTF-8"));
+    } else if (json_decode(in, buf_str(&out), out.len, t, &v, &err)) {
+        r = done(v_ok(in, v));
+    } else {
+        r = done(v_err(in, arena_printf("the host gave an answer of the wrong form: %s", buf_str(&err))));
+    }
+    buf_free(&out);
+    buf_free(&err);
+    return r;
+}
+
+Value call_foreign(Interp *in, Decl *d, Value *args) {
+    if (!in->host) raise_fault(in, "internal", NULL, 0, 0, "effects are not available here");
+    Buf b = {0};
+    buf_putc(&b, '{');
+    for (int i = 0; i < d->params.n; i++) {
+        Param *p = &d->params.v[i];
+        if (p->te->type->kind == TY_CAP) continue;
+        if (b.len > 1) buf_putc(&b, ',');
+        json_cstr(&b, p->name);
+        buf_putc(&b, ':');
+        json_encode(in, &b, args[i], p->te->type);
+    }
+    buf_putc(&b, '}');
+    Foreign f = {d, arena_strn(buf_str(&b), b.len)};
+    return journaled(in, arena_printf("foreign.%s", d->name), &b, d->te->type, perform_foreign, &f);
 }

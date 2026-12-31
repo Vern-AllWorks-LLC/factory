@@ -16,6 +16,10 @@ typedef struct {
     const char *body;
     size_t body_len;
     int64_t timeout_ms;
+    /* If set, the body is what this returns, piece by piece: 0 at the end, -1 on failure. */
+    int64_t (*read)(void *read_ctx, char *out, size_t n);
+    void *read_ctx;
+    int64_t upload_size;
     bool (*cancelled)(void *ctx);
     void *ctx;
 } HttpCall;

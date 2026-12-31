@@ -83,6 +83,7 @@
     EFFECT(FILE_READ, "file.read(files: FileRead, path: Text) -> Result<Text, Text>", "Read a UTF-8 file.") \
     EFFECT(FILE_READ_BYTES, "file.read_bytes(files: FileRead, path: Text) -> Result<Bytes, Text>", "Read any file.") \
     EFFECT(FILE_WRITE_BYTES, "file.write_bytes(files: FileWrite, path: Text, content: Bytes) -> Result<Unit, Text>", "Create or replace a file.") \
+    EFFECT(FILE_APPEND, "file.append(files: FileWrite, path: Text, content: Bytes) -> Result<Unit, Text>", "Add to the end of a file, creating it if needed.") \
     EFFECT(FILE_LIST, "file.list(files: FileRead, path: Text) -> Result<List<Text>, Text>", "Sorted names in a folder; `.` is the granted folder.") \
     EFFECT(FILE_WRITE, "file.write(files: FileWrite, path: Text, content: Text) -> Result<Unit, Text>", "Create or replace a file.") \
     EFFECT(FILE_REMOVE, "file.remove(files: FileWrite, path: Text) -> Result<Unit, Text>", "Delete a file.") \
@@ -92,6 +93,7 @@
     EFFECT(RANDOM_INT, "random.int(random: Random, from: Int, to: Int) -> Int", "Uniform, from inclusive to exclusive; requires from < to.") \
     EFFECT(PROCESS_RUN, "process.run(process: Process, command: List<Text>, input: Text, timeout_ms: Int) -> Result<ProcessOutput, Text>", "Run a granted program directly, without a shell.") \
     EFFECT(NET_REQUEST, "net.request(net: Net, request: HttpRequest) -> Result<HttpResponse, Text>", "Send an HTTP or HTTPS request to a granted host. Redirects are returned, not followed.") \
+    EFFECT(NET_UPLOAD, "net.upload(net: Net, files: FileRead, request: HttpRequest, path: Text) -> Result<HttpResponse, Text>", "Send a file of any size as the body of a request whose own body is empty.") \
     EFFECT(NET_STREAM, "net.stream(net: Net, request: HttpRequest) -> List<HttpEvent>", "The events of an HTTP exchange. A for loop gets each one as it happens; leaving the loop ends the exchange.")
 
 #define AS_ID(id, sig, doc) B_##id,
@@ -109,7 +111,8 @@ typedef struct Builtin {
     Type *result;
 } Builtin;
 
-extern Builtin builtins[B_COUNT];
+Builtin *builtin_table(void);
+#define builtins (builtin_table())
 
 /* Types that builtins mention, declared in Factory itself. */
 #define PRELUDE_SOURCE                    \

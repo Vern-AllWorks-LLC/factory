@@ -6,14 +6,12 @@
  * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
 #include "lsp.h"
 
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include "json.h"
+#include "os.h"
 #include "query.h"
 
 #define REQUEST_SECONDS 20
@@ -65,14 +63,18 @@ static const char *path_of(const char *uri) {
     }
     char *s = arena_strn(buf_str(&b), b.len);
     buf_free(&b);
+#ifdef _WIN32
+    if (s[0] == '/' && s[1] && s[2] == ':') s++; /* file:///C:/x */
+#endif
     return s;
 }
 
 static void put_uri(Buf *b, const char *path) {
     Buf u = {0};
     buf_puts(&u, "file://");
+    if (path[0] && path[1] == ':') buf_putc(&u, '/');
     for (const char *c = path; *c; c++) {
-        bool plain = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || strchr("/-._~", *c);
+        bool plain = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || strchr("/-._~:", *c);
         if (plain) buf_putc(&u, *c);
         else buf_printf(&u, "%%%02X", (unsigned char)*c);
     }
@@ -512,7 +514,7 @@ static void completion(Request *r) {
     } else {
         static const char *const words[] = {"let", "var", "set", "if", "else", "while", "for", "in", "match", "return", "expect",
                                             "try", "hole", "parallel", "requires", "ensures", "invariant", "decreases", "within",
-                                            "fn", "record", "enum", "type", "const", "test", "import", "true", "false", "unit",
+                                            "fn", "foreign", "record", "enum", "type", "const", "test", "import", "true", "false", "unit",
                                             "Int", "Float", "Bool", "Text", "Bytes", "Unit", "List", "Map", "Option", "Result",
                                             "Some", "None", "Ok", "Err"};
         decl_items(r->out, &first, r->m);
@@ -616,20 +618,65 @@ static void answer(const Handler *h, Raw id, Raw params) {
     buf_free(&b);
 }
 
-/* Do the work in a child. Returns false if it did not finish. */
+/* Do the work in a child process. Returns false if it did not finish. The child
+ * gets all it needs on its standard input, as one JSON object. */
 static bool in_child(const Handler *h, Raw id, Raw params, const char *path, bool open) {
-    fflush(stdout);
-    pid_t pid = fork();
-    if (pid == 0) {
-        alarm(REQUEST_SECONDS);
-        if (h) answer(h, id, params);
-        else publish(path, open);
-        fflush(stdout);
-        _exit(0);
+    Buf b = {0};
+    buf_puts(&b, "{\"files\":[");
+    for (int i = 0; i < memory_file_count; i++) {
+        buf_puts(&b, i ? ",{\"path\":" : "{\"path\":");
+        json_cstr(&b, memory_files[i].path);
+        buf_puts(&b, ",\"text\":");
+        json_str(&b, memory_files[i].text, memory_files[i].len);
+        buf_putc(&b, '}');
     }
-    int status = 1;
-    while (pid > 0 && waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    return pid > 0 && status == 0;
+    buf_printf(&b, "],\"id\":%.*s,\"params\":%.*s", (int)id.n, id.s, (int)params.n, params.s);
+    if (h) buf_printf(&b, ",\"method\":\"%s\"", h->method);
+    if (path) {
+        buf_puts(&b, ",\"path\":");
+        json_cstr(&b, path);
+    }
+    if (open) buf_puts(&b, ",\"open\":true");
+    buf_putc(&b, '}');
+    const char *self = os_self();
+    char *argv[] = {arena_printf("%s", self ? self : "factory"), arena_printf("lsp-worker"), NULL};
+    OsCommand c = {.argv = argv, .input = buf_str(&b), .input_len = b.len, .timeout_ms = REQUEST_SECONDS * 1000,
+                   .max_output = MAX_MESSAGE * 4};
+    OsResult r = {0};
+    bool ok = os_run(&c, &r) == NULL && r.status == 0;
+    if (ok) {
+        fwrite(buf_str(&r.out), 1, r.out.len, stdout);
+        fflush(stdout);
+    }
+    buf_free(&b);
+    buf_free(&r.out);
+    buf_free(&r.err);
+    return ok;
+}
+
+int lsp_worker(void) {
+    Buf b = {0};
+    char tmp[65536];
+    size_t n;
+    while ((n = fread(tmp, 1, sizeof tmp, stdin)) > 0) buf_putn(&b, tmp, n);
+    Raw msg = {buf_str(&b), b.len}, list, item, id = {"null", 4}, params = {"{}", 2}, open;
+    VEC(SourceFile) files = {0};
+    if (!json_valid(msg.s, msg.n) || !member(msg, "files", &list)) return 2;
+    for (int i = 0; json_item(list.s, list.n, i, &item.s, &item.n); i++) {
+        SourceFile f = {0};
+        f.path = text_at(item, "path", NULL);
+        f.text = text_at(item, "text", &f.len);
+        if (f.path && f.text) vec_push(files, f);
+    }
+    memory_files = files.v;
+    memory_file_count = files.n;
+    member(msg, "id", &id);
+    member(msg, "params", &params);
+    char *method = text_at(msg, "method", NULL), *path = text_at(msg, "path", NULL);
+    for (size_t i = 0; method && i < sizeof handlers / sizeof *handlers; i++)
+        if (strcmp(handlers[i].method, method) == 0) answer(&handlers[i], id, params);
+    if (!method && path) publish(path, member(msg, "open", &open));
+    return 0;
 }
 
 /* Read one message. Returns false at the end of input. */
@@ -730,38 +777,48 @@ static void notice(const char *method, Raw params) {
         if (strcmp(documents.v.v[i].path, path) != 0) in_child(NULL, (Raw){"null", 4}, params, documents.v.v[i].path, true);
 }
 
+/* Returns false when the session is over. */
+static bool handle(Raw msg, bool *stopped) {
+    Raw id = {"null", 4}, params = {"{}", 2};
+    if (utf8_count(msg.s, msg.n) < 0 || !json_valid(msg.s, msg.n)) {
+        send_error(id, -32700, "the message is not valid JSON");
+        return true;
+    }
+    char *method = text_at(msg, "method", NULL);
+    bool request = member(msg, "id", &id);
+    member(msg, "params", &params);
+    if (!method) return true; /* a reply, though nothing was asked */
+    if (strcmp(method, "exit") == 0) return false;
+    if (!request) {
+        notice(method, params);
+        return true;
+    }
+    if (strcmp(method, "initialize") == 0 || strcmp(method, "shutdown") == 0) {
+        Buf b = {0};
+        begin(&b, id);
+        *stopped = method[0] == 's';
+        buf_puts(&b, *stopped ? "\"result\":null}" : capabilities);
+        send(&b);
+        buf_free(&b);
+        return true;
+    }
+    const Handler *h = NULL;
+    for (size_t i = 0; i < sizeof handlers / sizeof *handlers; i++)
+        if (strcmp(handlers[i].method, method) == 0) h = &handlers[i];
+    if (!h) send_error(id, -32601, "there is no such method");
+    else if (!in_child(h, id, params, NULL, true)) send_error(id, -32603, "the request did not finish");
+    return true;
+}
+
 int serve_lsp(void) {
     Buf body = {0};
-    bool stopped = false;
-    while (receive(&body)) {
-        Raw msg = {body.p, body.len}, id = {"null", 4}, params = {"{}", 2};
-        if (utf8_count(msg.s, msg.n) < 0 || !json_valid(msg.s, msg.n)) {
-            send_error(id, -32700, "the message is not valid JSON");
-            continue;
-        }
-        char *method = text_at(msg, "method", NULL);
-        bool request = member(msg, "id", &id);
-        member(msg, "params", &params);
-        if (!method) continue; /* a reply, though nothing was asked */
-        if (strcmp(method, "exit") == 0) break;
-        if (!request) {
-            notice(method, params);
-            continue;
-        }
-        if (strcmp(method, "initialize") == 0 || strcmp(method, "shutdown") == 0) {
-            Buf b = {0};
-            begin(&b, id);
-            stopped = method[0] == 's';
-            buf_puts(&b, stopped ? "\"result\":null}" : capabilities);
-            send(&b);
-            buf_free(&b);
-            continue;
-        }
-        const Handler *h = NULL;
-        for (size_t i = 0; i < sizeof handlers / sizeof *handlers; i++)
-            if (strcmp(handlers[i].method, method) == 0) h = &handlers[i];
-        if (!h) send_error(id, -32601, "there is no such method");
-        else if (!in_child(h, id, params, NULL, true)) send_error(id, -32603, "the request did not finish");
+    bool stopped = false, more = true;
+    while (more && receive(&body)) {
+        /* What one message needs is gone when it has been answered. */
+        Heap *heap = heap_new(NULL), *before = heap_use(heap);
+        more = handle((Raw){body.p, body.len}, &stopped);
+        heap_use(before);
+        heap_free(heap);
     }
     buf_free(&body);
     return stopped ? 0 : 1;

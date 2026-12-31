@@ -11,15 +11,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include "native.h"
+#include "os.h"
 #include "query.h"
 
 /* The runtime library and its headers, put into this program by the Makefile. */
 extern const char embedded_runtime[], embedded_runtime_end[];
 extern const char embedded_headers[], embedded_headers_end[];
+#ifdef _WIN32
+extern const char embedded_manifest[], embedded_manifest_end[];
+#endif
 
 typedef struct {
     Buf *b;
@@ -212,7 +214,7 @@ static const char *gen_call(Gen *g, Expr *e) {
     for (int i = 0; i < e->nargs; i++) a[i] = gen(g, e->args[i]);
     Buf args = {0};
     const char *r;
-    if (e->decl) {
+    if (e->decl && !e->decl->foreign) {
         for (int i = 0; i < e->nargs; i++) buf_printf(&args, "%s, ", a[i]);
         line(g, "native_at(in, X[%d]);", e->number);
         r = temp(g, ctype(e->type), S("f%d(in, %sX[%d])", e->decl->number, buf_str(&args), e->number));
@@ -693,21 +695,23 @@ static int fail_build(const char *what) {
 }
 
 static int compile(const char *dir, const char *output) {
-    const char *cc = getenv("CC") && *getenv("CC") ? getenv("CC") : "cc";
+#ifdef _WIN32
+    const char *cc = "gcc";
+#else
+    const char *cc = "cc";
+#endif
+    if (getenv("CC") && *getenv("CC")) cc = getenv("CC");
     const char *const argv[] = {cc, "-O2", "-std=c11", "-D_XOPEN_SOURCE=700", "-w", "-ffp-contract=off", "-I", dir, "-o", output,
-                                S("%s/program.c", dir), S("%s/runtime.a", dir), "-lm", "-lpthread", "-ldl", NULL};
-    fflush(NULL);
-    pid_t pid = fork();
-    if (pid < 0) return fail_build("cannot start the C compiler");
-    if (pid == 0) {
-        execvp(cc, (char *const *)argv);
-        fprintf(stderr, "factory: cannot run the C compiler `%s`: %s\n", cc, strerror(errno));
-        _exit(127);
-    }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return 0;
-    fputs("factory: the C compiler failed\n", stderr);
+                                S("%s/program.c", dir), S("%s/runtime.a", dir),
+#ifdef _WIN32
+                                S("%s/manifest.o", dir), "-static", "-lm", "-lpthread", "-lbcrypt", "-lwinhttp", NULL};
+#else
+                                "-lm", "-lpthread", "-ldl", NULL};
+#endif
+    int status = os_run_attached((char *const *)argv);
+    if (status == 0) return 0;
+    if (status < 0 || status == 127) fprintf(stderr, "factory: cannot run the C compiler `%s`; set CC to one that works\n", cc);
+    else fputs("factory: the C compiler failed\n", stderr);
     return 1;
 }
 
@@ -745,16 +749,18 @@ int cmd_build(Program *p, const char *output, bool tests, bool emit_c, int argc,
         buf_free(&src);
         return r;
     }
-    const char *tmp = getenv("TMPDIR") && *getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp";
-    char *dir = S("%s/factory-build-XXXXXX", tmp);
-    if (!mkdtemp(dir)) return fail_build("cannot make a temporary folder");
-    const char *names[] = {S("%s/program.c", dir), S("%s/factory_native.h", dir), S("%s/runtime.a", dir)};
+    char *dir = os_temporary_folder();
+    if (!dir) return fail_build("cannot make a temporary folder");
+    const char *names[] = {S("%s/program.c", dir), S("%s/factory_native.h", dir), S("%s/runtime.a", dir), S("%s/manifest.o", dir)};
     bool ok = put_file(names[0], buf_str(&src), src.len) &&
               put_file(names[1], embedded_headers, (size_t)(embedded_headers_end - embedded_headers)) &&
               put_file(names[2], embedded_runtime, (size_t)(embedded_runtime_end - embedded_runtime));
+#ifdef _WIN32
+    ok = ok && put_file(names[3], embedded_manifest, (size_t)(embedded_manifest_end - embedded_manifest));
+#endif
     r = ok ? compile(dir, output) : fail_build("cannot write the temporary files");
-    for (int i = 0; i < 3; i++) unlink(names[i]);
-    rmdir(dir);
+    for (int i = 0; i < 4; i++) os_remove_file(names[i]);
+    os_remove_folder(dir);
     buf_free(&src);
     return r;
 }

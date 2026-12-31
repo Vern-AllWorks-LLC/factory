@@ -1,0 +1,26 @@
+# A tag such as v0.3.0 builds, tests and publishes a release.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: dist-*, path: dist, merge-multiple: true }
+      - run: |
+          version=$(sed -n 's/#define FACTORY_VERSION "\(.*\)"/\1/p' src/ast.h)
+          test "v$version" = "$GITHUB_REF_NAME"
+          cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Factory $version" --notes-file ../docs/RELEASE.md *
+        env:
+          GH_TOKEN: ${{ github.token }}

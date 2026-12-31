@@ -15,6 +15,8 @@ bool json_decode(Interp *in, const char *s, size_t n, Type *t, Value *out, Buf *
 /* The raw text of one member of a JSON object, or false. */
 bool json_member(const char *s, size_t n, const char *key, const char **val, size_t *vn);
 
+/* Member i of a JSON object: the raw key and value. */
+bool json_entry(const char *s, size_t n, int i, const char **key, size_t *kn, const char **val, size_t *vn);
 /* Element i of a JSON array. */
 bool json_item(const char *s, size_t n, int i, const char **val, size_t *vn);
 /* Decode a JSON string. */

@@ -30,7 +30,7 @@ static void number_block(NativeTables *t, Block *b) {
 }
 
 static void number_decl(NativeTables *t, Decl *d, bool tests) {
-    if (d->opaque || (d->tparams.n && !d->generic)) return; /* has no code of its own */
+    if (d->foreign || d->opaque || (d->tparams.n && !d->generic)) return; /* has no code of its own */
     if (d->kind != D_FN && !(tests && d->kind == D_TEST)) return;
     d->number = t->decls.n;
     vec_push(t->decls, d);

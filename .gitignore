@@ -1,2 +1,10 @@
 build/
 *.jsonl
+__pycache__/
+*.egg-info/
+/bindings/perl/c_*.c
+
+/dist/
+/natives/
+/bindings/python/factory_lang/*.so
+/bindings/python/build/

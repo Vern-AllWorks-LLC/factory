@@ -15,7 +15,7 @@ fn main(args: List<Text>, console: Console, net: Net) -> Int {
             HttpEvent.Data(data) => {
                 console.print(console, option.or(bytes.to_text(data), "?"));
                 set chunks = chunks + 1;
-                if chunks == list.length(args) {
+                if list.length(args) > 1 && chunks == 2 {
                     return 7;
                 }
             }

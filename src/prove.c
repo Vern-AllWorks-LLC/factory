@@ -33,8 +33,8 @@
 
 /* ---- terms: opaque values, equal exactly when they are the same pointer ---- */
 
-static Term *term_table[4096];
-static int term_count;
+static _Thread_local Term *term_table[4096];
+static _Thread_local int term_count;
 
 static Term *term(const char *op, const int *kids, int n, const void *tag) {
     Buf b = {0};
@@ -166,7 +166,7 @@ typedef struct {
 } Case;
 
 /* Work done for the current function. Past the limit everything is unknown. */
-static long work;
+static _Thread_local long work;
 
 static Cert *cert(int k) {
     Cert *c = arena(sizeof *c);
@@ -434,7 +434,7 @@ static Cert *refuted(Query *q, Case *c, int room) {
 /* ---- facts and relevance ---- */
 
 /* Certificates that the checker turned down. There should never be any. */
-static int rejected;
+static _Thread_local int rejected;
 
 static void mark_terms(Form *f, char *seen, bool *hit, bool set) {
     if (!f) return;
@@ -1511,6 +1511,13 @@ static void prove_decl(Prover *p, Decl *d) {
     for (int i = 0; i < d->measure.n; i++) p->measure[i] = eval(p, &s, d->measure.v[i])->lin;
     p->measured = true;
     Outcomes out = {0};
+    if (d->foreign) {
+        /* Only the host knows what it does. Its postconditions are checked when it answers. */
+        for (int i = 0; i < d->contracts.n; i++)
+            if (d->contracts.v[i].ensures)
+                note(p, "ensures_failed", d->contracts.v[i].start, d->contracts.v[i].end, source_of(d->contracts.v[i].e), false);
+        return;
+    }
     run_block(p, s, &d->body, &out);
     for (int i = 0; i < out.n && !p->gave_up; i++) {
         Outcome *o = &out.v[i];
@@ -1637,6 +1644,9 @@ static void put_result(Result *r, bool json, Buf *out) {
 
 int run_proofs(Program *p, const char *only, Cache *cache, bool json, Buf *out) {
     Results rs = {.cache = cache, .p = p};
+    /* Terms live in the heap of the program, so none may be left from another. */
+    memset(term_table, 0, sizeof term_table);
+    term_count = rejected = 0;
     find_groups(p);
     /* A proof trusts the functions it calls, in any module, so they are examined too. */
     char *wanted = arena((size_t)p->root->decls.n + 1);
