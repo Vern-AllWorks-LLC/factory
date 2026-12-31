@@ -1,0 +1,76 @@
+// Turns a text file into a web page: "# " starts a heading, "- " a list item,
+// and an empty line a paragraph. Usage: main.fact -- notes.txt notes.html
+fn main(args: List<Text>, console: Console, files: FileRead, out: FileWrite) -> Int {
+    if list.length(args) != 2 {
+        console.error(console, "give a text file and the page to write");
+        return 2;
+    }
+    match convert(files, out, list.at(args, 0), list.at(args, 1)) {
+        Ok(_) => {
+            return 0;
+        }
+        Err(problem) => {
+            console.error(console, problem);
+            return 1;
+        }
+    }
+}
+
+fn convert(files: FileRead, out: FileWrite, from: Text, to: Text) -> Result<Unit, Text> {
+    let notes: Text = try file.read(files, from);
+    return file.write(out, to, page(from, notes));
+}
+
+fn page(title: Text, notes: Text) -> Text {
+    return "<!DOCTYPE html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<title>" ++ html.escape(
+        title,
+    ) ++ "</title>\n" ++ body(notes) ++ "</html>\n";
+}
+
+fn body(notes: Text) -> Text {
+    var out: List<Text> = [];
+    var in_list: Bool = false;
+    for block in text.split(text.replace(notes, "\r\n", "\n"), "\n") {
+        let line: Text = text.trim(block);
+        let item: Bool = text.starts_with(line, "- ");
+        if item != in_list {
+            set out = list.push(out, list_tag(item));
+            set in_list = item;
+        }
+        if item {
+            set out = list.push(out, "<li>" ++ html.escape(rest(line)) ++ "</li>\n");
+        } else if text.starts_with(line, "# ") {
+            set out = list.push(out, "<h1>" ++ html.escape(rest(line)) ++ "</h1>\n");
+        } else if line != "" {
+            set out = list.push(out, "<p>" ++ html.escape(line) ++ "</p>\n");
+        }
+    }
+    if in_list {
+        set out = list.push(out, list_tag(false));
+    }
+    return text.join(out, "");
+}
+
+fn list_tag(open: Bool) -> Text {
+    if open {
+        return "<ul>\n";
+    }
+    return "</ul>\n";
+}
+
+// What follows the mark at the start of a line.
+fn rest(line: Text) -> Text
+    requires text.length(line) >= 2
+{
+    return text.trim(text.slice(line, 2, text.length(line)));
+}
+
+test "a page" {
+    expect body("# Hi\n\nfirst\n- a\n- b\nlast") == "<h1>Hi</h1>\n<p>first</p>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n<p>last</p>\n";
+    expect body("- a") == "<ul>\n<li>a</li>\n</ul>\n";
+}
+
+test "nothing in the notes becomes code" {
+    expect body("<script>alert(1)</script>") == "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>\n";
+    expect !text.contains(page("</title><script>", "x"), "<script>");
+}

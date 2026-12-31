@@ -6,6 +6,10 @@ STRIP ?= strip
 
 override CFLAGS += -std=c11 -D_XOPEN_SOURCE=700 -Wall -Wextra -Wpedantic -Wshadow
 
+# The usual defences for a program that reads what others wrote. The sanitizer
+# builds have better ones of their own.
+HARDEN ?= -fstack-protector-strong $(if $(filter -O1 -O2 -O3 -Os,$(CFLAGS)),-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2)
+
 # Windows needs MinGW-w64 with the UCRT, as in MSYS2.
 ifeq ($(OS),Windows_NT)
 EXE := .exe
@@ -18,6 +22,9 @@ else
 LDLIBS += -lm -lpthread -ldl
 ifeq ($(shell uname -s),Darwin)
 SO ?= dylib
+else
+HARDEN_LD ?= -Wl,-z,relro,-z,now,-z,noexecstack
+PIE ?= -pie
 endif
 endif
 
@@ -26,23 +33,23 @@ OBJ := $(SRC:src/%.c=build/%.o)
 HDR := $(wildcard src/*.h)
 
 # What programs made with `factory build` are linked with.
-RUNTIME := $(filter-out build/main.o build/build.o build/lsp.o build/mcp.o build/prove.o build/verify.o,$(OBJ))
+RUNTIME := $(filter-out build/main.o build/build.o build/lsp.o build/mcp.o build/prove.o build/verify.o build/cve.o,$(OBJ))
 NATIVE_HDR := $(addprefix src/,util.h os.h ast.h builtins.h interp.h host.h parallel.h native.h)
 EMBED += -DRUNTIME_FILE='"build/runtime.a"' -DHEADERS_FILE='"build/headers.h"'
 
 all: build/factory$(EXE)
 
 build/factory$(EXE): $(OBJ) build/embed.o $(MANIFEST)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) build/embed.o $(MANIFEST) $(LDLIBS)
+	$(CC) $(CFLAGS) $(HARDEN) $(PIE) $(HARDEN_LD) $(LDFLAGS) -o $@ $(OBJ) build/embed.o $(MANIFEST) $(LDLIBS)
 
 build/manifest.o: src/factory.rc src/factory.manifest | build
 	windres -I src -o $@ src/factory.rc
 
 build/%.o: src/%.c $(HDR) | build
-	$(CC) $(CFLAGS) $(PIC) -c -o $@ $<
+	$(CC) $(CFLAGS) $(HARDEN) $(PIC) -c -o $@ $<
 
 build/embed.o: src/embed.c build/runtime.a build/headers.h $(MANIFEST)
-	$(CC) $(CFLAGS) $(EMBED) -c -o $@ src/embed.c
+	$(CC) $(CFLAGS) $(PIC) $(EMBED) -c -o $@ src/embed.c
 
 build/runtime.a: $(RUNTIME)
 	rm -f $@
@@ -51,7 +58,7 @@ build/runtime.a: $(RUNTIME)
 
 # The library for host programs: see src/factory.h.
 PIC ?= -fPIC -fvisibility=hidden
-LIB := $(filter-out build/main.o build/build.o build/lsp.o build/mcp.o build/launch.o build/native.o,$(OBJ))
+LIB := $(filter-out build/main.o build/build.o build/lsp.o build/mcp.o build/launch.o build/native.o build/cve.o build/bridge.o,$(OBJ))
 SO ?= so
 
 lib: build/libfactory.a build/libfactory.$(SO)
@@ -61,7 +68,7 @@ build/libfactory.a: $(LIB)
 	$(AR) rcs $@ $(LIB)
 
 build/libfactory.$(SO): $(LIB)
-	$(CC) $(CFLAGS) -shared $(LDFLAGS) -o $@ $(LIB) $(LDLIBS)
+	$(CC) $(CFLAGS) $(HARDEN) -shared $(HARDEN_LD) $(LDFLAGS) -o $@ $(LIB) $(LDLIBS)
 
 build/headers.h: $(NATIVE_HDR) | build
 	grep -hv '^#include "' $(NATIVE_HDR) > $@
@@ -81,8 +88,12 @@ build:
 build/verify_test: tests/verify_test.c $(OBJ)
 	$(CC) $(CFLAGS) -o $@ tests/verify_test.c $(RUNTIME) build/verify.o $(LDLIBS)
 
-test: build/factory$(EXE) build/verify_test
+build/cve_test: tests/cve_test.c $(OBJ)
+	$(CC) $(CFLAGS) -o $@ tests/cve_test.c $(RUNTIME) build/prove.o build/verify.o $(LDLIBS)
+
+test: build/factory$(EXE) build/verify_test build/cve_test
 	build/verify_test 5000
+	rm -rf build/cve && mkdir build/cve && build/cve_test build/cve && rm -rf build/cve
 	sh tests/run.sh build/factory$(EXE)
 
 test-san: build/factory-san

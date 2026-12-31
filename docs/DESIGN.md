@@ -65,11 +65,21 @@ A Factory program can be embedded in a program written in another language, and 
 
 So a foreign function is an effect like any other. It is reached through a capability, `Host`, which appears in the signature of everything that uses it. Its arguments and answers have declared types and are checked, it can have contracts, and its calls are journaled and can be replayed. All data crosses as JSON: slower than sharing memory, but neither side can damage the other through it.
 
+Languages without an easy way to call C start `factory serve` and exchange lines with it: a word, then JSON, with tabs between. That is slower to start, and needs nothing to be compiled.
+
 A callback runs on the thread that made the call, while the program runs on a thread of its own. Many languages only allow calls into them from a thread they know.
 
 ## Networking uses what the system trusts
 
 TLS should come from a library that is maintained for it. On Windows that is WinHTTP. Elsewhere Factory loads libcurl when a program makes its first request, so it is not needed to build or for anything else. Factory reads the host from the URL itself, and accepts only forms that no other parser could read differently.
+
+## The security scan is part of checking
+
+A scan that has to be asked for is run too late or not at all, so the default one is always on, works offline and costs no noticeable time. It knows the language, which makes simple rules useful: effects are visible, texts are put together with one operator, and there is no reflection. It is still a set of rules and not a proof. A finding can be accepted, but only with a reason, which stays next to the code.
+
+The advanced scan sends requests to another party, so it is a choice. cve.org can filter by version, but most records lack the data for it: a query for a curl release with dozens of known flaws found none. So Factory searches by name and compares the version ranges in each record itself. In a comparison with curl's own list for release 8.3.0, this found 58 of 62. Records without usable versions are not counted.
+
+Programs are only started to ask for their version if they are in a fixed list. Otherwise checking a program could run whatever it names.
 
 ## Checking is not incremental, tests and proofs are
 

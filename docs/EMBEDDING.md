@@ -11,9 +11,13 @@ A program in another language can load a Factory program, call its functions, an
 | Go 1.21+ | `bindings/go` | `go get github.com/Vern-AllWorks-LLC/factory/bindings/go`; needs a C compiler |
 | Rust | `bindings/rust` | `factory-lang = { git = "https://github.com/Vern-AllWorks-LLC/factory" }`; needs a C compiler |
 | Perl 5 | `bindings/perl` | `perl Makefile.PL && make && make install`; needs a C compiler |
+| TypeScript, JavaScript | `bindings/typescript` | npm package in the downloads, for Node.js 18+; needs `factory` |
+| PHP 7.4+ | `bindings/php` | In the downloads; needs `factory` and `proc_open` |
+| Bash 3.2+ | `bindings/bash/factory.sh` | One file, in the downloads; needs `factory` |
+| PowerShell 5.1+ | `bindings/powershell/Factory` | Module in the downloads; needs `factory` |
 | Swift, Objective-C | XCFramework in the downloads | `import Factory` |
 
-These packages are not in the registries of their languages.
+These packages are not in the registries of their languages. The ones that need `factory` start it as a process. They find it on the `PATH`, or through the variable `FACTORY`.
 
 ## A program and its host
 
@@ -88,6 +92,42 @@ $shop->host(price => sub { my ($arguments) = @_; return 25 });
 my $answer = $shop->call('total', { lines => [{ sku => 'bolt', count => 4 }] });
 ```
 
+TypeScript:
+
+```ts
+import { Program, type Result } from "factory-lang";
+
+const shop = await Program.load("shop.fact", { host: { price: () => 25 } });
+const total = await shop.call<Result<number>>("total", { lines: [{ sku: "bolt", count: 4 }] });
+await shop.close();
+```
+
+PHP:
+
+```php
+$shop = new VernAllWorks\Factory\Program('shop.fact', ['price' => fn(array $a) => 25]);
+$total = $shop->call('total', ['lines' => [['sku' => 'bolt', 'count' => 4]]]);
+```
+
+Bash:
+
+```bash
+. factory.sh
+factory_host_price() { echo 25; }
+factory_start shop.fact
+factory_run total '{"lines": [{"sku": "bolt", "count": 4}]}' && echo "$FACTORY_RESULT"
+factory_stop
+```
+
+PowerShell:
+
+```powershell
+Import-Module ./Factory
+$shop = Start-FactoryProgram shop.fact -HostFunction @{ price = { param($a) 25 } }
+Invoke-FactoryFunction $shop total @{ lines = @(@{ sku = 'bolt'; count = 4 }) }
+Stop-FactoryProgram $shop
+```
+
 C:
 
 ```c
@@ -114,6 +154,20 @@ A call gets no authority but `Console`, whose output is part of the answer. The 
 
 `Host` is granted by providing functions.
 
+## Any other language
+
+`factory call FILE FUNCTION ARGUMENTS OPTIONS` makes one call and prints the answer. For many calls, or to provide functions, start `factory serve FILE`. Each message is one line, with tabs between its fields:
+
+| From `factory` | To `factory` |
+| --- | --- |
+| `ready` SCHEMA, or `failed` DIAGNOSTICS and the end | |
+| | `call` FUNCTION ARGUMENTS OPTIONS |
+| `foreign` FUNCTION ARGUMENTS | |
+| | `ok` RESULT, or `error` MESSAGE |
+| `result` RESULT ANSWER, or `fault` KIND MESSAGE ANSWER | |
+
+Everything but the names and KIND is JSON. Write JSON without line breaks and tabs, which inside strings are escaped anyway. Send one call at a time.
+
 ## Rules for foreign functions
 
 - `foreign fn` takes a `Host` and values with a JSON form. It returns `Result<T, Text>`, because a host can always fail. An exception in the host is an `Err`.
@@ -126,8 +180,8 @@ A Factory program cannot load a library or start foreign code by itself. Only it
 
 ## Good to know
 
-- A program can be called from several threads at once.
-- Every change is tested with C, C++, Python and Java on Linux, macOS and Windows, with Go and Rust on Linux and macOS, with Perl on Linux, and with C and Swift in an iOS simulator. On Android the library is tested in an emulator from C; the Java classes of the AAR are the ones tested elsewhere.
-- The Python, Go and Perl interfaces turn values into JSON and back. The others pass JSON text, for use with any JSON library.
+- With the library, a program can be called from several threads at once. With `factory serve`, calls take turns.
+- Every change is tested with all of these languages on Linux, macOS and Windows, with C and Swift in an iOS simulator, and with C and Java in an Android emulator.
+- C, C++, Java, Rust, Swift and Bash pass JSON text; the other interfaces turn values into JSON and back. JSON text is for use with any JSON library.
 - On Android and iOS there is no HTTP and no `process.run`. Offer a foreign function that uses the HTTP client of the app.
 - If memory runs out, the process ends, as with most C libraries. `max_memory` limits a call well before that.

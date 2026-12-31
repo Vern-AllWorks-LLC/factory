@@ -9,7 +9,10 @@ bin=$(echo "${ANDROID_NDK_HOME:-$ANDROID_NDK_ROOT}"/toolchains/llvm/prebuilt/*/b
 name=factory-$version-android
 rm -rf "dist/$name" dist/aar
 mkdir -p "dist/$name/include" dist/aar/classes
-files=$(ls src/*.c | grep -vE '/(main|build|embed|lsp|mcp|launch|native)\.c')
+files=
+for f in src/*.c; do
+    case $f in */main.c | */build.c | */embed.c | */lsp.c | */mcp.c | */launch.c | */native.c | */cve.c | */bridge.c) ;; *) files="$files $f" ;; esac
+done
 flags="-std=c11 -D_XOPEN_SOURCE=700 -O2 -Wall -Wextra -Wl,-z,max-page-size=16384"
 for abi in arm64-v8a x86_64; do
     case $abi in arm64-v8a) target=aarch64 ;; *) target=x86_64 ;; esac

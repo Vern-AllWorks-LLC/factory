@@ -1,0 +1,52 @@
+// The forecast for a city or a US ZIP code, from open-meteo.com, which needs no
+// key. Usage: main.fact -- 10001, or main.fact -- "Portland, Maine"
+import forecast from "forecast.fact";
+
+const days: Int = 5;
+
+fn main(args: List<Text>, console: Console, net: Net) -> Int {
+    let place: Text = text.trim(text.join(args, " "));
+    if place == "" {
+        console.error(console, "give a city or a ZIP code");
+        return 2;
+    }
+    match report(net, place) {
+        Ok(lines) => {
+            for line in lines {
+                console.print(console, line);
+            }
+            return 0;
+        }
+        Err(problem) => {
+            console.error(console, problem);
+            return 1;
+        }
+    }
+}
+
+fn report(net: Net, place: Text) -> Result<List<Text>, Text> {
+    let found: Text = try get(net, forecast.search_url(place));
+    let spot: forecast.Place = try forecast.read_place(found, place);
+    let weather: Text = try get(net, forecast.forecast_url(spot, days));
+    let ahead: List<forecast.Day> = try forecast.read_days(weather);
+    var lines: List<Text> = [forecast.title(spot)];
+    for day in ahead {
+        set lines = list.push(lines, forecast.line(day));
+    }
+    return Ok(lines);
+}
+
+fn get(net: Net, url: Text) -> Result<Text, Text> {
+    let request: HttpRequest = HttpRequest(
+        method: "GET",
+        url: url,
+        headers: map.set(map.empty(), "accept", "application/json"),
+        body: bytes.from_text(""),
+        timeout_ms: 15000,
+    );
+    let reply: HttpResponse = try net.request(net, request);
+    if reply.status != 200 {
+        return Err("the weather service answered with status " ++ int.to_text(reply.status));
+    }
+    return Ok(option.or(bytes.to_text(reply.body), ""));
+}

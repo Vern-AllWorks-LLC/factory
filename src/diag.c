@@ -50,6 +50,17 @@ static const struct {
     {"UNUSED_NAME", "The name is never read. Remove it, or use `_`."},
     {"UNUSED_IMPORT", "The import is never used."},
     {"UNUSED_CAPABILITY", "The function asks for authority it does not use. Remove the parameter."},
+    {"HARDCODED_SECRET", "A secret in the code is known to everyone who can read the code, and stays in its history. Read it with `env.get`."},
+    {"INSECURE_URL", "http:// sends everything in the clear. Use https://."},
+    {"SQL_INJECTION", "A text from elsewhere that becomes part of an SQL statement can change what it does. Pass it as a parameter of the statement."},
+    {"HTML_INJECTION", "A text from elsewhere that becomes part of a page can add scripts to it. Pass it through `html.escape`."},
+    {"URL_INJECTION", "A text from elsewhere that becomes part of a URL can change where it leads. Pass it through `url.encode`."},
+    {"COMMAND_INJECTION", "A shell or interpreter runs its text as code. Run the program directly, or pass the text as an argument of its own after the code."},
+    {"SECRET_IN_URL", "URLs are kept in logs, histories and proxies. Send secrets in a header."},
+    {"SECRET_EXPOSED", "Output is often kept in logs. Do not print secrets."},
+    {"WEAK_PASSWORD_HASH", "SHA-256 is made to be fast, and so is guessing. Passwords need a slow hash made for them, such as Argon2."},
+    {"KNOWN_VULNERABILITY", "cve.org lists published vulnerabilities for this version of software that the program uses. Update it."},
+    {"SCAN_INCOMPLETE", "The advanced security scan needs cve.org, and could not reach it or understand its answer. Nothing can be concluded from what is missing."},
     {"NEVER_SET", "The variable is never changed. Use `let`."},
     {"HOLE", "A hole stands for code not written yet. The program checks, and running the hole is a fault."},
 };
@@ -126,15 +137,18 @@ static const char *sev_name(Severity s) {
     return s == SEV_ERROR ? "error" : s == SEV_WARNING ? "warning" : "hole";
 }
 
-void diags_json(Program *p, Buf *out) {
+static void some_json(Program *p, Buf *out, bool security) {
     sort_diags(p);
     buf_putc(out, '[');
+    bool first = true;
     for (int i = 0; i < p->diags.n; i++) {
         Diag *d = p->diags.v[i];
+        if (security && !d->cwe) continue;
         int l1, c1, l2, c2;
         line_col(d->mod->src, d->mod->len, d->start, &l1, &c1);
         line_col(d->mod->src, d->mod->len, d->end, &l2, &c2);
-        if (i) buf_putc(out, ',');
+        if (!first) buf_putc(out, ',');
+        first = false;
         buf_printf(out, "{\"severity\":\"%s\",\"code\":\"%s\",\"message\":", sev_name(d->sev), d->code);
         json_cstr(out, d->message);
         buf_puts(out, ",\"file\":");
@@ -144,6 +158,7 @@ void diags_json(Program *p, Buf *out) {
             buf_puts(out, ",\"node\":");
             json_cstr(out, node);
         }
+        if (d->cwe) buf_printf(out, ",\"category\":\"security\",\"cwe\":\"CWE-%d\"", d->cwe);
         buf_printf(out,
                    ",\"span\":{\"start\":%d,\"end\":%d,\"line\":%d,\"column\":%d,"
                    "\"end_line\":%d,\"end_column\":%d}",
@@ -185,14 +200,18 @@ void diags_json(Program *p, Buf *out) {
     buf_putc(out, ']');
 }
 
-void diags_text(Program *p, Buf *out) {
+void diags_json(Program *p, Buf *out) { some_json(p, out, false); }
+void security_json(Program *p, Buf *out) { some_json(p, out, true); }
+
+static void some_text(Program *p, Buf *out, bool security) {
     sort_diags(p);
     for (int i = 0; i < p->diags.n; i++) {
         Diag *d = p->diags.v[i];
+        if (security && !d->cwe) continue;
         int line, col;
         line_col(d->mod->src, d->mod->len, d->start, &line, &col);
-        buf_printf(out, "%s:%d:%d: %s[%s]: %s\n", d->mod->path, line, col, sev_name(d->sev), d->code,
-                   d->message);
+        buf_printf(out, "%s:%d:%d: %s[%s]: %s%s\n", d->mod->path, line, col, d->cwe ? "security" : sev_name(d->sev), d->code,
+                   d->message, d->cwe ? arena_printf(" (CWE-%d)", d->cwe) : "");
         if (d->expected || d->actual)
             buf_printf(out, "    expected %s, found %s\n", d->expected ? d->expected : "-",
                        d->actual ? d->actual : "-");
@@ -209,3 +228,6 @@ void diags_text(Program *p, Buf *out) {
                        d->fixes.v[j].title);
     }
 }
+
+void diags_text(Program *p, Buf *out) { some_text(p, out, false); }
+void security_text(Program *p, Buf *out) { some_text(p, out, true); }

@@ -384,14 +384,20 @@ static Effect random_int(Interp *in, Host *h, int64_t from, int64_t to) {
         in->rng = h->seed ^ (*in->task ? strtoull(hex, NULL, 16) : 0);
         in->rng_ready = true;
     }
-    if (!in->rng_ready) {
-        if (!os_random(&in->rng, sizeof in->rng)) return fault("invalid_input", "no source of randomness");
-        in->rng_ready = true;
-    }
     uint64_t span = (uint64_t)to - (uint64_t)from, r;
     uint64_t limit = UINT64_MAX - UINT64_MAX % span;
-    do r = next_random(&in->rng);
-    while (r >= limit);
+    do {
+        if (in->rng_ready) {
+            r = next_random(&in->rng);
+            continue;
+        }
+        if (in->pool_left == 0) {
+            if (!os_random(in->pool, sizeof in->pool)) return fault("invalid_input", "no source of randomness");
+            in->pool_left = (int)(sizeof in->pool / sizeof *in->pool);
+        }
+        r = in->pool[--in->pool_left];
+        in->pool[in->pool_left] = 0; /* what was given out is not kept */
+    } while (r >= limit);
     return done(v_int((int64_t)((uint64_t)from + r % span)));
 }
 

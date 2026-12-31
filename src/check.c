@@ -9,6 +9,7 @@
 #include "interp.h"
 #include "json.h"
 #include "query.h"
+#include "secure.h"
 
 /* ---- types ---- */
 
@@ -1970,5 +1971,6 @@ void check_program(Program *p) {
     for (int i = 0; i < p->mods.n; i++)
         for (int j = 0; j < p->mods.v[i]->decls.n; j++) measured |= p->mods.v[i]->decls.v[j]->measure.n > 0;
     if (measured) find_groups(p);
+    check_security(p);
     check_static_contracts(p);
 }

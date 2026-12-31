@@ -99,6 +99,9 @@ typedef struct {
     int journal_pos;
     uint64_t rng;
     bool rng_ready;
+    /* Without a seed, numbers come from the system, which cannot be predicted. */
+    uint64_t pool[32];
+    int pool_left;
 } Interp;
 
 #define DEFAULT_MAX_STEPS 1000000000u

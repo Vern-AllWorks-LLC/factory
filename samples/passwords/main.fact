@@ -1,0 +1,35 @@
+// Makes passwords from the random numbers of the system. Usage: main.fact [-- LENGTH]
+// No 0, O, 1, l or I, which are easy to confuse.
+const letters: Text = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+type Size = Int where value >= 12 && value <= 128;
+
+fn main(args: List<Text>, console: Console, random: Random) -> Int {
+    let wanted: Int = option.or(int.parse(option.or(list.get(args, 0), "20")), 0);
+    if wanted < 12 || wanted > 128 {
+        console.error(console, "give a length from 12 to 128");
+        return 2;
+    }
+    console.print(console, make(random, Size(wanted)));
+    return 0;
+}
+
+fn make(random: Random, size: Size) -> Text {
+    let choices: List<Text> = text.chars(letters);
+    var picked: List<Text> = [];
+    for _ in int.range(0, size.value) {
+        set picked = list.push(
+            picked,
+            list.at(choices, random.int(random, 0, list.length(choices))),
+        );
+    }
+    return text.join(picked, "");
+}
+
+test "no letter is there twice" {
+    let choices: List<Text> = text.chars(letters);
+    expect list.length(choices) == 57;
+    for i in int.range(0, list.length(choices)) {
+        expect !list.contains(list.slice(choices, 0, i), list.at(choices, i));
+    }
+}

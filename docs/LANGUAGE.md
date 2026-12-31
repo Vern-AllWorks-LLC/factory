@@ -1,6 +1,6 @@
 # The Factory language
 
-This is a complete description of Factory 0.3. Files end in `.fact` and are UTF-8.
+This is a complete description of Factory 0.4. Files end in `.fact` and are UTF-8.
 
 ## A file
 
@@ -343,6 +343,40 @@ fn is_odd(n: Int) -> Bool
 
 With several measures, as in `decreases a, b`, a later one may grow when an earlier one gets smaller. A written measure is also checked when code runs.
 
+## Security scan
+
+Checking a program also looks for common vulnerabilities. A finding is a warning with the category `security` and a CWE number:
+
+| Code | Found |
+| --- | --- |
+| `SQL_INJECTION` | Text from elsewhere in an SQL statement |
+| `HTML_INJECTION` | Text from elsewhere in HTML, without `html.escape` |
+| `URL_INJECTION` | Text from elsewhere in a URL, without `url.encode` |
+| `COMMAND_INJECTION` | Text from elsewhere in code for a shell or interpreter |
+| `HARDCODED_SECRET` | Passwords, tokens and keys in the code |
+| `SECRET_EXPOSED`, `SECRET_IN_URL` | Secrets that are printed, or sent as part of a URL |
+| `INSECURE_URL` | `http://` to another machine |
+| `WEAK_PASSWORD_HASH` | A password hashed with SHA-256 |
+
+The scan follows values within a function, and recognizes secrets by their form or name. It misses some flaws and can be wrong about others. To accept a finding, give the reason in a comment above the statement or declaration:
+
+```factory
+fn cell(content: Text) -> Text {
+    // allow HTML_INJECTION: the caller passes HTML
+    return "<td>" ++ content ++ "</td>";
+}
+```
+
+With `FACTORY_SECURITY=advanced`, `check`, `fix` and `build` also ask cve.org about the software that the program uses:
+
+- for `net`, libcurl and the libraries it is built with, if they are separate from the system
+- programs named in `process.run`, if Factory knows how cve.org calls them; the others are listed as `not_checked`
+- the C library on Linux, for `build`
+
+Versions are those of the machine that runs the scan. A match is a `KNOWN_VULNERABILITY` that names the version to update to, if the records have one. Many systems repair a package without changing its version, so check with yours before acting. Factory cannot update system software: `factory fix` applies the repairs suggested for the code. For flaws in the code, `check --json` lists CVEs of the same kind that were exploited in other software.
+
+Only the names of the software and CWE numbers are sent to cve.org. Answers are kept for a day, in the user's cache folder. If cve.org cannot be reached, `SCAN_INCOMPLETE` says so.
+
 ## JSON
 
 `json.encode(value)` and `json.decode(text)` convert any type without capabilities. The expected type drives decoding, which rejects unknown, missing and repeated fields and values that break a `where` condition. The error names the JSON path.
@@ -354,6 +388,17 @@ With several measures, as in `decreases a, b`, a later one may grow when an earl
 | `None`, `Some(x)` | `null`, `x` |
 | `Ok(x)`, `Err(e)` | `{"Ok": x}`, `{"Err": e}` |
 | `Map` | object |
+
+Answers of web services often have more fields than you need. `json.field(t, name)` gives the JSON of one field and `json.items(t)` that of each item of an array, to be decoded or taken apart further:
+
+```factory
+fn first_name(answer: Text) -> Result<Text, Text> {
+    let results: Text = try json.field(answer, "results");
+    let items: List<Text> = try json.items(results);
+    let name: Text = try json.field(option.or(list.get(items, 0), "{}"), "name");
+    return json.decode(name);
+}
+```
 
 `Bytes` are a base64 string. An `Option` of an `Option` or of `Unit` has no JSON form. Nesting is limited to 200 levels when decoding.
 

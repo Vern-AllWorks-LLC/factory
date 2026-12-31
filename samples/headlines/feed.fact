@@ -1,0 +1,93 @@
+// Reads the parts of RSS that headlines need.
+record Story {
+    title: Text,
+    link: Text,
+    date: Text,
+}
+
+// The stories of a feed, in its order.
+fn stories(feed: Text) -> List<Story> {
+    var found: List<Story> = [];
+    let pieces: List<Text> = text.split(feed, "<item>");
+    for i in int.range(1, list.length(pieces)) {
+        let item: Text = option.or(before(list.at(pieces, i), "</item>"), "");
+        let title: Text = content(item, "title");
+        if title != "" {
+            set found = list.push(
+                found,
+                Story(title: title, link: content(item, "link"), date: content(item, "pubDate")),
+            );
+        }
+    }
+    return found;
+}
+
+// The text of the first element with this name, or nothing.
+fn content(xml: Text, name: Text) -> Text {
+    match after(xml, "<" ++ name ++ ">") {
+        Some(rest) => {
+            let inside: Text = text.trim(option.or(before(rest, "</" ++ name ++ ">"), ""));
+            match after(inside, "<![CDATA[") {
+                Some(raw) => {
+                    return one_line(option.or(before(raw, "]]>"), raw));
+                }
+                None => {
+                    return one_line(html.unescape(inside));
+                }
+            }
+        }
+        None => {
+            return "";
+        }
+    }
+}
+
+fn after(t: Text, mark: Text) -> Option<Text> {
+    match text.index_of(t, mark) {
+        Some(at) => {
+            return Some(text.slice(t, at + text.length(mark), text.length(t)));
+        }
+        None => {
+            return None;
+        }
+    }
+}
+
+fn before(t: Text, mark: Text) -> Option<Text> {
+    match text.index_of(t, mark) {
+        Some(at) => {
+            return Some(text.slice(t, 0, at));
+        }
+        None => {
+            return None;
+        }
+    }
+}
+
+// Keep control characters out of the terminal, where they can do more than show.
+fn one_line(t: Text) -> Text {
+    var out: List<Text> = [];
+    for c in text.chars(t) {
+        let code: Int = text.code(c);
+        if code < 32 || (code >= 127 && code < 160) {
+            set out = list.push(out, " ");
+        } else {
+            set out = list.push(out, c);
+        }
+    }
+    return text.trim(text.join(out, ""));
+}
+
+test "stories of a made-up feed" {
+    let feed: Text = "<rss><channel><title>Not a story</title><item><title>Cats &amp; dogs</title><link>https://example.com/1</link><pubDate>Mon</pubDate></item><item>\n<title><![CDATA[Fish <3 water]]></title></item><item><link>x</link></item></channel></rss>";
+    expect stories(feed) == [
+        Story(title: "Cats & dogs", link: "https://example.com/1", date: "Mon"),
+        Story(title: "Fish <3 water", link: "", date: ""),
+    ];
+}
+
+test "damaged feeds give fewer stories, not faults" {
+    expect stories("") == [];
+    expect stories("<item><title>never closed") == [];
+    expect content("<title>a\u{1b}[2Jb\n c</title>", "title") == "a [2Jb  c";
+}

@@ -1,0 +1,91 @@
+// A to-do list, kept in todo.json in the folder that is granted.
+// Usage: main.fact -- add TEXT | done NUMBER | list
+record Task {
+    title: Text,
+    done: Bool,
+}
+
+const store: Text = "todo.json";
+
+fn main(args: List<Text>, console: Console, files: FileRead, out: FileWrite) -> Int {
+    match act(files, out, args) {
+        Ok(lines) => {
+            for line in lines {
+                console.print(console, line);
+            }
+            return 0;
+        }
+        Err(problem) => {
+            console.error(console, problem);
+            return 1;
+        }
+    }
+}
+
+fn act(files: FileRead, out: FileWrite, args: List<Text>) -> Result<List<Text>, Text> {
+    let tasks: List<Task> = try load(files);
+    let command: Text = option.or(list.get(args, 0), "list");
+    if command == "list" {
+        return Ok(show(tasks));
+    }
+    var changed: List<Task> = tasks;
+    if command == "add" {
+        set changed = try add(tasks, text.join(list.slice(args, 1, list.length(args)), " "));
+    } else if command == "done" {
+        set changed = try finish(tasks, option.or(list.get(args, 1), ""));
+    } else {
+        return Err("use add, done or list");
+    }
+    try file.write(out, store, json.encode(changed) ++ "\n");
+    return Ok(show(changed));
+}
+
+fn load(files: FileRead) -> Result<List<Task>, Text> {
+    let names: List<Text> = try file.list(files, ".");
+    if !list.contains(names, store) {
+        return Ok([]);
+    }
+    let saved: Text = try file.read(files, store);
+    return json.decode(saved);
+}
+
+fn add(tasks: List<Task>, title: Text) -> Result<List<Task>, Text> {
+    if text.trim(title) == "" {
+        return Err("say what is to be done");
+    }
+    return Ok(list.push(tasks, Task(title: text.trim(title), done: false)));
+}
+
+fn finish(tasks: List<Task>, number: Text) -> Result<List<Task>, Text> {
+    let at: Int = option.or(int.parse(number), 0);
+    if at < 1 || at > list.length(tasks) {
+        return Err("no task has the number " ++ number);
+    }
+    let task: Task = list.at(tasks, at - 1);
+    return Ok(list.set(tasks, at - 1, Task(title: task.title, done: true)));
+}
+
+fn show(tasks: List<Task>) -> List<Text> {
+    var lines: List<Text> = [];
+    for i in int.range(0, list.length(tasks)) {
+        let task: Task = list.at(tasks, i);
+        var mark: Text = " ";
+        if task.done {
+            set mark = "x";
+        }
+        set lines = list.push(
+            lines,
+            "[" ++ mark ++ "] " ++ int.to_text(i + 1) ++ ". " ++ task.title,
+        );
+    }
+    return lines;
+}
+
+test "a day" {
+    let one: List<Task> = result.or(add([], " water plants "), []);
+    let two: List<Task> = result.or(add(one, "read"), []);
+    expect show(result.or(finish(two, "1"), [])) == ["[x] 1. water plants", "[ ] 2. read"];
+    expect add(two, " ") == Err("say what is to be done");
+    expect finish(two, "3") == Err("no task has the number 3");
+    expect finish(two, "one") == Err("no task has the number one");
+}

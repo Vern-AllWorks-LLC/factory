@@ -18,7 +18,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build on an old system, so that it runs on newer ones
         run: |
           docker run --rm -v "$PWD:/w" -w /w almalinux:8 sh -c "dnf -q -y install gcc make java-17-openjdk-devel > /dev/null && \
@@ -37,16 +37,16 @@ jobs:
           pip install --user wheel && python3 -m wheel tags --platform-tag manylinux_2_28_${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }} wheel/*.whl
           rm wheel/*-none-any.whl && mv wheel/*.whl dist/
       - run: mkdir -p natives/linux-${{ matrix.arch }} && cp build/libfactory_jni.so natives/linux-${{ matrix.arch }}/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: "dist-linux-${{ matrix.arch }}", path: dist }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: "natives-linux-${{ matrix.arch }}", path: natives }
 
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Sanitizers
         run: |
           sudo sysctl vm.mmap_rnd_bits=28
@@ -55,7 +55,10 @@ jobs:
         run: |
           sh tests/bindings.sh
       - name: Fuzz
-        run: make -j4 && python3 tests/fuzz.py build/factory 60 $GITHUB_RUN_NUMBER
+        run: |
+          make -j4
+          python3 tests/fuzz.py build/factory 60 $GITHUB_RUN_NUMBER
+          python3 tests/json_fuzz.py build/factory-san 30 $GITHUB_RUN_NUMBER
 
   macos:
     strategy:
@@ -69,12 +72,12 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: make -j4 CFLAGS=-O2 all lib
       - run: make test CFLAGS=-O2
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version: stable, cache: false }
-      - run: sh tests/bindings.sh c cpp python java go rust
+      - run: brew install perl > /dev/null && PATH="$(brew --prefix perl)/bin:$PATH" sh tests/bindings.sh
       - name: Java library
         run: |
           JAVA_HOME=${JAVA_HOME_21_arm64:-${JAVA_HOME_21_X64:-$JAVA_HOME}}
@@ -89,9 +92,9 @@ jobs:
           pip wheel --no-deps -w wheel bindings/python
           python3 -m wheel tags --platform-tag macosx_11_0_${{ matrix.arch }} wheel/*.whl
           rm wheel/*-none-any.whl && mv wheel/*.whl dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: "dist-macos-${{ matrix.arch }}", path: dist }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: "natives-macos-${{ matrix.arch }}", path: natives }
 
   windows:
@@ -112,15 +115,16 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false
         shell: pwsh
-      - uses: actions/checkout@v4
-      - uses: msys2/setup-msys2@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
           msystem: ${{ matrix.msystem }}
           install: make zip diffutils
-          pacboy: cc:p python:p python-pip:p python-wheel:p python-setuptools:p
+          pacboy: cc:p python:p python-pip:p python-wheel:p python-setuptools:p go:p rust:p perl:p
+          path-type: inherit
       - run: make -j4 CFLAGS=-O2 all lib
       - run: make test CFLAGS=-O2
-      - run: sh tests/bindings.sh c cpp python
+      - run: sh tests/bindings.sh c cpp python go rust perl bash powershell typescript php
       - name: Java library
         run: |
           mkdir -p natives/windows-${{ matrix.arch }}
@@ -136,38 +140,38 @@ jobs:
           python -m pip wheel --no-deps --no-build-isolation -w wheel bindings/python
           python -m wheel tags --platform-tag ${{ matrix.wheel }} wheel/*.whl
           rm wheel/*-none-any.whl && mv wheel/*.whl dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: "dist-windows-${{ matrix.arch }}", path: dist }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: "natives-windows-${{ matrix.arch }}", path: natives }
 
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: scripts/android.sh
       - name: Allow the emulator to use the processor
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Test on an emulator
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 30
           arch: x86_64
           script: sh tests/android.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: dist-android, path: dist }
 
   ios:
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: scripts/ios.sh
       - run: sh tests/ios.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: dist-ios, path: dist }
 
   jar:
@@ -175,8 +179,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { pattern: natives-*, path: jar/natives, merge-multiple: true }
       - name: One jar for every desktop system
         run: |
@@ -186,5 +190,10 @@ jobs:
           "$JAVA_HOME_17_X64/bin/jar" --create --file dist/factory-java-$version.jar -C jar .
           mkdir t && "$JAVA_HOME_17_X64/bin/javac" -cp dist/factory-java-$version.jar -d t bindings/java/test/Test.java
           "$JAVA_HOME_17_X64/bin/java" -cp dist/factory-java-$version.jar:t Test tests/embed
-      - uses: actions/upload-artifact@v4
+      - name: npm package
+        run: |
+          cp LICENSE bindings/typescript/ && cd bindings/typescript
+          npm install --no-save --no-audit --no-fund --ignore-scripts typescript@5 @types/node@22
+          npm run build && npm pack --pack-destination ../../dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: dist-java, path: dist }

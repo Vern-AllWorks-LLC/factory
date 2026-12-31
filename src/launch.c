@@ -10,6 +10,7 @@
 
 #include "json.h"
 #include "query.h"
+#include "secure.h"
 
 int fail_usage(const char *fmt, const char *arg) {
     fputs("factory: ", stderr);
@@ -213,6 +214,10 @@ static int execute(Options *o, Program *p, Decl *entry, char **argv, int argc) {
             buf_puts(&b, ",\"fault\":");
             fault_json(&b, &in.fault);
         }
+        if (p->security && !o->quiet) {
+            buf_puts(&b, ",\"security\":");
+            security_json(p, &b);
+        }
         buf_puts(&b, "}\n");
         emit(&b);
     } else {
@@ -234,6 +239,24 @@ Decl *find_main(Program *p) {
     return d && d->kind == D_FN ? d : NULL;
 }
 
+/* Say what the security scan found, and what the grants open up. */
+static void report_security(Options *o, Program *p) {
+    if (o->json) return; /* it is part of the answer */
+    Buf b = {0};
+    security_text(p, &b);
+    fputs(buf_str(&b), stderr);
+    buf_free(&b);
+    const char *folders[] = {o->allow_read, o->allow_write}, *names[] = {"--allow-read", "--allow-write"}, *home = getenv("HOME");
+    for (int i = 0; i < 2; i++) {
+        const char *f = folders[i];
+        if (f && (strcmp(f, "/") == 0 || (f[0] && f[1] == ':' && strlen(f) <= 3) || (home && strcmp(f, home) == 0)))
+            fprintf(stderr, "factory: security: %s=%s opens far more than most programs need; name the folder it works in\n", names[i], f);
+    }
+    for (int i = 0; i < o->host.programs.n; i++)
+        if (is_interpreter(o->host.programs.v[i]))
+            fprintf(stderr, "factory: security: --allow-run=%s lets the program do anything that you can do\n", o->host.programs.v[i]);
+}
+
 int cmd_run(Options *o, Program *p) {
     static const char *const flag[CAP_COUNT] = {"", "--allow-read=DIR", "--allow-write=DIR", "--allow-env=NAME",
                                                 "--allow-clock", "--allow-random", "--allow-run=PROGRAM", "--allow-net=HOST", "only a host program"};
@@ -241,6 +264,7 @@ int cmd_run(Options *o, Program *p) {
     if (!ready(o, p)) return EXIT_PROBLEMS;
     Decl *entry = find_main(p);
     if (!entry) return refuse(o, "no_main", "the file has no `main` function");
+    if (!o->quiet) report_security(o, p);
     Buf missing = {0};
     for (int i = 0; i < entry->params.n; i++) {
         Type *t = entry->params.v[i].te->type;

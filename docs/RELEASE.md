@@ -4,22 +4,28 @@ Factory is a small language for code that AI agents write and people audit.
 
 | System | File |
 | --- | --- |
-| Linux, glibc 2.28 or later | `factory-0.3.0-linux-x86_64.tar.gz`, `-arm64` |
-| macOS 11 or later | `factory-0.3.0-macos-arm64.tar.gz`, `-x86_64` |
-| Windows 10 1903 or later | `factory-0.3.0-windows-x86_64.zip`, `-arm64` |
-| Android 7 or later | `factory-0.3.0-android.tar.gz` for adb and Termux, `factory-0.3.0.aar` for apps (Android 8 or later) |
-| iOS 13 or later | `factory-0.3.0-ios.xcframework.zip` for apps |
-| Python 3.8 or later | `factory_lang-0.3.0-*.whl` |
-| Java 11 or later | `factory-java-0.3.0.jar` |
+| Linux, glibc 2.28 or later | `factory-0.4.0-linux-x86_64.tar.gz`, `-arm64` |
+| macOS 11 or later | `factory-0.4.0-macos-arm64.tar.gz`, `-x86_64` |
+| Windows 10 1903 or later | `factory-0.4.0-windows-x86_64.zip`, `-arm64` |
+| Android 7 or later | `factory-0.4.0-android.tar.gz` for adb and Termux, `factory-0.4.0.aar` for apps (Android 8 or later) |
+| iOS 13 or later | `factory-0.4.0-ios.xcframework.zip` for apps |
+| Python 3.8 or later | `factory_lang-0.4.0-*.whl` |
+| Java 11 or later | `factory-java-0.4.0.jar` |
+| Node.js 18 or later | `factory-lang-0.4.0.tgz`, for `npm install` |
 
-The archives have the `factory` program, the C library with headers, documentation and examples. `SHA256SUMS` lists the checksums.
+The archives have the `factory` program, the C library with headers, documentation, samples, and the interfaces for Bash, PowerShell and PHP. `SHA256SUMS` lists the checksums.
 
 The programs are not signed by Apple or Microsoft. On macOS, clear the download mark with `xattr -d com.apple.quarantine factory`. On Windows, choose "More info" and "Run anyway", or build from source.
 
-## New in 0.3.0
+## New in 0.4.0
 
-- Runs on Windows, macOS, Android and iOS as well as Linux.
-- Can be used from C, C++, Python, Java, Go, Rust, Perl and Swift. See `docs/EMBEDDING.md`.
-- `foreign fn` declares a function that the host program provides.
-- `net.upload` sends a file of any size, and `file.append` adds to a file.
-- `console.read_line` ends when a deadline passes.
+- `check`, `run` and `build` look for common vulnerabilities in the code. With `FACTORY_SECURITY=advanced`, cve.org is asked about the software that the program uses.
+- Can be used from TypeScript, PHP, Bash and PowerShell, and from any other language with `factory serve` and `factory call`.
+- Sample projects, in `samples/`.
+- `json.field`, `json.items`, `url.encode`, `url.decode`, `html.escape`, `html.unescape` and `float.format`.
+
+## Security fixes
+
+- Decoding `{"": ...}` as a `Result` crashed the program. Anything that decodes a `Result` from JSON it does not control should be updated.
+- `random.int` without a seed now takes its numbers from the operating system. They were predictable before to someone who saw enough of them, so replace passwords and tokens that were made with it.
+- The `factory` program, and programs made with `factory build`, use the usual defences of compilers and linkers.

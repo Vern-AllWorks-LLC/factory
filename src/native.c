@@ -63,7 +63,7 @@ static int start(int argc, char **argv) {
     *image->decls = t.decls.v;
     *image->exprs = t.exprs.v;
     *image->stmts = t.stmts.v;
-    Options o = {.cases = 100};
+    Options o = {.cases = 100, .quiet = true};
     host_init(&o.host);
     if (image->tests) {
         int bad = parse_options(&o, argc - 1, argv + 1, " json cases seed ");

@@ -1,0 +1,90 @@
+// Prints current headlines from US news feeds, side by side. Usage: main.fact [-- COUNT]
+import feed from "feed.fact";
+
+record Source {
+    name: Text,
+    url: Text,
+}
+
+const sources: List<Source> = [
+    Source(name: "NPR News", url: "https://feeds.npr.org/1001/rss.xml"),
+    Source(name: "NPR National", url: "https://feeds.npr.org/1003/rss.xml"),
+    Source(name: "PBS NewsHour", url: "https://www.pbs.org/newshour/feeds/rss/headlines"),
+];
+
+fn main(args: List<Text>, console: Console, net: Net) -> Int {
+    let count: Int = option.or(int.parse(option.or(list.get(args, 0), "5")), 0);
+    if count < 1 {
+        console.error(console, "give the number of headlines, such as 5");
+        return 2;
+    }
+    let pages: List<Result<List<feed.Story>, Text>> = parallel gather(net, source.url) for source in sources;
+    var seen: List<Text> = [];
+    var failures: Int = 0;
+    for i in int.range(0, list.length(sources)) {
+        console.print(console, list.at(sources, i).name);
+        match list.at(pages, i) {
+            Ok(stories) => {
+                let fresh: List<feed.Story> = choose(stories, seen, count);
+                for story in fresh {
+                    console.print(console, "  " ++ story.title);
+                    console.print(console, "    " ++ story.link);
+                    set seen = list.push(seen, story.title);
+                }
+            }
+            Err(problem) => {
+                console.error(console, "  " ++ problem);
+                set failures = failures + 1;
+            }
+        }
+    }
+    if failures == list.length(sources) {
+        return 1;
+    }
+    return 0;
+}
+
+fn gather(net: Net, url: Text) -> Result<List<feed.Story>, Text> {
+    let request: HttpRequest = HttpRequest(
+        method: "GET",
+        url: url,
+        headers: map.set(map.empty(), "accept", "application/rss+xml, text/xml"),
+        body: bytes.from_text(""),
+        timeout_ms: 15000,
+    );
+    let reply: HttpResponse = try net.request(net, request);
+    if reply.status != 200 {
+        return Err("status " ++ int.to_text(reply.status));
+    }
+    match bytes.to_text(reply.body) {
+        Some(xml) => {
+            return Ok(feed.stories(xml));
+        }
+        None => {
+            return Err("the feed is not UTF-8");
+        }
+    }
+}
+
+// The first stories that were not shown yet.
+fn choose(stories: List<feed.Story>, seen: List<Text>, count: Int) -> List<feed.Story>
+    requires count >= 0
+    ensures list.length(result) <= count
+{
+    var out: List<feed.Story> = [];
+    for story in stories
+        invariant list.length(out) <= count
+    {
+        if list.length(out) < count && !list.contains(seen, story.title) {
+            set out = list.push(out, story);
+        }
+    }
+    return out;
+}
+
+test "no story twice" {
+    let a: feed.Story = feed.Story(title: "a", link: "", date: "");
+    let b: feed.Story = feed.Story(title: "b", link: "", date: "");
+    expect choose([a, b], ["a"], 5) == [b];
+    expect choose([a, b], [], 1) == [a];
+}

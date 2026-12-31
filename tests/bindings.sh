@@ -11,7 +11,9 @@ case $(uname -s) in
     MINGW* | MSYS*) so=dll libs="-lbcrypt -lwinhttp -lpthread -static" ;;
     *) so=so libs="-lm -lpthread -ldl" ;;
 esac
-make -s lib SO=$so || exit 1
+make -s lib build/factory SO=$so || exit 1
+tool=$R/build/factory
+[ $so != dll ] || tool=$tool.exe
 lib=$R/build/libfactory.$so
 bad=0
 have() { command -v "$1" > /dev/null || { echo "SKIPPED $2: no $1"; return 1; }; }
@@ -32,15 +34,39 @@ go_() { have go go && (cd bindings/go && go vet . && go test -count=1 .); }
 rust() { have cargo rust && (cd bindings/rust && CARGO_TARGET_DIR="$T/rust" cargo test -q 2>&1 | tail -30 | tee "$T/rust.log" && ! grep -q 'FAILED\|error' "$T/rust.log"); }
 perl_() { have perl perl && (cd bindings/perl && perl Makefile.PL > "$T/perl.log" 2>&1 && make >> "$T/perl.log" 2>&1 || { tail -20 "$T/perl.log"; exit 1; }) && (cd bindings/perl && make -s test 2>&1 | tail -3 | tee "$T/perl.out" && grep -q 'Result: PASS' "$T/perl.out"); r=$?; (cd bindings/perl && make -s veryclean > /dev/null 2>&1); return $r; }
 
-for l in ${*:-c cpp python java go rust perl}; do
-    case $l in java | go | perl) f=${l}_ ;; *) f=$l ;; esac
+bash_() { have bash bash && FACTORY=$tool bash bindings/bash/test.sh; }
+powershell() {
+    for p in "${PWSH:-pwsh}" powershell; do
+        command -v "$p" > /dev/null || continue
+        FACTORY=$(native "$tool") "$p" -NoLogo -NoProfile -ExecutionPolicy Bypass -File bindings/powershell/test.ps1
+        return
+    done
+    echo "SKIPPED powershell: no pwsh"
+}
+typescript() {
+    have npm typescript || return 0
+    cp -r bindings/typescript "$T/typescript" && rm -rf "$T/typescript/node_modules" "$T/typescript/dist" "$T/typescript/test/dist" &&
+        (cd "$T/typescript" && npm install --no-save --no-audit --no-fund --ignore-scripts typescript@5 @types/node@22 > npm.log 2>&1 || { tail -5 npm.log; exit 1; }) &&
+        (cd "$T/typescript" && FACTORY=$(native "$tool") FACTORY_TESTS=$(native "$R/tests/embed") npm test --silent)
+}
+php_() {
+    have php php || return 0
+    php -r 'exit(function_exists("proc_open") ? 0 : 1);' || { echo "SKIPPED php: proc_open is disabled in its configuration"; return 0; }
+    FACTORY=$(native "$tool") php bindings/php/test.php
+}
+
+all="c cpp python java go rust perl bash powershell typescript php"
+[ $# -gt 0 ] || set -- $all
+for l in "$@"; do
+    case $l in java | go | perl | bash | php) f=${l}_ ;; *) f=$l ;; esac
     ($f > "$T/$l.log.out" 2>&1; echo $? > "$T/$l.status") &
     n=$((n + 1))
     [ $((n % 3)) = 0 ] && wait
 done
 wait
-for l in ${*:-c cpp python java go rust perl}; do
+for l in "$@"; do
     cat "$T/$l.log.out"
+    grep -q SKIPPED "$T/$l.log.out" && [ "$(cat "$T/$l.status")" = 0 ] && continue
     [ "$(cat "$T/$l.status")" = 0 ] && echo "ok $l" || { grep -q SKIPPED "$T/$l.log.out" || { echo "FAIL $l"; bad=1; }; }
 done
 exit $bad

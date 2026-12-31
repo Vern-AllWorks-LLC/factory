@@ -80,3 +80,21 @@ record P<T> { next: Option<P<List<T>>> } fn f(p: P<Int>) -> Int { return 1; }
 fn f() -> Int { parallel { let a: Int = 1; } return a; }
 === BAD_FOREIGN
 foreign fn f(clock: Clock) -> Int;
+=== HARDCODED_SECRET
+const key: Text = "AKIAABCDEFGHIJKLMNOP";
+=== INSECURE_URL
+const home: Text = "http://api.weather.gov/";
+=== SQL_INJECTION
+fn f(name: Text) -> Text { return "select * from t where name = '" ++ name ++ "'"; }
+=== HTML_INJECTION
+fn f(name: Text) -> Text { return "<p>" ++ name ++ "</p>"; }
+=== URL_INJECTION
+fn f(name: Text) -> Text { return "https://example.com/" ++ name; }
+=== COMMAND_INJECTION
+fn f(p: Process, name: Text) -> Result<ProcessOutput, Text> { return process.run(p, ["sh", "-c", "ls " ++ name], "", 1000); }
+=== SECRET_IN_URL
+fn f(token: Text) -> Text { return "https://example.com/?token=" ++ token; }
+=== SECRET_EXPOSED
+fn f(c: Console, password: Text) -> Unit { console.print(c, password); }
+=== WEAK_PASSWORD_HASH
+fn f(password: Text) -> Text { return text.sha256(password); }

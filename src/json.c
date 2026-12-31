@@ -323,6 +323,29 @@ bool json_member(const char *src, size_t n, const char *key, const char **val, s
     return false;
 }
 
+void json_each(const char *src, size_t n, bool (*fn)(void *, const char *, size_t, const char *, size_t), void *ctx) {
+    Scan s = {.s = src, .n = n};
+    bool object = eat(&s, '{');
+    if ((!object && !eat(&s, '[')) || eat(&s, object ? '}' : ']')) return;
+    do {
+        const char *key = NULL;
+        size_t kn = 0;
+        if (object) {
+            Buf k = {0};
+            space(&s);
+            size_t at = s.i;
+            bool ok = scan_string(&s, &k);
+            buf_free(&k);
+            key = src + at;
+            kn = s.i - at;
+            if (!ok || !eat(&s, ':')) return;
+        }
+        space(&s);
+        size_t from = s.i;
+        if (!skip_value(&s) || !fn(ctx, key, kn, src + from, s.i - from)) return;
+    } while (eat(&s, ','));
+}
+
 bool json_entry(const char *src, size_t n, int index, const char **key, size_t *kn, const char **val, size_t *vn) {
     Scan s = {.s = src, .n = n};
     if (!eat(&s, '{') || eat(&s, '}')) return false;
@@ -554,7 +577,7 @@ static bool decode_inner(Scan *s, Type *t, Value *out) {
     case TY_RESULT: {
         Buf key = {0};
         bool ok = eat(s, '{') && scan_string(s, &key) && eat(s, ':');
-        int tag = !ok ? -1 : strcmp(key.p, "Ok") == 0 ? 0 : strcmp(key.p, "Err") == 0 ? 1 : -1;
+        int tag = !ok ? -1 : strcmp(buf_str(&key), "Ok") == 0 ? 0 : strcmp(buf_str(&key), "Err") == 0 ? 1 : -1;
         buf_free(&key);
         if (tag < 0) return fail(s, "expected {\"Ok\": ...} or {\"Err\": ...}");
         *out = new_agg(in, tag, 1);

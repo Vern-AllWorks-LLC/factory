@@ -1,6 +1,6 @@
 # Factory
 
-Factory is a small, statically typed language for code that AI agents write and people audit. Its toolchain is one executable written in C11 with no dependencies. It runs on Linux, macOS, Windows, Android and iOS, and can be embedded in programs written in C, C++, Python, Java, Go, Rust, Perl and Swift.
+Factory is a small, statically typed language for code that AI agents write and people audit. Its toolchain is one executable written in C11 with no dependencies. It runs on Linux, macOS, Windows, Android and iOS, and can be used from C, C++, Python, Java, Go, Rust, Perl, Swift, TypeScript, PHP, Bash and PowerShell.
 
 An agent works in a loop: write, check, repair. Factory is built to make that loop short and its result trustworthy.
 
@@ -9,6 +9,7 @@ An agent works in a loop: write, check, repair. Factory is built to make that lo
 - **Errors are data.** Every diagnostic has a stable code, a node id, a span, the expected and actual types, and fixes marked `machine` or `suggestion`.
 - **One way to say it.** There is one canonical layout, no shadowing, no implicit conversion, no null, no exceptions, no closures, no operator overloading and no catch-all match arm.
 - **Tasks run in parallel without races.** They share nothing, and the result never depends on scheduling.
+- **Common vulnerabilities are found while checking.** Injection, secrets in the code and connections without encryption are reported by default. An advanced scan asks [cve.org](https://www.cve.org) about the software that a program uses.
 - **Runs can be replayed.** `--record` keeps a journal of every effect. `replay` runs the program again on the recorded answers without touching anything.
 
 ```factory
@@ -88,6 +89,7 @@ make install PREFIX=$HOME/.local
 | `factory run FILE [GRANT...] [-- ARG...]` | Run `main` with the authority granted |
 | `factory replay FILE JOURNAL` | Run again on recorded effects |
 | `factory build FILE --output OUT [GRANT...]` | Make a native program |
+| `factory call FILE FUNCTION [ARGUMENTS]` | Call one function, with JSON in and out |
 | `factory query FILE ...` | Symbols, node types, references, impact |
 | `factory edit FILE --node ID --with TEXT` | Replace one node; refused unless the result checks or has fewer errors |
 | `factory rename FILE OLD NEW` | Rename a declaration and its uses in the file |
@@ -108,6 +110,25 @@ $ factory run examples/report.fact --allow-read=examples -- order.json
 order 7 is shipped by Ox Cart, total 4998 cents
 ```
 
+### Security scan
+
+`check`, `run`, `build`, the language server and the MCP server look for vulnerabilities in the code. Findings are warnings, so `check --strict` fails on them.
+
+```
+$ factory check page.fact
+page.fact:2:20: security[HTML_INJECTION]: this text can add scripts to the page; escape it (CWE-79)
+    fix (suggestion): wrap it in `html.escape`
+```
+
+The variable `FACTORY_SECURITY` chooses the scan:
+
+| Value | Scan |
+| --- | --- |
+| `default`, or not set | Looks at the code. Nothing is sent anywhere. |
+| `advanced` | With `check`, `fix` and `build`, also asks cve.org which published vulnerabilities apply to the software the program uses, and `fix` applies the repairs that the scan suggests |
+
+[docs/LANGUAGE.md](docs/LANGUAGE.md#security-scan) lists what is found and how to accept a finding.
+
 ### With an agent
 
 `factory mcp` is a Model Context Protocol server on standard input and output. Start it in the folder to work on. It serves files in that folder only, and programs run through it get only the grants on its command line. For Claude Code:
@@ -126,7 +147,7 @@ shop.host["price"] = lambda sku: 25
 shop.call("total", lines=[{"sku": "bolt", "count": 4}])   # {'Ok': 100}
 ```
 
-[docs/EMBEDDING.md](docs/EMBEDDING.md) shows the same for C, C++, Java, Go, Rust, Perl and Swift.
+[docs/EMBEDDING.md](docs/EMBEDDING.md) shows the same for C, C++, Java, Go, Rust, Perl, Swift, TypeScript, PHP, Bash and PowerShell.
 
 ### In an editor
 
@@ -159,11 +180,12 @@ The program needs neither Factory nor a compiler to run. Its grants are fixed wh
 - [docs/LANGUAGE.md](docs/LANGUAGE.md) is the whole language, short enough to put in an agent's context.
 - [docs/EMBEDDING.md](docs/EMBEDDING.md) covers use from other languages.
 - [docs/DESIGN.md](docs/DESIGN.md) explains the decisions, the limits, and what is not built yet.
-- [examples/](examples) has programs to start from.
+- [samples/](samples) has small projects: a weather forecast, news headlines, a to-do list and more.
+- [examples/](examples) has single programs that show a feature each.
 
 ## Status
 
-Version 0.3.0. The language may still change. A passing search for counterexamples is evidence, not a guarantee. `factory prove` covers every input and shows that the code finishes, as set out in [docs/DESIGN.md](docs/DESIGN.md#what-a-proof-means). It often answers "unknown". The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
+Version 0.4.0. The language may still change. A passing search for counterexamples is evidence, not a guarantee. `factory prove` covers every input and shows that the code finishes, as set out in [docs/DESIGN.md](docs/DESIGN.md#what-a-proof-means). It often answers "unknown". The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
 
 ## Authors
 

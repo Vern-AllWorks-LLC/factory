@@ -1,0 +1,64 @@
+// Guess a number from 1 to 100.
+enum Answer {
+    Low,
+    High,
+    Right,
+}
+
+fn main(console: Console, random: Random) -> Int {
+    let secret_number: Int = random.int(random, 1, 101);
+    console.print(console, "I am thinking of a number from 1 to 100.");
+    var tries: Int = 0;
+    while tries < 10 {
+        match console.read_line(console) {
+            Some(line) => {
+                match int.parse(text.trim(line)) {
+                    Some(guess) => {
+                        set tries = tries + 1;
+                        match judge(secret_number, guess) {
+                            Answer.Low => {
+                                console.print(console, "Too low.");
+                            }
+                            Answer.High => {
+                                console.print(console, "Too high.");
+                            }
+                            Answer.Right => {
+                                console.print(
+                                    console,
+                                    "Right, after " ++ int.to_text(tries) ++ "!",
+                                );
+                                return 0;
+                            }
+                        }
+                    }
+                    None => {
+                        console.print(console, "That is not a number.");
+                    }
+                }
+            }
+            None => {
+                return 1;
+            }
+        }
+    }
+    console.print(console, "It was " ++ int.to_text(secret_number) ++ ".");
+    return 1;
+}
+
+fn judge(right: Int, guess: Int) -> Answer
+    ensures (result == Answer.Right) == (guess == right)
+{
+    if guess < right {
+        return Answer.Low;
+    }
+    if guess > right {
+        return Answer.High;
+    }
+    return Answer.Right;
+}
+
+test "judging" {
+    expect judge(5, 4) == Answer.Low;
+    expect judge(5, 6) == Answer.High;
+    expect judge(5, 5) == Answer.Right;
+}
