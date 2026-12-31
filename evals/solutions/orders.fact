@@ -1,0 +1,33 @@
+fn orders(answer: Text) -> Result<List<Text>, Text> {
+    let t: Text = try json.field(answer, "orders");
+    return json.items(t);
+}
+
+fn paid_total(answer: Text) -> Result<Int, Text> {
+    var sum: Int = 0;
+    let all: List<Text> = try orders(answer);
+    for o in all {
+        let st: Text = try json.field(o, "status");
+        let status: Text = try json.decode(st);
+        let ct: Text = try json.field(o, "total_cents");
+        let cents: Int = try json.decode(ct);
+        if status == "paid" {
+            set sum = sum + cents;
+        }
+    }
+    return Ok(sum);
+}
+
+fn customers(answer: Text) -> Result<List<Text>, Text> {
+    var out: List<Text> = [];
+    let all: List<Text> = try orders(answer);
+    for o in all {
+        let c: Text = try json.field(o, "customer");
+        let nt: Text = try json.field(c, "name");
+        let name: Text = try json.decode(nt);
+        if !list.contains(out, name) {
+            set out = list.push(out, name);
+        }
+    }
+    return Ok(out);
+}

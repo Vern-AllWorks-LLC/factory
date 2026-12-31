@@ -1381,7 +1381,8 @@ static Value eval_call(Interp *in, Expr *e) {
         wide = new_list(in, e->nargs);
         a = wide.u.o->u.v;
     }
-    for (int i = 0; i < e->nargs; i++) a[i] = eval(in, e->args[i]);
+    for (int i = e->first_last; i < e->nargs; i++) a[i] = eval(in, e->args[i]);
+    if (e->first_last) a[0] = eval(in, e->args[0]);
     Value r = apply_call(in, e, a);
     if (wide.k == V_OBJ) wide.u.o->n = 0; /* already consumed */
     decref(in, wide);

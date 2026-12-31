@@ -1,0 +1,18 @@
+{
+ "model": "Claude Opus 5.6",
+ "date": "2026-12-31",
+ "dollars_per_million_output_tokens": 20,
+ "dollars_per_million_input_tokens": 4,
+ "price_source": "https://platform.claude.com/docs/en/about-claude/pricing",
+ "batches": [
+  {"languages": ["factory"], "output_tokens": 13231, "seconds": 86},
+  {"languages": ["python", "typescript"], "output_tokens": 11663, "seconds": 72},
+  {"languages": ["rust", "go"], "output_tokens": 16337, "seconds": 100},
+  {"languages": ["cpp", "java"], "output_tokens": 17860, "seconds": 113}
+ ],
+ "repaired": {"factory": ["passwords", "todo", "weather"], "rust": ["weather"], "cpp": ["words", "page"]},
+ "repair_batches": [
+  {"language": "factory", "output_tokens": 2232, "seconds": 16},
+  {"language": "cpp", "output_tokens": 1677, "seconds": 13}
+ ]
+}

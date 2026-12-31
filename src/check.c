@@ -1394,6 +1394,19 @@ static int count_uses(Expr *e, int slot, Expr **last) {
     return e->kind == E_PARALLEL && n ? 2 : n;
 }
 
+/* The local that a statement replaces is handed over at its last use, so that it
+ * can be changed in place. In `set m = map.set(m, k, map.get(m, k) ...)`, that is
+ * the first argument, once the others are known: reading a local has no effect,
+ * so nobody can tell the order. */
+static void hand_over(Expr *e, int slot) {
+    Expr *use = NULL;
+    int uses = count_uses(e, slot, &use);
+    if (uses == 1) use->move = true;
+    if (uses < 2 || e->kind != E_CALL || !e->builtin || e->args[0]->kind != E_LOCAL || e->args[0]->index != slot) return;
+    int id = e->builtin->id;
+    if (id == B_MAP_SET || id == B_MAP_REMOVE || id == B_LIST_SET || id == B_LIST_PUSH) e->first_last = e->args[0]->move = true;
+}
+
 static const char *arm_text(Type *t, int tag) {
     if (t->kind == TY_OPTION) return tag ? "Some(value)" : "None";
     if (t->kind == TY_RESULT) return tag ? "Err(error)" : "Ok(value)";
@@ -1583,8 +1596,7 @@ static bool check_stmt(Checker *c, Stmt *s) {
             s->slot = l->slot;
         }
         if (want || !needs_context(c, s->e)) check_expr(c, s->e, want);
-        Expr *use = NULL;
-        if (l && count_uses(s->e, s->slot, &use) == 1) use->move = true;
+        if (l) hand_over(s->e, s->slot);
         return true;
     }
     case S_IF: {
