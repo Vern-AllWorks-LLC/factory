@@ -4,18 +4,22 @@ Factory is a small language for code that AI agents write and people audit.
 
 | System | File |
 | --- | --- |
-| Linux, glibc 2.28 or later | `factory-0.4.0-linux-x86_64.tar.gz`, `-arm64` |
-| macOS 11 or later | `factory-0.4.0-macos-arm64.tar.gz`, `-x86_64` |
-| Windows 10 1903 or later | `factory-0.4.0-windows-x86_64.zip`, `-arm64` |
-| Android 7 or later | `factory-0.4.0-android.tar.gz` for adb and Termux, `factory-0.4.0.aar` for apps (Android 8 or later) |
-| iOS 13 or later | `factory-0.4.0-ios.xcframework.zip` for apps |
-| Python 3.8 or later | `factory_lang-0.4.0-*.whl` |
-| Java 11 or later | `factory-java-0.4.0.jar` |
-| Node.js 18 or later | `factory-lang-0.4.0.tgz`, for `npm install` |
+| Linux, glibc 2.28 or later | `factory-0.4.1-linux-x86_64.tar.gz`, `-arm64` |
+| macOS 11 or later | `factory-0.4.1-macos-arm64.tar.gz`, `-x86_64` |
+| Windows 10 1903 or later | `factory-0.4.1-windows-x86_64.zip`, `-arm64` |
+| Android 7 or later | `factory-0.4.1-android.tar.gz` for adb and Termux, `factory-0.4.1.aar` for apps (Android 8 or later) |
+| iOS 13 or later | `factory-0.4.1-ios.xcframework.zip` for apps |
+| Python 3.8 or later | `factory_lang-0.4.1-*.whl` |
+| Java 11 or later | `factory-java-0.4.1.jar` |
+| Node.js 18 or later | `factory-lang-0.4.1.tgz`, for `npm install` |
 
 The archives have the `factory` program, the C library with headers, documentation, samples, and the interfaces for Bash, PowerShell and PHP. `SHA256SUMS` lists the checksums.
 
 The programs are not signed by Apple or Microsoft. On macOS, clear the download mark with `xattr -d com.apple.quarantine factory`. On Windows, choose "More info" and "Run anyway", or build from source.
+
+## New in 0.4.1
+
+- On systems that let everyone write to new files, other users could change the cache of tests and proofs, and the answers kept from cve.org. They can now only be written by their owner. A source file that is rewritten with `--write` keeps its permissions.
 
 ## New in 0.4.0
 
@@ -24,7 +28,7 @@ The programs are not signed by Apple or Microsoft. On macOS, clear the download 
 - Sample projects, in `samples/`.
 - `json.field`, `json.items`, `url.encode`, `url.decode`, `html.escape`, `html.unescape` and `float.format`.
 
-## Security fixes
+## Security fixes in 0.4.0
 
 - Decoding `{"": ...}` as a `Result` crashed the program. Anything that decodes a `Result` from JSON it does not control should be updated.
 - On macOS, a program started by `process.run` that ended without reading its input could end Factory too.

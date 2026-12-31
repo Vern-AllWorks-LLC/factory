@@ -1,6 +1,6 @@
 {
   "name": "factory-lang",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Use programs written in Factory, a language for code that AI agents write",
   "license": "MIT",
   "author": "levyn cabanero",
