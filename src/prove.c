@@ -903,6 +903,16 @@ static Sym *builtin_call(Prover *p, State *s, Expr *e, Sym **a) {
         return sym_int(r);
     }
     case B_LIST_LENGTH: case B_TEXT_LENGTH: case B_MAP_LENGTH: case B_BYTES_LENGTH: return sym_int(LEN(0));
+    case B_OPTION_OR: case B_RESULT_OR: {
+        int with = id == B_OPTION_OR; /* the variant with the value: Some is 1, Ok is 0 */
+        if (a[0]->k == S_AGG) return a[0]->tag == with ? a[0]->v[0] : a[1];
+        Type *t = e->args[0]->type;
+        Sym *r = unknown(p, s, e->type, name, 0), *inside = unknown(p, s, variant_type(t, with, 0), field_of(a[0]->t, with, 0), 1);
+        Lin *tag = tag_of(s, a[0]->t, t);
+        assume(s, f_or(f_lin_eq(tag, lin_const(!with)), equal(p, s, r, inside, e->type, 1)));
+        assume(s, f_or(f_lin_eq(tag, lin_const(with)), equal(p, s, r, a[1], e->type, 1)));
+        return r;
+    }
     case B_LIST_AT:
         name->part_of = as_term(a[0]);
         NEED("index_out_of_range", f_and(f_le(zero, a[1]->lin), f_lt(a[1]->lin, LEN(0))));
@@ -1607,6 +1617,30 @@ static void spread_weakness(Results *rs) {
     }
 }
 
+/* A function called in a condition that promises nothing, so that nothing is known of its answer. */
+static const char *silent_helper(Module *m, const char *text) {
+    for (const char *s = text; *s;) {
+        size_t n = strspn(s, "abcdefghijklmnopqrstuvwxyz0123456789_");
+        if (!n) {
+            /* Skip texts, and names in a module. */
+            if (*s == '"')
+                for (s++; *s && *s != '"'; s++) s += *s == '\\' && s[1];
+            else if (*s == '.') s += 1 + strspn(s + 1, "abcdefghijklmnopqrstuvwxyz0123456789_"), s--;
+            if (*s) s++;
+            continue;
+        }
+        for (int i = 0; s[n] == '(' && i < m->decls.n; i++) {
+            Decl *d = m->decls.v[i];
+            if (d->kind != D_FN || !d->name || strlen(d->name) != n || memcmp(d->name, s, n) != 0) continue;
+            bool states = false;
+            for (int j = 0; j < d->contracts.n; j++) states |= d->contracts.v[j].ensures;
+            if (!states) return d->name;
+        }
+        s += n;
+    }
+    return NULL;
+}
+
 static void put_result(Result *r, bool json, Buf *out) {
     Decl *d = r->d;
     bool proved = r->holds && !r->weak;
@@ -1635,9 +1669,13 @@ static void put_result(Result *r, bool json, Buf *out) {
         Obligation *o = &r->pr.obs.v[j];
         int line, col;
         line_col(d->mod->src, d->mod->len, o->start, &line, &col);
+        const char *helper = o->proved ? NULL : silent_helper(d->mod, o->text);
+        const char *hint = helper ? arena_printf("nothing is known here about the answer of `%s`, because it has no `ensures`; write the condition itself instead", helper) : NULL;
         if (!json) {
-            if (!o->proved && !r->pr.gave_up)
+            if (!o->proved && !r->pr.gave_up) {
                 buf_printf(out, "    %s:%d:%d: %s: %s\n", d->mod->path, line, col, o->kind, o->text);
+                if (hint) buf_printf(out, "        %s\n", hint);
+            }
             continue;
         }
         const char *node = node_at(d->mod, o->start, o->end);
@@ -1646,6 +1684,10 @@ static void put_result(Result *r, bool json, Buf *out) {
         json_cstr(out, node ? node : decl_id(d));
         buf_printf(out, ",\"line\":%d,\"column\":%d,\"condition\":", line, col);
         json_cstr(out, o->text);
+        if (hint) {
+            buf_puts(out, ",\"hint\":");
+            json_cstr(out, hint);
+        }
         buf_putc(out, '}');
     }
     if (json) buf_puts(out, "]}");

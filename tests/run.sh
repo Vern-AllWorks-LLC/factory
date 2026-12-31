@@ -129,6 +129,48 @@ for w in 'foreign	price	{"sku":"bolt"}' 'result	{"Ok":100}' 'fault	bad_request' 
 awk -v dir="$T" '/^```factory$/{n++; on=1; next} /^```$/{on=0} on{print > (dir "/doc" n ".fact")}' "$HERE/../README.md" "$HERE/../docs/LANGUAGE.md" "$HERE/../docs/EMBEDDING.md"
 for d in doc*.fact; do run 0 "$d" "$F" check --strict "$d"; done
 
+# --- habits from other languages: each gets an answer that says what to write
+habit() { printf '%s\n' "$2" > habit.fact; out=$("$F" check habit.fact 2>&1); has "habit $1" "$3"; }
+habit let-mut 'fn f() -> Int { let mut x: Int = 1; set x = 2; return x; }' 'declared with `var`'
+habit arm-value 'fn f(r: Option<Int>) -> Bool { match r { Some(_) => true, None => false, } }' 'a branch is a block'
+habit arm-return 'fn f(r: Option<Int>) -> Bool { match r { Some(_) => return true, None => return false, } }' 'a branch is a block'
+habit match-text 'fn f(c: Text) -> Int { match c { "a" => { return 1; } } return 0; }' 'compare other values with `if'
+habit match-value 'fn f(r: Option<Int>) -> Int { let x: Int = match r { Some(n) => n, None => 0 }; return x; }' 'declare a `var` before it'
+habit method 'fn g() -> Result<Int, Text> { return Ok(1); } fn f() -> Bool { return g().is_err(); }' 'take the value apart with `match`'
+habit method-local 'fn f(r: Result<Int, Text>) -> Bool { return r.is_err(); }' 'take the value apart with `match`'
+hasnt habit-method-local 'result.is_err'
+habit method-real 'fn f(xs: List<Int>) -> Int { return xs.length(); }' 'write `list.length(xs, ...)`'
+habit option-value 'fn f(o: Option<Int>) -> Int { return o.value; }' 'option.or(x, fallback)'
+habit forall 'fn f(xs: List<Int>) -> Int ensures (forall (i: Int) => i > 0) { return 1; }' 'every item'
+habit forall-bare 'fn f(xs: List<Int>) -> Int ensures forall i: i > 0 { return 1; }' 'every item'
+habit implies 'fn f(o: Option<Int>) -> Int ensures o != None ==> result > 0 { return 1; }' 'write `!(a) || (b)`'
+habit implies-bare 'fn f(a: Bool) -> Int ensures a ==> result > 0 { return 1; }' 'write `!(a) || (b)`'
+habit chain 'fn f(a: Int) -> Bool { return 1 < a < 3; }' 'comparisons do not chain'
+habit import 'import json from "std/json.fact"; fn f() -> Text { return json.encode(1); }' 'part of the standard library'
+hasnt habit-import DUPLICATE_NAME
+printf 'import json from "std/json.fact";\nimport list from "../list.fact";\n\nfn f() -> Text { return json.encode(list.length([1])); }\n' > std.fact
+run 0 habit-import-fix "$F" fix std.fact --write
+run 0 habit-import-fixed "$F" check --strict std.fact
+echo 'fn one() -> Int { return 1; }' > list.fact
+habit import-own 'import list from "list.fact"; fn f() -> Int { return list.one(); }' 'choose another alias'
+habit match-condition 'fn f(o: Option<Int>) -> Option<Int> ensures match result { Some(n) => n > 0, None => true } { return o; }
+fn g(o: Option<Int>) -> Int { let x: Int = match o { }; return x; }' 'option.or(result, 0)'
+has habit-match-after 'declare a `var` before it'
+cp "$HERE/programs/promise.fact" promise.fact
+run 1 prove-or "$F" prove promise.fact
+[ "$(printf '%s\n' "$out" | awk '/^(proved|unknown) /{print $1, $2}' | sort | tr '\n' ' ')" = 'proved inside proved kept proved nested proved within unknown helped unknown wrong unknown wrong_result ' ] && good || bad "prove-or: other answers" "$out"
+has prove-helper 'nothing is known here about the answer of `within`'
+run 1 prove-helper-json "$F" prove promise.fact --json
+has prove-helper-json '"hint":"nothing is known'
+habit reserved 'fn f(unit: Text) -> Int { return 1; }' '`unit` (a reserved word) cannot be a name'
+habit no-braces 'fn f(a: Int) -> Int { if a > 0 return 1; return 2; }' 'always in braces'
+printf 'fn exists(xs: List<Int>, n: Int) -> Bool { return list.contains(xs, n); }\ntest "a" { expect exists([1], 1); let i: Int = 1; expect exists([i], i); }\n' > exists.fact
+run 0 habit-exists "$F" test exists.fact
+printf '%s\n' "fn f() -> Text { let mut x: Text = 'say \"hi\"'; set x = x ++ 'it\\'s\\n' ++ ''; return x; }" 'test "f" { expect f() == "say \"hi\"it\u{27}s\n"; }' > quotes.fact
+run 0 habit-quotes-fix "$F" fix quotes.fact --write
+run 0 habit-quotes-test "$F" test quotes.fact
+habit quote-open "fn f() -> Text { return 'a; }" 'text literals use double quotes'
+
 # --- fixes and formatting
 printf 'fn f(a: int) -> string {\n    let x = a + 1;\n    var t: Text = "n";\n    t = t + int.to_text(x)\n    return t;\n}\n' > fix.fact
 run 0 fix "$F" fix fix.fact --write

@@ -59,6 +59,7 @@ typedef struct {
     int depth;
     jmp_buf bail;
     bool lex_failed;
+    bool condition; /* in a contract or invariant */
 } Parser;
 
 /* ---- lexer ---- */
@@ -130,6 +131,36 @@ static int lex_text(Parser *p, int i) {
     }
     buf_free(&b);
     return i;
+}
+
+/* 'text' as other languages write it. It is read as the text it means, so that
+ * one habit gives one error for each place, and the rest is checked as well.
+ * Returns where it ends, or 0 if it does not end on its line. */
+static int lex_single_quoted(Parser *p, int start) {
+    const char *s = p->m->src;
+    int n = p->m->len, i = start + 1;
+    Buf b = {0};
+    buf_putc(&b, '"');
+    for (; i < n && s[i] != '\'' && s[i] != '\n'; i++) {
+        if (s[i] == '\\' && i + 1 < n && s[i + 1] != '\n') {
+            if (s[++i] != '\'') buf_putc(&b, '\\');
+        } else if (s[i] == '"') {
+            buf_putc(&b, '\\');
+        }
+        buf_putc(&b, s[i]);
+    }
+    bool closed = i < n && s[i] == '\'';
+    if (closed) {
+        i++;
+        buf_putc(&b, '"');
+        Diag *d = diag(p->m, SEV_ERROR, "SYNTAX", start, i, "text literals use double quotes");
+        diag_fix(d, FIX_MACHINE, start, i, arena_strn(buf_str(&b), b.len), "use double quotes");
+        Token t = {.kind = T_TEXT, .start = start, .end = i, .text_len = i - start - 2};
+        t.text = arena_strn(s + start + 1, (size_t)t.text_len);
+        vec_push(p->toks, t);
+    }
+    buf_free(&b);
+    return closed ? i : 0;
 }
 
 static int lex_number(Parser *p, int i) {
@@ -225,6 +256,11 @@ static void lex(Parser *p) {
                     push(p, puncts[k].k, i, i + len);
                     i += len;
                 } else {
+                    int end = c == '\'' ? lex_single_quoted(p, i) : 0;
+                    if (end) {
+                        i = end;
+                        continue;
+                    }
                     uint32_t cp;
                     int len = utf8_decode((const unsigned char *)s + i, (size_t)(n - i), &cp);
                     lex_error(p, i, i + (len ? len : 1),
@@ -275,7 +311,9 @@ static NORETURN void bail(Parser *p) { longjmp(p->bail, 1); }
 static NORETURN void fail(Parser *p, const char *wanted) {
     Token *t = cur(p);
     /* The lexer already reported bad tokens. */
-    if (t->kind != T_BAD)
+    if (t->kind >= T_IMPORT && t->kind <= T_UNIT && strncmp(wanted, "a name", 6) == 0)
+        diag(p->m, SEV_ERROR, "SYNTAX", t->start, t->end, "%s cannot be a name; choose another", describe(p, t));
+    else if (t->kind != T_BAD)
         diag(p->m, SEV_ERROR, "SYNTAX", t->start, t->end, "expected %s, found %s", wanted,
              describe(p, t));
     bail(p);
@@ -431,6 +469,13 @@ static Expr *parse_construct(Parser *p, int start, const char *mod) {
 static Expr *parse_primary(Parser *p) {
     Token *t = cur(p);
     Expr *e;
+    /* `forall i: ...` and `forall (i: Int) ...`, but not a function called exists. */
+    if ((at_word(p, "forall") || at_word(p, "exists")) &&
+        (peek(p, 1)->kind == T_LOWER || (peek(p, 1)->kind == T_LPAREN && peek(p, 2)->kind == T_LOWER && peek(p, 3)->kind == T_COLON))) {
+        diag(p->m, SEV_ERROR, "SYNTAX", t->start, t->end,
+             "conditions cannot say something about every item; leave it out, or call a function that goes through the list and returns a Bool, which is checked when it runs but not proved");
+        bail(p);
+    }
     switch (t->kind) {
     case T_INT:
         advance(p);
@@ -509,13 +554,36 @@ static Expr *parse_primary(Parser *p) {
     }
     case T_IF:
     case T_MATCH:
+        if (p->condition) {
+            diag(p->m, SEV_ERROR, "SYNTAX", t->start, t->end,
+                 "a condition cannot contain %s; compare, as in `result == None`, or use `option.or(result, 0)`", describe(p, t));
+            bail(p);
+        }
         diag(p->m, SEV_ERROR, "SYNTAX", t->start, t->end,
-             "%s is a statement, not an expression; assign inside its branches", describe(p, t));
+             "%s is a statement, not an expression; declare a `var` before it, and `set` that in each branch", describe(p, t));
         bail(p);
     default: fail(p, "an expression");
     }
     e->end = prev(p)->end;
     return e;
+}
+
+/* What stands in for the methods that other languages have. */
+const char *method_hint(const char *name) {
+    static const struct {
+        const char *names, *hint;
+    } hints[] = {
+        {" is_err is_ok is_some is_none ", "take the value apart with `match`, or compare it, as in `x == None`"},
+        {" unwrap unwrap_or expect get_or_else ", "use `match`, `option.or(x, fallback)`, `result.or(x, fallback)`, or `let y: T = try x;`"},
+        {" len length size count ", "use `text.length(x)`, `list.length(x)` or `map.length(x)`"},
+        {" push append add ", "values do not change; write `set xs = list.push(xs, item);`"},
+        {" to_string to_text str string ", "use `int.to_text(x)`, `float.to_text(x)` or `json.encode(x)`"},
+        {" iter map filter ", "use a `for` loop that builds a list with `list.push`"},
+    };
+    const char *word = arena_printf(" %s ", name);
+    for (size_t i = 0; i < sizeof hints / sizeof *hints; i++)
+        if (strstr(hints[i].names, word)) return hints[i].hint;
+    return "call a function with the value as an argument, as in `text.trim(x)`";
 }
 
 static Expr *parse_postfix(Parser *p) {
@@ -526,7 +594,7 @@ static Expr *parse_postfix(Parser *p) {
         Token *f = member_name(p);
         if (at(p, T_LPAREN)) {
             diag(p->m, SEV_ERROR, "NO_METHODS", f->start, f->end,
-                 "values have no methods; call a function with the value as an argument");
+                 "values have no methods; %s", method_hint(f->text));
             bail(p);
         }
         Expr *g = new_expr(E_FIELD, start);
@@ -614,6 +682,11 @@ static Expr *parse_binary(Parser *p, int min_level) {
             (left->op == OP_AND || left->op == OP_OR) && left->op != op) {
             diag(p->m, SEV_ERROR, "SYNTAX", t->start, t->end,
                  "mixing `&&` and `||` needs parentheses");
+            bail(p);
+        }
+        /* a ==> b, which would otherwise look like a chain of comparisons */
+        if (t->kind == T_EQ && peek(p, 1)->kind == T_GT && peek(p, 1)->start == t->end) {
+            diag(p->m, SEV_ERROR, "SYNTAX", t->start, peek(p, 1)->end, "there is no operator for \"implies\"; write `!(a) || (b)` instead of `a ==> b`");
             bail(p);
         }
         if (level == 2 && left->kind == E_BINARY && !left->has_parens && left->op >= OP_EQ &&
@@ -716,6 +789,11 @@ static Arm *parse_arm(Parser *p) {
         a->mod = advance(p)->text;
         advance(p);
     }
+    if (at(p, T_TEXT) || at(p, T_INT) || at(p, T_FLOAT) || at(p, T_MINUS) || at(p, T_TRUE) || at(p, T_FALSE)) {
+        diag(p->m, SEV_ERROR, "SYNTAX", cur(p)->start, cur(p)->end,
+             "`match` is for enums, `Option` and `Result`; compare other values with `if x == ... { } else if x == ... { }`");
+        bail(p);
+    }
     if (!at(p, T_UPPER)) fail(p, "a variant pattern such as `Some(x)` or `Shape.Circle(radius)`");
     Token *t = advance(p);
     a->name_start = t->start;
@@ -738,6 +816,11 @@ static Arm *parse_arm(Parser *p) {
     }
     a->end = prev(p)->end;
     need(p, T_FATARROW, "`=>`");
+    if (!at(p, T_LBRACE) && !at(p, T_BAD)) {
+        diag(p->m, SEV_ERROR, "SYNTAX", cur(p)->start, cur(p)->end,
+             "a branch is a block of statements, also when it is short: `=> { return x; }` or `=> { set y = x; }`");
+        bail(p);
+    }
     parse_block(p, &a->body);
     accept(p, T_COMMA);
     return a;
@@ -749,7 +832,9 @@ static void parse_invariants(Parser *p, Contracts *out) {
     while (at(p, T_INVARIANT)) {
         Contract c = {0};
         c.start = advance(p)->start;
+        p->condition = true;
         c.e = parse_expr(p);
+        p->condition = false;
         c.end = prev(p)->end;
         keep_push(*out, c);
     }
@@ -795,6 +880,12 @@ static Stmt *parse_stmt(Parser *p) {
     case T_VAR:
         advance(p);
         s->kind = t->kind == T_LET ? S_LET : S_VAR;
+        if (at_word(p, "mut") && peek(p, 1)->kind == T_LOWER) {
+            Diag *d = diag(p->m, SEV_ERROR, "SYNTAX", t->start, cur(p)->end, "a variable that changes is declared with `var`");
+            diag_fix(d, FIX_MACHINE, t->start, cur(p)->end, "var", "use `var`");
+            s->kind = S_VAR;
+            advance(p);
+        }
         need_ident(p, s);
         if (accept(p, T_COLON)) s->te = parse_type(p);
         need(p, T_ASSIGN, "`=`");
@@ -908,6 +999,11 @@ static Stmt *parse_stmt(Parser *p) {
 
 static void parse_block(Parser *p, Block *b) {
     enter(p);
+    if ((cur(p)->kind >= T_LET && cur(p)->kind <= T_IF) || (cur(p)->kind >= T_RETURN && cur(p)->kind <= T_CONTINUE) || at_word(p, "set")) {
+        diag(p->m, SEV_ERROR, "SYNTAX", cur(p)->start, cur(p)->end, "expected `{`, found %s; a body is always in braces, also when it is one statement",
+             describe(p, cur(p)));
+        bail(p);
+    }
     b->start = need(p, T_LBRACE, "`{`")->start;
     while (!at(p, T_RBRACE)) {
         if (at(p, T_EOF)) fail(p, "`}`");
@@ -943,7 +1039,9 @@ static void parse_contracts(Parser *p, Decl *d) {
         Contract c = {0};
         c.ensures = at(p, T_ENSURES);
         c.start = advance(p)->start;
+        p->condition = true;
         c.e = parse_expr(p);
+        p->condition = false;
         c.end = prev(p)->end;
         keep_push(d->contracts, c);
     }
@@ -1103,6 +1201,7 @@ void parse_module(Module *m) {
     }
     init_parser(p, m);
     if (setjmp(p->bail)) {
+        p->condition = false;
         m->broken = true;
         p->depth = 0;
         if (!at(p, T_EOF)) advance(p);

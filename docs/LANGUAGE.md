@@ -172,6 +172,25 @@ From loosest to tightest:
 
 Text escapes are `\n` `\t` `\r` `\"` `\\` and `\u{1F600}`. There is no index operator: `list.at(xs, i)` faults when out of range, and `list.get(xs, i)` returns an `Option`. Values have no methods. Functions of the standard library are always written with their namespace, as in `text.length(t)`. Run `factory builtins` for the list.
 
+## Habits from other languages
+
+These are the mistakes that are made most, and what to write instead:
+
+| Not | But |
+| --- | --- |
+| `'text'` | `"text"` |
+| `let mut x = 1;` | `var x: Int = 1;` |
+| `Err(_) => false,` | `Err(_) => { return false; }` |
+| `let x: Int = match o { ... };` | `var x: Int = 0;`, then `match o { Some(n) => { set x = n; } None => {} }` |
+| `match c { "a" => ... }` | `if c == "a" { } else if c == "b" { }`, since `match` is for enums, `Option` and `Result` |
+| `r.is_err()`, `xs.len()` | `match r { Ok(_) => { } Err(_) => { } }`, `list.length(xs)` |
+| `result.value` of an `Option` | `match`, or `option.or(result, 0)` inside a condition |
+| `a ==> b` in a condition | `!(a) \|\| (b)` |
+| `import json from "std/json.fact";` | Nothing: the standard library is always there |
+| `forall i: ...` in a condition | A call of a function that goes through the list and returns a `Bool` |
+
+Reserved words cannot be names of variables, parameters or functions: `import const record enum fn requires ensures let var if else while for in match return expect break continue try parallel invariant hole true false unit`.
+
 ## Holes
 
 `hole` or `hole "what goes here"` stands for code not yet written. It has whatever type its place needs. `factory check` reports that type and every name in scope. Running it is a fault.
@@ -316,6 +335,8 @@ A generic function is tested with `Int` for every type parameter.
 `factory prove FILE` tries to show that functions and tests finish, and meet every condition, for every input: postconditions, `expect`, the preconditions of the functions they call, `where` types, invariants, and the absence of overflow, division by zero and bad indexes. It answers `proved` or `unknown`, and lists the conditions it could not settle. A function is proved only if everything it calls is, in any module. `unknown` does not mean wrong: `factory test` looks for actual counterexamples.
 
 It is good at arithmetic with `+`, `-`, comparisons and constants, at lengths of lists and text, and at variants. It knows little about the contents of lists, maps and text, products of variables, `Float`, and results from outside. To help it, bound inputs with `requires` or `where` types, state `ensures` on helper functions, and give loops an `invariant`: after a loop, only its invariants and its ended condition are known about the variables it changes.
+
+Of a function that is called, only its `ensures` is known, not its body, so a condition such as `ensures is_fine(result)` cannot be proved. Write the condition itself. For an `Option`, that is `ensures option.or(result, 0) >= 0`.
 
 To finish, a `while` loop or a recursive function needs a measure: integers that never go below zero and get smaller each time. Often it is found without help: a parameter, the length of a list, the gap between two numbers, or a part of an enum or record passed on in place of the whole. When it is not, write it after the contracts or invariants. Functions that call each other all need one:
 

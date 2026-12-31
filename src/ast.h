@@ -281,6 +281,8 @@ struct Program {
 
 Diag *diag(Module *m, Severity sev, const char *code, int start, int end, const char *fmt, ...)
     PRINTF_LIKE(6, 7);
+/* What to use instead of a method that other languages have. */
+const char *method_hint(const char *name);
 void diag_fix(Diag *d, FixKind kind, int start, int end, const char *text, const char *title);
 void line_col(const char *src, int len, int off, int *line, int *col);
 void diags_json(Program *p, Buf *out);

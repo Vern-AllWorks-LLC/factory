@@ -19,6 +19,9 @@ The programs are not signed by Apple or Microsoft. On macOS, clear the download 
 
 ## New in 0.4.1
 
+- Clearer answers to habits from other languages, found by giving the language to models of six companies: `let mut`, texts in single quotes, branches without braces, `match` on texts or as a value, methods such as `is_err()`, `.value` of an `Option`, `forall` and `==>` in conditions, reserved words as names, and importing the standard library. `factory fix` repairs what has one clear meaning. The language guide has a table of them.
+- `factory prove` understands `option.or` and `result.or`, and says when a condition cannot be proved because it calls a function without `ensures`.
+- `factory check` no longer suggests functions that do not exist, such as `result.is_err`.
 - On systems that let everyone write to new files, other users could change the cache of tests and proofs, and the answers kept from cve.org. They can now only be written by their owner. A source file that is rewritten with `--write` keeps its permissions.
 
 ## New in 0.4.0
