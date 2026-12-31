@@ -28,39 +28,25 @@ fn content(xml: Text, name: Text) -> Text {
         Some(rest) => {
             let inside: Text = text.trim(option.or(before(rest, "</" ++ name ++ ">"), ""));
             match after(inside, "<![CDATA[") {
-                Some(raw) => {
-                    return one_line(option.or(before(raw, "]]>"), raw));
-                }
-                None => {
-                    return one_line(html.unescape(inside));
-                }
+                Some(raw) => { return one_line(option.or(before(raw, "]]>"), raw)); }
+                None => { return one_line(html.unescape(inside)); }
             }
         }
-        None => {
-            return "";
-        }
+        None => { return ""; }
     }
 }
 
 fn after(t: Text, mark: Text) -> Option<Text> {
     match text.index_of(t, mark) {
-        Some(at) => {
-            return Some(text.slice(t, at + text.length(mark), text.length(t)));
-        }
-        None => {
-            return None;
-        }
+        Some(at) => { return Some(text.slice(t, at + text.length(mark), text.length(t))); }
+        None => { return None; }
     }
 }
 
 fn before(t: Text, mark: Text) -> Option<Text> {
     match text.index_of(t, mark) {
-        Some(at) => {
-            return Some(text.slice(t, 0, at));
-        }
-        None => {
-            return None;
-        }
+        Some(at) => { return Some(text.slice(t, 0, at)); }
+        None => { return None; }
     }
 }
 
@@ -69,11 +55,8 @@ fn one_line(t: Text) -> Text {
     var out: List<Text> = [];
     for c in text.chars(t) {
         let code: Int = text.code(c);
-        if code < 32 || (code >= 127 && code < 160) {
-            set out = list.push(out, " ");
-        } else {
-            set out = list.push(out, c);
-        }
+        if code < 32 || (code >= 127 && code < 160) { set out = list.push(out, " "); }
+        else { set out = list.push(out, c); }
     }
     return text.trim(text.join(out, ""));
 }

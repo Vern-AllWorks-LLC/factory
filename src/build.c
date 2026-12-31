@@ -432,6 +432,14 @@ static void gen_for(Gen *g, Stmt *s) {
         line(g, "for (int64_t i%d = %s;; i%d++) {", id, from, id);
         line(g, "if (i%d >= n%d) {", id, id);
         value = S("i%d", id);
+    } else if (which == B_TEXT_CHARS) {
+        list = hidden(g);
+        const char *t = gen(g, s->e->args[0]);
+        line(g, "%s = %s;", list, t);
+        line(g, "size_t at%d = 0;", id);
+        line(g, "for (int64_t i%d = 0;; i%d++) {", id, id);
+        line(g, "if (i%d >= %s.u.o->chars) {", id, list);
+        value = S("native_letter(in, %s, &at%d)", list, id);
     } else {
         list = hidden(g);
         const char *xs = gen(g, s->e);
@@ -518,13 +526,17 @@ static void gen_stmt(Gen *g, Stmt *s) {
     line(g, "N_STEP(in, 1);");
     switch (s->kind) {
     case S_LET: case S_VAR: {
+        if (!s->e) {
+            gen_block(g, &s->body);
+            break;
+        }
         const char *v = gen_rhs(g, s->e);
         set_local(g, s->slot, v, s->te->type);
         break;
     }
     case S_SET: {
         const char *v = gen_rhs(g, s->e);
-        set_local(g, s->slot, v, g->slots[s->slot]);
+        set_local(g, s->slot, v, s->slot < 0 ? s->e->type : g->slots[s->slot]);
         break;
     }
     case S_EXPR: {

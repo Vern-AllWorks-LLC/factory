@@ -4,9 +4,7 @@ fn sort(xs: List<Int>) -> List<Int>
     ensures is_permutation(xs, result)
 {
     var done: List<Int> = [];
-    for x in xs {
-        set done = insert(done, x);
-    }
+    for x in xs { set done = insert(done, x); }
     return done;
 }
 
@@ -24,17 +22,13 @@ fn insert(sorted: List<Int>, x: Int) -> List<Int>
         }
         set out = list.push(out, y);
     }
-    if !placed {
-        set out = list.push(out, x);
-    }
+    if !placed { set out = list.push(out, x); }
     return out;
 }
 
 fn is_sorted(xs: List<Int>) -> Bool {
     for i in int.range(1, list.length(xs)) {
-        if list.at(xs, i - 1) > list.at(xs, i) {
-            return false;
-        }
+        if list.at(xs, i - 1) > list.at(xs, i) { return false; }
     }
     return true;
 }
@@ -45,9 +39,7 @@ fn is_permutation(a: List<Int>, b: List<Int>) -> Bool {
 
 fn counts(xs: List<Int>) -> Map<Int, Int> {
     var seen: Map<Int, Int> = map.empty();
-    for x in xs {
-        set seen = map.set(seen, x, option.or(map.get(seen, x), 0) + 1);
-    }
+    for x in xs { set seen = map.set(seen, x, option.or(map.get(seen, x), 0) + 1); }
     return seen;
 }
 

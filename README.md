@@ -19,9 +19,7 @@ fn biggest(xs: List<Int>) -> Int
     ensures list.contains(xs, result)
 {
     var best: Int = 0;
-    for x in xs {
-        set best = int.max(best, x);
-    }
+    for x in xs { set best = int.max(best, x); }
     return best;
 }
 ```

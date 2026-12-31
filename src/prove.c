@@ -1439,6 +1439,10 @@ static void run_match(Prover *p, State s, Stmt *x, Outcomes *out) {
 static void run_stmt(Prover *p, State s, Stmt *x, Outcomes *out) {
     switch (x->kind) {
     case S_LET: case S_VAR: case S_SET: {
+        if (!x->e) {
+            run_block(p, s, &x->body, out);
+            return;
+        }
         Sym *v = run_rhs(p, &s, x->e, out);
         if (!v) return;
         if (x->slot >= 0) s.env[x->slot] = v;

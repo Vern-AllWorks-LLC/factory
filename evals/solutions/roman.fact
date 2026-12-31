@@ -42,11 +42,7 @@ fn from_roman(t: Text) -> Option<Int> {
             set sum = sum + s.value;
         }
     }
-    if rest != "" || sum < 1 || sum > 3999 {
-        return None;
-    }
-    if to_roman(sum) != t {
-        return None;
-    }
+    if rest != "" || sum < 1 || sum > 3999 { return None; }
+    if to_roman(sum) != t { return None; }
     return Some(sum);
 }

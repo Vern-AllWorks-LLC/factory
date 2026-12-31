@@ -1,16 +1,12 @@
 fn down(n: Int, step: Int) -> Int
     decreases n
 {
-    if n == 0 {
-        return 0;
-    }
+    if n == 0 { return 0; }
     return down(n - step, step);
 }
 
 fn main(args: List<Text>) -> Int {
-    if list.length(args) == 0 {
-        return down(4, 2) + down(3, 0);
-    }
+    if list.length(args) == 0 { return down(4, 2) + down(3, 0); }
     var n: Int = 3;
     while n != 0
         decreases n

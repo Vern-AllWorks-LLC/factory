@@ -19,12 +19,8 @@ fn main(args: List<Text>, console: Console) -> Int {
 fn bottles(n: Int) -> Text
     requires n >= 0
 {
-    if n == 0 {
-        return "no more bottles of beer";
-    }
-    if n == 1 {
-        return "1 bottle of beer";
-    }
+    if n == 0 { return "no more bottles of beer"; }
+    if n == 1 { return "1 bottle of beer"; }
     return int.to_text(n) ++ " bottles of beer";
 }
 
@@ -32,9 +28,7 @@ fn verse(n: Int) -> Text
     requires n > 0
 {
     var it: Text = "one";
-    if n == 1 {
-        set it = "it";
-    }
+    if n == 1 { set it = "it"; }
     return text.join(
         [
             bottles(n) ++ " on the wall, " ++ bottles(n) ++ ".",

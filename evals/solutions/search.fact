@@ -9,14 +9,8 @@ fn position(xs: List<Int>, wanted: Int) -> Option<Int>
     {
         let mid: Int = low + (high - low) / 2;
         let x: Int = list.at(xs, mid);
-        if x == wanted {
-            return Some(mid);
-        }
-        if x < wanted {
-            set low = mid + 1;
-        } else {
-            set high = mid;
-        }
+        if x == wanted { return Some(mid); }
+        if x < wanted { set low = mid + 1; } else { set high = mid; }
     }
     return None;
 }

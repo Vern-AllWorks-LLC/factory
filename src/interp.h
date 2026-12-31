@@ -102,6 +102,7 @@ typedef struct {
     /* Without a seed, numbers come from the system, which cannot be predicted. */
     uint64_t pool[32];
     int pool_left;
+    Obj *letters[128]; /* texts of one ASCII character, which are made once */
 } Interp;
 
 #define DEFAULT_MAX_STEPS 1000000000u

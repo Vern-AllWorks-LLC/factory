@@ -15,16 +15,12 @@ fn main(args: List<Text>, console: Console, net: Net) -> Int {
             HttpEvent.Data(data) => {
                 console.print(console, option.or(bytes.to_text(data), "?"));
                 set chunks = chunks + 1;
-                if list.length(args) > 1 && chunks == 2 {
-                    return 7;
-                }
+                if list.length(args) > 1 && chunks == 2 { return 7; }
             }
             HttpEvent.Finished => {
                 console.print(console, "finished after " ++ int.to_text(chunks));
             }
-            HttpEvent.Failed(problem) => {
-                console.print(console, "failed: " ++ problem);
-            }
+            HttpEvent.Failed(problem) => { console.print(console, "failed: " ++ problem); }
         }
     }
     console.print(console, int.to_text(list.length(net.stream(net, request))));

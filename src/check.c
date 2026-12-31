@@ -336,6 +336,8 @@ typedef struct {
     Module *m;
     Decl *d;
     VEC(Local) locals;
+    Type *given; /* what the branches of `let x: T = match ...` give, and where it goes */
+    int given_slot;
     int nslots;
     int loops;
     bool saw_break;
@@ -562,7 +564,7 @@ static Local *find_local(Checker *c, const char *name) {
 }
 
 /* Returns the slot, or -1 for `_`. */
-static int add_local(Checker *c, const char *name, Type *t, int start, int end) {
+static int add_local_at(Checker *c, const char *name, Type *t, int start, int end, int slot) {
     if (strcmp(name, "_") == 0) return -1;
     bool alias = false;
     for (int i = 0; i < c->m->imports.n; i++) alias |= c->m->imports.v[i].alias == name;
@@ -570,9 +572,15 @@ static int add_local(Checker *c, const char *name, Type *t, int start, int end) 
     if (find_local(c, name) || alias || (k && k->kind == D_CONST))
         diag(c->m, SEV_ERROR, "DUPLICATE_NAME", start, end,
              "`%s` is already in scope; shadowing is not allowed", name);
-    Local l = {.name = name, .type = t, .slot = c->nslots, .start = start, .end = end};
+    Local l = {.name = name, .type = t, .slot = slot, .start = start, .end = end};
     vec_push(c->locals, l);
-    return c->nslots++;
+    return slot;
+}
+
+static int add_local(Checker *c, const char *name, Type *t, int start, int end) {
+    int slot = add_local_at(c, name, t, start, end, c->nslots);
+    if (slot >= 0) c->nslots++;
+    return slot;
 }
 
 static void pop_locals(Checker *c, int to) {
@@ -1471,6 +1479,13 @@ static bool check_arm(Checker *c, Arm *a, Type *t) {
     return falls;
 }
 
+/* A branch of a `match` or `if` that gives a value does so, or leaves. */
+static void needs_value(Block *b) {
+    Stmt *last = b->n ? b->v[b->n - 1] : NULL;
+    if (last && last->as_value) return;
+    b->must_leave = true;
+}
+
 static bool check_match(Checker *c, Stmt *s) {
     Type *t = check_expr(c, s->e, NULL);
     bool matchable = t->kind == TY_OPTION || t->kind == TY_RESULT ||
@@ -1481,6 +1496,8 @@ static bool check_match(Checker *c, Stmt *s) {
                  "`match` works on Option, Result and enums, not %s; use `if`", type_name(t));
         return true;
     }
+    if (s->as_value)
+        for (int i = 0; i < s->arms.n; i++) needs_value(&s->arms.v[i]->body);
     int n = t->kind == TY_NAMED ? t->decl->variants.n : 2;
     bool *seen = arena((size_t)n + 1), falls = false, bad = false;
     for (int i = 0; i < s->arms.n; i++) {
@@ -1499,12 +1516,15 @@ static bool check_match(Checker *c, Stmt *s) {
     for (int i = 0; i < n; i++)
         if (!seen[i]) {
             buf_printf(&missing, "%s%s", missing.len ? ", " : "", arm_text(t, i));
-            buf_printf(&text, "%s => { hole \"handle this case\"; }\n", arm_text(t, i));
+            buf_printf(&text, s->as_value ? "%s => hole \"handle this case\",\n" : "%s => { hole \"handle this case\"; }\n", arm_text(t, i));
         }
     if (missing.len && !bad) {
+        int last = s->end - 2; /* a value before needs a comma after it */
+        while (last > s->start && strchr(" \n\t\r", c->m->src[last])) last--;
+        bool comma = s->as_value && s->arms.n && c->m->src[last] != ',' && c->m->src[last] != '}';
         Diag *d = diag(c->m, SEV_ERROR, "NOT_EXHAUSTIVE", s->start, s->e->end, "`match` is missing: %s",
                        buf_str(&missing));
-        diag_fix(d, FIX_SUGGESTION, s->end - 1, s->end - 1, arena_strn(buf_str(&text), text.len),
+        diag_fix(d, FIX_SUGGESTION, s->end - 1, s->end - 1, arena_printf("%s%s", comma ? ", " : "", buf_str(&text)),
                  "add the missing arms as holes");
     }
     buf_free(&missing);
@@ -1556,7 +1576,27 @@ static bool check_stmt(Checker *c, Stmt *s) {
         Type *t;
         if (s->te) {
             t = resolve_type(c, s->te, s->kind == S_LET);
+            if (s->body.n) {
+                /* The branches set it, but cannot see it. */
+                Type *outer = c->given;
+                int outer_slot = c->given_slot, slot = strcmp(s->name, "_") == 0 ? -1 : c->nslots++;
+                c->given = t;
+                c->given_slot = slot;
+                bool falls = check_block(c, &s->body);
+                c->given = outer;
+                c->given_slot = outer_slot;
+                s->slot = add_local_at(c, s->name, t, s->name_start, s->name_end, slot);
+                if (slot >= 0) {
+                    c->locals.v[c->locals.n - 1].mutable = s->kind == S_VAR;
+                    c->locals.v[c->locals.n - 1].stmt_start = s->start;
+                }
+                return falls;
+            }
             check_expr(c, s->e, t);
+        } else if (s->body.n) {
+            t = T_ERR_;
+            diag(c->m, SEV_ERROR, "MISSING_TYPE", s->name_start, s->name_end, "`%s` needs a type: `%s %s: Type = ...`", s->name,
+                 s->kind == S_LET ? "let" : "var", s->name);
         } else {
             t = needs_context(c, s->e) ? T_ERR_ : check_expr(c, s->e, NULL);
             Diag *d = diag(c->m, SEV_ERROR, "MISSING_TYPE", s->name_start, s->name_end,
@@ -1575,6 +1615,11 @@ static bool check_stmt(Checker *c, Stmt *s) {
         return true;
     }
     case S_SET: {
+        if (s->as_value && c->given) {
+            check_expr(c, s->e, c->given);
+            s->slot = c->given_slot;
+            return true;
+        }
         Local *l = find_local(c, s->name);
         Type *want = NULL;
         if (!l) {
@@ -1601,6 +1646,10 @@ static bool check_stmt(Checker *c, Stmt *s) {
     }
     case S_IF: {
         check_expr(c, s->e, T_BOOL_);
+        if (s->as_value) {
+            needs_value(&s->body);
+            needs_value(&s->els);
+        }
         bool a = check_block(c, &s->body);
         bool b = s->has_else ? check_block(c, &s->els) : true;
         return a || b;
@@ -1686,6 +1735,8 @@ static bool check_block(Checker *c, Block *b) {
         }
         falls = check_stmt(c, b->v[i]) && falls;
     }
+    if (b->must_leave && falls)
+        diag(c->m, SEV_ERROR, "MISSING_RETURN", b->start, b->end, "this branch gives no value, so it has to leave with `return`, `break` or `continue`");
     pop_locals(c, mark);
     return falls;
 }

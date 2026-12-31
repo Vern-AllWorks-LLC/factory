@@ -9,9 +9,7 @@ fn name(n: Int) -> Text {
 fn sum_squares(xs: List<Int>) -> Int {
     let squares: List<Int> = parallel square(x) for x in xs;
     var sum: Int = 0;
-    for s in squares {
-        set sum = sum + s;
-    }
+    for s in squares { set sum = sum + s; }
     return sum;
 }
 
@@ -28,9 +26,7 @@ test "tasks of different types" {
 test "results keep the order of the list" {
     let xs: List<Int> = int.range(0, 300);
     let ys: List<Int> = parallel square(x) for x in xs;
-    for x in xs {
-        expect list.at(ys, x) == x * x;
-    }
+    for x in xs { expect list.at(ys, x) == x * x; }
     let empty: List<Int> = [];
     let none: List<Int> = parallel square(x) for x in empty;
     expect none == [];

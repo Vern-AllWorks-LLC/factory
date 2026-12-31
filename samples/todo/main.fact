@@ -10,9 +10,7 @@ const store: Text = "todo.json";
 fn main(args: List<Text>, console: Console, files: FileRead, out: FileWrite) -> Int {
     match act(files, out, args) {
         Ok(lines) => {
-            for line in lines {
-                console.print(console, line);
-            }
+            for line in lines { console.print(console, line); }
             return 0;
         }
         Err(problem) => {
@@ -25,9 +23,7 @@ fn main(args: List<Text>, console: Console, files: FileRead, out: FileWrite) -> 
 fn act(files: FileRead, out: FileWrite, args: List<Text>) -> Result<List<Text>, Text> {
     let tasks: List<Task> = try load(files);
     let command: Text = option.or(list.get(args, 0), "list");
-    if command == "list" {
-        return Ok(show(tasks));
-    }
+    if command == "list" { return Ok(show(tasks)); }
     var changed: List<Task> = tasks;
     if command == "add" {
         set changed = try add(tasks, text.join(list.slice(args, 1, list.length(args)), " "));
@@ -42,25 +38,19 @@ fn act(files: FileRead, out: FileWrite, args: List<Text>) -> Result<List<Text>, 
 
 fn load(files: FileRead) -> Result<List<Task>, Text> {
     let names: List<Text> = try file.list(files, ".");
-    if !list.contains(names, store) {
-        return Ok([]);
-    }
+    if !list.contains(names, store) { return Ok([]); }
     let saved: Text = try file.read(files, store);
     return json.decode(saved);
 }
 
 fn add(tasks: List<Task>, title: Text) -> Result<List<Task>, Text> {
-    if text.trim(title) == "" {
-        return Err("say what is to be done");
-    }
+    if text.trim(title) == "" { return Err("say what is to be done"); }
     return Ok(list.push(tasks, Task(title: text.trim(title), done: false)));
 }
 
 fn finish(tasks: List<Task>, number: Text) -> Result<List<Task>, Text> {
     let at: Int = option.or(int.parse(number), 0);
-    if at < 1 || at > list.length(tasks) {
-        return Err("no task has the number " ++ number);
-    }
+    if at < 1 || at > list.length(tasks) { return Err("no task has the number " ++ number); }
     let task: Task = list.at(tasks, at - 1);
     return Ok(list.set(tasks, at - 1, Task(title: task.title, done: true)));
 }
@@ -70,9 +60,7 @@ fn show(tasks: List<Task>) -> List<Text> {
     for i in int.range(0, list.length(tasks)) {
         let task: Task = list.at(tasks, i);
         var mark: Text = " ";
-        if task.done {
-            set mark = "x";
-        }
+        if task.done { set mark = "x"; }
         set lines = list.push(
             lines,
             "[" ++ mark ++ "] " ++ int.to_text(i + 1) ++ ". " ++ task.title,

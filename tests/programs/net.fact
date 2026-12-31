@@ -10,12 +10,16 @@ fn main(args: List<Text>, console: Console, net: Net) -> Int {
     );
     match net.request(net, request) {
         Ok(reply) => {
-            console.print(console, int.to_text(reply.status) ++ " " ++ option.or(bytes.to_text(reply.body), bytes.to_base64(reply.body)));
+            console.print(
+                console,
+                int.to_text(reply.status) ++ " " ++ option.or(
+                    bytes.to_text(reply.body),
+                    bytes.to_base64(reply.body),
+                ),
+            );
             console.print(console, option.or(map.get(reply.headers, "x-many"), "-"));
         }
-        Err(problem) => {
-            console.print(console, "failed: " ++ problem);
-        }
+        Err(problem) => { console.print(console, "failed: " ++ problem); }
     }
     return 0;
 }

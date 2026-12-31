@@ -34,12 +34,8 @@ fn size<T>(tree: Tree<T>) -> Int
     ensures result >= 0
 {
     match tree {
-        Tree.Leaf => {
-            return 0;
-        }
-        Tree.Node(left, _, right) => {
-            return size(left) + 1 + size(right);
-        }
+        Tree.Leaf => { return 0; }
+        Tree.Node(left, _, right) => { return size(left) + 1 + size(right); }
     }
 }
 
@@ -62,12 +58,8 @@ fn repeat<T>(item: T, times: Int) -> List<T>
 
 fn unwrap<T, E>(r: Result<T, E>, fallback: T) -> T {
     match r {
-        Ok(value) => {
-            return value;
-        }
-        Err(_) => {
-            return fallback;
-        }
+        Ok(value) => { return value; }
+        Err(_) => { return fallback; }
     }
 }
 

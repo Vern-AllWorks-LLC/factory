@@ -44,7 +44,7 @@ if [ "$PART" = language ]; then
 # --- the standard library, and every example
 run 0 stdlib-strict "$F" check --strict "$HERE/stdlib.fact"
 run 0 stdlib "$F" test "$HERE/stdlib.fact"
-for n in generics parallel proofs endings bytes; do
+for n in generics parallel proofs endings bytes values; do
     run 0 "$n-strict" "$F" check --strict "$HERE/$n.fact"
     run 0 "$n" "$F" test "$HERE/$n.fact"
 done
@@ -132,10 +132,10 @@ for d in doc*.fact; do run 0 "$d" "$F" check --strict "$d"; done
 # --- habits from other languages: each gets an answer that says what to write
 habit() { printf '%s\n' "$2" > habit.fact; out=$("$F" check habit.fact 2>&1); has "habit $1" "$3"; }
 habit let-mut 'fn f() -> Int { let mut x: Int = 1; set x = 2; return x; }' 'declared with `var`'
-habit arm-value 'fn f(r: Option<Int>) -> Bool { match r { Some(_) => true, None => false, } }' 'a branch is a block'
+habit arm-value 'fn f(r: Option<Int>) -> Bool { match r { Some(_) => true, None => false, } }' 'is written `return match'
 habit arm-return 'fn f(r: Option<Int>) -> Bool { match r { Some(_) => return true, None => return false, } }' 'a branch is a block'
 habit match-text 'fn f(c: Text) -> Int { match c { "a" => { return 1; } } return 0; }' 'compare other values with `if'
-habit match-value 'fn f(r: Option<Int>) -> Int { let x: Int = match r { Some(n) => n, None => 0 }; return x; }' 'declare a `var` before it'
+habit match-value 'fn f(r: Option<Int>) -> Int { return 1 + match r { Some(n) => n, None => 0 }; }' 'gives a value only right after'
 habit method 'fn g() -> Result<Int, Text> { return Ok(1); } fn f() -> Bool { return g().is_err(); }' 'take the value apart with `match`'
 habit method-local 'fn f(r: Result<Int, Text>) -> Bool { return r.is_err(); }' 'take the value apart with `match`'
 hasnt habit-method-local 'result.is_err'
@@ -153,9 +153,19 @@ run 0 habit-import-fix "$F" fix std.fact --write
 run 0 habit-import-fixed "$F" check --strict std.fact
 echo 'fn one() -> Int { return 1; }' > list.fact
 habit import-own 'import list from "list.fact"; fn f() -> Int { return list.one(); }' 'choose another alias'
+printf 'fn f(o: Option<Int>) -> Int {\n    match o { Some(n) => n, None => 0 }\n}\nfn g(o: Option<Int>) -> Bool { match o { Some(_) => return true, None => return false, } }\ntest "a" { expect f(Some(2)) == 2; expect g(None) == false; }\n' > value.fact
+run 0 habit-value-fix "$F" fix value.fact --write
+run 0 habit-value-check "$F" check --strict value.fact
+run 0 habit-value-test "$F" test value.fact
+habit value-else 'fn a(n: Int) -> Int { let x: Int = if n > 0 { 1 }; return x; }' 'needs an `else`'
+habit value-block 'fn b(n: Int) -> Int { let x: Int = if n > 0 { 1 } else { let y: Int = n; expect y > 0; }; return x; }' 'has to leave with `return`'
+habit value-self 'fn c(n: Int) -> Int { let x: Int = if n > 0 { x } else { 2 }; return x; }' 'no name `x`'
+habit value-type 'fn d(n: Int) -> Int { let x: Int = if n > 0 { "a" } else { 2 }; return x; }' 'expected Int, found Text'
+habit value-nested 'fn j(o: Option<Int>) -> Int { return match o { Some(n) => match o { Some(m) => m, None => n }, None => 0 }; }' 'too much for one statement'
+habit value-missing 'fn f(o: Option<Int>) -> Int { return match o { Some(n) => n }; }' '`match` is missing: None'
 habit match-condition 'fn f(o: Option<Int>) -> Option<Int> ensures match result { Some(n) => n > 0, None => true } { return o; }
-fn g(o: Option<Int>) -> Int { let x: Int = match o { }; return x; }' 'option.or(result, 0)'
-has habit-match-after 'declare a `var` before it'
+fn g(o: Option<Int>) -> Int { return 1 + match o { }; }' 'option.or(result, 0)'
+has habit-match-after 'gives a value only right after'
 cp "$HERE/programs/promise.fact" promise.fact
 run 1 prove-or "$F" prove promise.fact
 [ "$(printf '%s\n' "$out" | awk '/^(proved|unknown) /{print $1, $2}' | sort | tr '\n' ' ')" = 'proved inside proved kept proved nested proved within unknown helped unknown wrong unknown wrong_result ' ] && good || bad "prove-or: other answers" "$out"

@@ -101,6 +101,7 @@ typedef struct {
     Stmt **v;
     int n, cap;
     int start, end;
+    bool must_leave; /* a branch without a value, where one is wanted */
     Comments tail;
 } Block;
 
@@ -147,6 +148,12 @@ struct Stmt {
     Block body, els;
     bool has_else;
     int number;
+    /* `return match x { A => 1, B => 2 };` is kept as the statement that it
+     * stands for, `match x { A => { return 1; } B => { return 2; } }`, where this
+     * marks the `match` or `if` and the statements that were not written. With
+     * `let` and `var`, that statement is the body of the declaration, which has
+     * no expression of its own. */
+    bool as_value;
     VEC(Arm *) arms;
     Contracts invariants; /* of a loop */
     Measure measure;      /* of a while loop */

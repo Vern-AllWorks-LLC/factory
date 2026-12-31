@@ -1,5 +1,4 @@
 // Nothing in this file may ever be reported as proved.
-
 fn next(n: Int) -> Int {
     return n + 1;
 }
@@ -7,9 +6,7 @@ fn next(n: Int) -> Int {
 fn never_five(n: Int) -> Int
     ensures result != 5
 {
-    if n == 5 {
-        return n;
-    }
+    if n == 5 { return n; }
     return 0;
 }
 
@@ -44,12 +41,8 @@ fn unwraps(o: Option<Int>) -> Int
     ensures result > 0
 {
     match o {
-        Some(n) => {
-            return n;
-        }
-        None => {
-            return 1;
-        }
+        Some(n) => { return n; }
+        None => { return 1; }
     }
 }
 
@@ -104,9 +97,7 @@ fn circles(n: Int) -> Int {
 fn counts_up(n: Int) -> Int
     requires n >= 0 && n < 100
 {
-    if n == 50 {
-        return n;
-    }
+    if n == 50 { return n; }
     return counts_up((n + 1) % 100);
 }
 
@@ -121,11 +112,7 @@ fn pong(n: Int) -> Int {
 fn collatz(n: Int) -> Int {
     var x: Int = n;
     while x > 1 {
-        if x % 2 == 0 {
-            set x = x / 2;
-        } else {
-            set x = int.min(3 * int.min(x, 1000) + 1, 5000);
-        }
+        if x % 2 == 0 { set x = x / 2; } else { set x = int.min(3 * int.min(x, 1000) + 1, 5000); }
     }
     return x;
 }

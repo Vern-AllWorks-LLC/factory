@@ -25,12 +25,8 @@ const retries: Int = 3;
 
 fn label(state: State) -> Text {
     match state {
-        State.Idle => {
-            return "idle";
-        }
-        State.Busy(since, _) => {
-            return "busy since " ++ int.to_text(since);
-        }
+        State.Idle => { return "idle"; }
+        State.Busy(since, _) => { return "busy since " ++ int.to_text(since); }
     }
 }
 
@@ -130,9 +126,7 @@ fn load(files: FileRead, name: Text) -> Result<Text, Text> {
 fn total_length(files: FileRead, names: List<Text>) -> Int {
     let texts: List<Result<Text, Text>> = parallel load(files, name) for name in names;
     var total: Int = 0;
-    for t in texts {
-        set total = total + text.length(result.or(t, ""));
-    }
+    for t in texts { set total = total + text.length(result.or(t, "")); }
     return total;
 }
 ```
@@ -246,9 +240,7 @@ fn ask(net: Net, question: Text) -> Result<Text, Text> {
         timeout_ms: 5000,
     );
     let reply: HttpResponse = try net.request(net, request);
-    if reply.status != 200 {
-        return Err("status " ++ int.to_text(reply.status));
-    }
+    if reply.status != 200 { return Err("status " ++ int.to_text(reply.status)); }
     return Ok(option.or(bytes.to_text(reply.body), "not text"));
 }
 ```
@@ -267,16 +259,10 @@ fn follow(net: Net, console: Console, request: HttpRequest) -> Int {
             }
             HttpEvent.Data(data) => {
                 set size = size + bytes.length(data);
-                if size > 1000000 {
-                    break;
-                }
+                if size > 1000000 { break; }
             }
-            HttpEvent.Finished => {
-                console.print(console, "done");
-            }
-            HttpEvent.Failed(problem) => {
-                console.error(console, problem);
-            }
+            HttpEvent.Finished => { console.print(console, "done"); }
+            HttpEvent.Failed(problem) => { console.error(console, problem); }
         }
     }
     return size;
@@ -345,9 +331,7 @@ fn is_even(n: Int) -> Bool
     requires n >= 0
     decreases n
 {
-    if n == 0 {
-        return true;
-    }
+    if n == 0 { return true; }
     return is_odd(n - 1);
 }
 
@@ -355,9 +339,7 @@ fn is_odd(n: Int) -> Bool
     requires n >= 0
     decreases n
 {
-    if n == 0 {
-        return false;
-    }
+    if n == 0 { return false; }
     return is_even(n - 1);
 }
 ```

@@ -11,18 +11,14 @@ fn main(args: List<Text>, console: Console, files: FileRead) -> Int {
     var status: Int = 0;
     for page in pages {
         match page {
-            Ok(content) => {
-                set counts = tally(counts, words(content));
-            }
+            Ok(content) => { set counts = tally(counts, words(content)); }
             Err(problem) => {
                 console.error(console, problem);
                 set status = 1;
             }
         }
     }
-    for c in top(counts, 10) {
-        console.print(console, int.to_text(c.times) ++ " " ++ c.word);
-    }
+    for c in top(counts, 10) { console.print(console, int.to_text(c.times) ++ " " ++ c.word); }
     return status;
 }
 
@@ -47,9 +43,7 @@ fn words(content: Text) -> List<Text> {
 
 fn tally(counts: Map<Text, Int>, found: List<Text>) -> Map<Text, Int> {
     var out: Map<Text, Int> = counts;
-    for word in found {
-        set out = map.set(out, word, option.or(map.get(out, word), 0) + 1);
-    }
+    for word in found { set out = map.set(out, word, option.or(map.get(out, word), 0) + 1); }
     return out;
 }
 

@@ -1,1 +1,4 @@
-fn main(files: FileRead, console: Console) -> Int { console.print(console, result.or(file.read(files, "none"), "x")); return 0; }
+fn main(files: FileRead, console: Console) -> Int {
+    console.print(console, result.or(file.read(files, "none"), "x"));
+    return 0;
+}

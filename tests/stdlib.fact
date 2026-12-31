@@ -18,9 +18,7 @@ const names: List<Text> = ["b", "a"];
 
 fn grow(tree: Tree, value: Int) -> Tree {
     match tree {
-        Tree.Leaf => {
-            return Tree.Node(left: Tree.Leaf, value: value, right: Tree.Leaf);
-        }
+        Tree.Leaf => { return Tree.Node(left: Tree.Leaf, value: value, right: Tree.Leaf); }
         Tree.Node(left, here, right) => {
             if value < here {
                 return Tree.Node(left: grow(left, value), value: here, right: right);
@@ -32,9 +30,7 @@ fn grow(tree: Tree, value: Int) -> Tree {
 
 fn flatten(tree: Tree) -> List<Int> {
     match tree {
-        Tree.Leaf => {
-            return [];
-        }
+        Tree.Leaf => { return []; }
         Tree.Node(left, value, right) => {
             return list.concat(list.push(flatten(left), value), flatten(right));
         }
@@ -48,9 +44,7 @@ fn parse_pair(t: Text) -> Result<Pair, Text> {
 
 fn first_over(xs: List<Int>, bound: Int) -> Option<Int> {
     for x in xs {
-        if x <= bound {
-            continue;
-        }
+        if x <= bound { continue; }
         return Some(x);
     }
     return None;
@@ -62,13 +56,9 @@ fn collatz(from: Int) -> Int
     var n: Int = from;
     var steps: Int = 0;
     while true {
-        if n == 1 {
-            break;
-        } else if n % 2 == 0 {
-            set n = n / 2;
-        } else {
-            set n = 3 * n + 1;
-        }
+        if n == 1 { break; }
+        else if n % 2 == 0 { set n = n / 2; }
+        else { set n = 3 * n + 1; }
         set steps = steps + 1;
     }
     return steps;
@@ -181,9 +171,7 @@ test "changing a variable leaves other holders alone" {
     var xs: List<Int> = [1];
     let before: List<Int> = xs;
     set xs = list.push(xs, 2);
-    for x in xs {
-        set xs = list.push(xs, x * 10);
-    }
+    for x in xs { set xs = list.push(xs, x * 10); }
     expect before == [1];
     expect xs == [1, 2, 10, 20];
     var t: Text = "a";
@@ -279,9 +267,7 @@ test "json is strict" {
 
 test "enums and recursion" {
     var tree: Tree = Tree.Leaf;
-    for x in [5, 2, 8, 1] {
-        set tree = grow(tree, x);
-    }
+    for x in [5, 2, 8, 1] { set tree = grow(tree, x); }
     expect flatten(tree) == [1, 2, 5, 8];
     expect collatz(27) == 111;
     expect limit == 100;

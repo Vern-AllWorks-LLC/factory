@@ -15,13 +15,9 @@ record Day {
 }
 
 fn is_zip(place: Text) -> Bool {
-    if text.length(place) != 5 {
-        return false;
-    }
+    if text.length(place) != 5 { return false; }
     for c in text.chars(place) {
-        if !text.contains("0123456789", c) {
-            return false;
-        }
+        if !text.contains("0123456789", c) { return false; }
     }
     return true;
 }
@@ -32,9 +28,7 @@ fn search_url(place: Text) -> Text {
     var url: Text = "https://geocoding-api.open-meteo.com/v1/search?count=20&language=en&format=json&name=" ++ url.encode(
         name,
     );
-    if is_zip(place) {
-        set url = url ++ "&countryCode=US";
-    }
+    if is_zip(place) { set url = url ++ "&countryCode=US"; }
     return url;
 }
 
@@ -78,9 +72,7 @@ fn read_place(answer: Text, wanted: Text) -> Result<Place, Text> {
         let right_region: Bool = region == "" || text.lower(place.region) == region || text.lower(
             country_name,
         ) == region;
-        if right_zip && right_region {
-            return Ok(place);
-        }
+        if right_zip && right_region { return Ok(place); }
     }
     return Err(none);
 }
@@ -146,37 +138,25 @@ fn read_days(answer: Text) -> Result<List<Day>, Text> {
 
 // The weather codes of the World Meteorological Organization, in groups.
 fn sky(code: Int) -> Text {
-    if code == 0 {
-        return "clear";
-    } else if code >= 1 && code <= 3 {
-        return "cloudy";
-    } else if code == 45 || code == 48 {
-        return "fog";
-    } else if code >= 51 && code <= 57 {
-        return "drizzle";
-    } else if (code >= 61 && code <= 67) || (code >= 80 && code <= 82) {
-        return "rain";
-    } else if (code >= 71 && code <= 77) || code == 85 || code == 86 {
-        return "snow";
-    } else if code >= 95 && code <= 99 {
-        return "thunderstorms";
-    }
+    if code == 0 { return "clear"; }
+    else if code >= 1 && code <= 3 { return "cloudy"; }
+    else if code == 45 || code == 48 { return "fog"; }
+    else if code >= 51 && code <= 57 { return "drizzle"; }
+    else if (code >= 61 && code <= 67) || (code >= 80 && code <= 82) { return "rain"; }
+    else if (code >= 71 && code <= 77) || code == 85 || code == 86 { return "snow"; }
+    else if code >= 95 && code <= 99 { return "thunderstorms"; }
     return "unknown";
 }
 
 fn title(place: Place) -> Text {
-    if place.region == "" || place.region == place.name {
-        return place.name;
-    }
+    if place.region == "" || place.region == place.name { return place.name; }
     return place.name ++ ", " ++ place.region;
 }
 
 fn line(day: Day) -> Text {
     var rain: Text = "";
     match day.rain {
-        Some(chance) => {
-            set rain = ", " ++ int.to_text(chance) ++ "% chance of rain or snow";
-        }
+        Some(chance) => { set rain = ", " ++ int.to_text(chance) ++ "% chance of rain or snow"; }
         None => {}
     }
     return day.date ++ "  " ++ float.format(day.low, 0) ++ " to " ++ float.format(day.high, 0) ++ " F, " ++ day.sky ++ rain;
@@ -207,9 +187,7 @@ test "days" {
         Ok(days) => {
             expect line(list.at(days, 0)) == "2030-01-01  0 to 41 F, snow, 80% chance of rain or snow";
         }
-        Err(_) => {
-            expect false;
-        }
+        Err(_) => { expect false; }
     }
     expect read_days("{}") == Err("no field \"daily\"");
 }

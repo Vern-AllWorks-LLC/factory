@@ -6,9 +6,7 @@ fn main(args: List<Text>, console: Console, files: FileRead, out: FileWrite) -> 
         return 2;
     }
     match convert(files, out, list.at(args, 0), list.at(args, 1)) {
-        Ok(_) => {
-            return 0;
-        }
+        Ok(_) => { return 0; }
         Err(problem) => {
             console.error(console, problem);
             return 1;
@@ -45,16 +43,12 @@ fn body(notes: Text) -> Text {
             set out = list.push(out, "<p>" ++ html.escape(line) ++ "</p>\n");
         }
     }
-    if in_list {
-        set out = list.push(out, list_tag(false));
-    }
+    if in_list { set out = list.push(out, list_tag(false)); }
     return text.join(out, "");
 }
 
 fn list_tag(open: Bool) -> Text {
-    if open {
-        return "<ul>\n";
-    }
+    if open { return "<ul>\n"; }
     return "</ul>\n";
 }
 
