@@ -127,6 +127,7 @@ A Factory program cannot load a library or start foreign code by itself. Only it
 ## Good to know
 
 - A program can be called from several threads at once.
+- Every change is tested with C, C++, Python and Java on Linux, macOS and Windows, with Go and Rust on Linux and macOS, with Perl on Linux, and with C and Swift in an iOS simulator. On Android the library is tested in an emulator from C; the Java classes of the AAR are the ones tested elsewhere.
 - The Python, Go and Perl interfaces turn values into JSON and back. The others pass JSON text, for use with any JSON library.
 - On Android and iOS there is no HTTP and no `process.run`. Offer a foreign function that uses the HTTP client of the app.
 - If memory runs out, the process ends, as with most C libraries. `max_memory` limits a call well before that.
