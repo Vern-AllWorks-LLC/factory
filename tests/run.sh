@@ -98,6 +98,24 @@ case $(uname -s) in MINGW* | MSYS*) root=C:/ ;; *) root=/ ;; esac # the shell of
 run 0 security-grant "$F" run stdout.fact --allow-read=$root
 has security-grant 'opens far more'
 
+# --- files stay out of reach of other users, also when the system would allow more
+case $(uname -s) in
+MINGW* | MSYS*) ;; # permissions come from the folder there
+*)
+    mode() { got=$(ls -ld "$2" | cut -c1-10); [ "$got" = "$3" ] && good || bad "mode of $1: $got, wanted $3"; }
+    printf 'fn f()->Int { return 1; }\ntest "f" { expect f() == 1; }\n' > mode.fact
+    cp mode.fact mode2.fact; chmod 640 mode.fact; chmod 755 mode2.fact
+    for f in mode mode2; do run 0 "$f" sh -c 'umask 0; "$1" fmt "$2" --write' sh "$F" $f.fact; done
+    mode rewritten mode.fact -rw-r-----
+    mode rewritten-program mode2.fact -rwxr-xr-x
+    run 0 mode-cache sh -c 'umask 0; "$1" test mode.fact --cache kept' sh "$F"
+    mode cache-folder kept drwxr-xr-x
+    for f in kept/*; do mode cache "$f" -rw-r--r--; done
+    run 0 mode-journal sh -c 'umask 0; "$1" run stdout.fact --allow-read=. --record mode.jsonl' sh "$F"
+    mode journal mode.jsonl -rw-------
+    ;;
+esac
+
 # --- calls from other languages
 run 0 call "$F" call "$HERE/embed/shop.fact" divide '{"a":7,"b":2}'
 has call '"result":3'

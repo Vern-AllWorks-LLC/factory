@@ -395,7 +395,7 @@ bool write_file_atomic(const char *path, const char *data, size_t n) {
     uint64_t r = 0;
     os_random(&r, sizeof r);
     char *tmp = arena_printf("%s.tmp-%016llx", path, (unsigned long long)r);
-    FILE *f = fopen(tmp, "wbx");
+    FILE *f = os_create_private(tmp); /* a file that is replaced passes on its permissions */
     if (!f) return false;
     bool ok = fwrite(data, 1, n, f) == n;
     ok = fclose(f) == 0 && ok;

@@ -357,7 +357,7 @@ bool os_replace(const char *from, const char *to) {
     return rename(from, to) == 0;
 }
 
-bool os_make_folder(const char *path) { return mkdir(path, 0777) == 0 || errno == EEXIST; }
+bool os_make_folder(const char *path) { return mkdir(path, 0755) == 0 || errno == EEXIST; }
 
 char *os_temporary_folder(void) {
     const char *base = getenv("TMPDIR");
@@ -376,7 +376,7 @@ bool os_inside_current(const char *path) {
 }
 
 bool os_append_line(const char *path, const char *line, size_t n) {
-    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0666);
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
     if (fd < 0) return false;
     bool ok = write(fd, line, n) == (ssize_t)n;
     return close(fd) == 0 && ok;

@@ -692,7 +692,7 @@ static void gen_program(Buf *out, Program *p, bool tests, int argc, char **argv)
 /* ---- the C compiler ---- */
 
 static bool put_file(const char *path, const char *s, size_t n) {
-    FILE *f = fopen(path, "wb");
+    FILE *f = os_create_private(path);
     if (!f) return false;
     bool ok = fwrite(s, 1, n, f) == n;
     return fclose(f) == 0 && ok;
