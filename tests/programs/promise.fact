@@ -1,0 +1,60 @@
+fn within(o: Option<Int>, n: Int) -> Bool {
+    match o {
+        Some(i) => {
+            return i >= 0 && i < n;
+        }
+        None => {
+            return true;
+        }
+    }
+}
+
+fn helped(n: Int) -> Option<Int>
+    requires n > 0
+    ensures within(result, n)
+{
+    return Some(0);
+}
+
+fn inside(xs: List<Int>, i: Int) -> Option<Int>
+    requires list.length(xs) > 0
+    ensures option.or(result, 0) >= 0 && option.or(result, 0) < list.length(xs)
+{
+    if i < 0 || i >= list.length(xs) {
+        return None;
+    }
+    return Some(i);
+}
+
+fn kept(xs: List<Int>, i: Int) -> Int
+    requires list.length(xs) > 0
+{
+    match inside(xs, i) {
+        Some(at) => {
+            return list.at(xs, at);
+        }
+        None => {
+            return 0;
+        }
+    }
+}
+
+fn nested(n: Int) -> Int
+    ensures result == n
+{
+    let r: Result<Int, Int> = Err(n);
+    let o: Option<Int> = None;
+    return result.or(r, option.or(o, n));
+}
+
+fn wrong(o: Option<Int>) -> Int
+    ensures result == 5
+{
+    return option.or(o, 5);
+}
+
+fn wrong_result(r: Result<Int, Int>) -> Int
+    ensures result == 1
+{
+    return result.or(r, 1);
+}

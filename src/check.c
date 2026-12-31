@@ -219,12 +219,21 @@ static void load_imports(Module *m) {
             if (m->imports.v[j].alias == im->alias)
                 diag(m, SEV_ERROR, "DUPLICATE_NAME", im->start, im->end, "`%s` is already imported",
                      im->alias);
-        for (int j = 0; j < B_COUNT; j++)
-            if (builtins[j].ns == im->alias) {
-                diag(m, SEV_ERROR, "DUPLICATE_NAME", im->start, im->end,
-                     "`%s` is a builtin namespace; choose another alias", im->alias);
-                break;
+        bool builtin = false;
+        for (int j = 0; j < B_COUNT; j++) builtin |= builtins[j].ns == im->alias;
+        if (builtin) {
+            Buf there = {0};
+            bool mine = safe_relative(im->path) && read_source(join_path(dir_of(m->path), im->path), &there);
+            buf_free(&there);
+            if (!mine) { /* import json from "std/json.fact"; */
+                Diag *d = diag(m, SEV_ERROR, "IMPORT_FAILED", im->start, im->end,
+                               "`%s` is part of the standard library, which is always there; remove this import", im->alias);
+                int end = im->end + (im->end < m->len && m->src[im->end] == '\n');
+                diag_fix(d, FIX_MACHINE, im->start, end, "", "remove it");
+                continue;
             }
+            diag(m, SEV_ERROR, "DUPLICATE_NAME", im->start, im->end, "`%s` is a builtin namespace; choose another alias", im->alias);
+        }
         if (!safe_relative(im->path)) {
             diag(m, SEV_ERROR, "IMPORT_FAILED", im->start, im->end,
                  "import path must be relative, without `.` or `..` parts");
@@ -899,9 +908,10 @@ static Type *unknown_function(Checker *c, Expr *e) {
         static const char *const ns[] = {[TY_TEXT] = "text", [TY_BYTES] = "bytes", [TY_LIST] = "list", [TY_MAP] = "map",
                                          [TY_INT] = "int", [TY_FLOAT] = "float", [TY_OPTION] = "option",
                                          [TY_RESULT] = "result", [TY_VAR] = NULL};
-        diag(c->m, SEV_ERROR, "NO_METHODS", e->start, e->name_end,
-             "`%s` is a value and has no methods; call a function such as %s.%s(%s, ...)", e->mod,
-             ns[t->kind] ? ns[t->kind] : "module", e->name, e->mod);
+        bool exists = false;
+        for (int i = 0; ns[t->kind] && i < B_COUNT; i++) exists |= strcmp(builtins[i].ns, ns[t->kind]) == 0 && strcmp(builtins[i].name, e->name) == 0;
+        diag(c->m, SEV_ERROR, "NO_METHODS", e->start, e->name_end, "`%s` is a value and has no methods; %s", e->mod,
+             exists ? arena_printf("write `%s.%s(%s, ...)`", ns[t->kind], e->name, e->mod) : method_hint(e->name));
     } else {
         diag(c->m, SEV_ERROR, "UNKNOWN_NAME", e->start, e->name_end, "`%s` is not an imported module",
              e->mod);
@@ -1184,7 +1194,10 @@ static Type *check_field(Checker *c, Expr *e) {
     }
     if (t->kind != TY_NAMED || t->decl->kind != D_RECORD) {
         diag(c->m, SEV_ERROR, "UNKNOWN_FIELD", e->start, e->end, "%s has no fields%s", type_name(t),
-             t->kind == TY_OPTION || t->kind == TY_RESULT || t->kind == TY_NAMED ? "; use `match`" : "");
+             t->kind == TY_OPTION   ? "; use `match`, or `option.or(x, fallback)` inside an expression"
+             : t->kind == TY_RESULT ? "; use `match`, or `result.or(x, fallback)` inside an expression"
+             : t->kind == TY_NAMED  ? "; use `match`"
+                                    : "");
         return T_ERR_;
     }
     e->index = decl_find_field(&t->decl->params, e->name);
