@@ -724,6 +724,9 @@ static Value join_text(Interp *in, Obj *parts, Obj *sep) {
 /* Relative, with no empty, `.` or `..` parts and no NUL: it cannot leave its folder. */
 static bool safe_folder(Obj *t) {
     if (t->n == 0 || memchr(t->u.s, 0, (size_t)t->n)) return false;
+#ifdef _WIN32
+    if (strpbrk(t->u.s, ":\\")) return false; /* drives, streams and the other separator */
+#endif
     for (const char *p = t->u.s;;) {
         size_t k = strcspn(p, "/");
         if (k == 0 || (k == 1 && p[0] == '.') || (k == 2 && p[0] == '.' && p[1] == '.')) return false;

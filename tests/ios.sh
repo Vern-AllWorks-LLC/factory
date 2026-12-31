@@ -1,7 +1,7 @@
 #!/bin/sh
 # Test the iOS build in a simulator: from C, and from Swift through the XCFramework.
 # Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License.
-set -eu
+set -eux
 cd "$(dirname "$0")/.."
 target=$(uname -m)-apple-ios13.0-simulator
 slice=$(ls -d dist/Factory.xcframework/*simulator)

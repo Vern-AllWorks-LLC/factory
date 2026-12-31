@@ -16,6 +16,7 @@ jobs:
           - { runner: ubuntu-latest, arch: x86_64 }
           - { runner: ubuntu-24.04-arm, arch: arm64 }
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Build on an old system, so that it runs on newer ones
@@ -43,6 +44,7 @@ jobs:
 
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Sanitizers
@@ -63,6 +65,7 @@ jobs:
           - { runner: macos-latest, arch: arm64 }
           - { runner: macos-15-intel, arch: x86_64 }
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
@@ -98,6 +101,7 @@ jobs:
           - { runner: windows-latest, arch: x86_64, msystem: UCRT64, wheel: win_amd64 }
           - { runner: windows-11-arm, arch: arm64, msystem: CLANGARM64, wheel: win_arm64 }
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     defaults:
       run: { shell: "msys2 {0}" }
     env:
@@ -140,6 +144,7 @@ jobs:
 
   android:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - run: scripts/android.sh
@@ -158,6 +163,7 @@ jobs:
 
   ios:
     runs-on: macos-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - run: scripts/ios.sh
@@ -168,6 +174,7 @@ jobs:
   jar:
     needs: [linux, macos, windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

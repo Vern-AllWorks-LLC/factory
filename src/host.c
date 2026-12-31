@@ -63,6 +63,10 @@ static Effect failure(Interp *in, const char *what, const char *path) {
 /* Join the capability's folder and the path; NULL if the path tries to leave. */
 static const char *beneath(Obj *cap, Obj *path, bool allow_dot) {
     if (memchr(path->u.s, 0, (size_t)path->n)) return NULL;
+#ifdef _WIN32
+    /* Drives, streams and the other separator lead elsewhere too. */
+    if (strpbrk(path->u.s, ":\\")) return NULL;
+#endif
     if (allow_dot && strcmp(path->u.s, ".") == 0) return cap->n ? cap->u.s : ".";
     for (const char *p = path->u.s;;) {
         size_t n = strcspn(p, "/");

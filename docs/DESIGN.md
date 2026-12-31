@@ -59,9 +59,17 @@ A deadline is the one place where time decides, so it needs a `Clock`, and its o
 
 It holds the text of open files. Each request loads and checks the program afresh in a child process, so an answer cannot be stale and a crash cannot end the session.
 
-## Networking uses libcurl
+## Other languages are hosts, not guests
 
-TLS should come from a library that is maintained for it. Factory loads libcurl when a program makes its first request, so it is not needed to build or for anything else. Factory reads the host from the URL itself, and accepts only forms that no other parser could read differently.
+A Factory program can be embedded in a program written in another language, and that program can offer it functions. Factory cannot load foreign code by itself. If it could, a signature would no longer tell what a function can do, since native code can do anything.
+
+So a foreign function is an effect like any other. It is reached through a capability, `Host`, which appears in the signature of everything that uses it. Its arguments and answers have declared types and are checked, it can have contracts, and its calls are journaled and can be replayed. All data crosses as JSON: slower than sharing memory, but neither side can damage the other through it.
+
+A callback runs on the thread that made the call, while the program runs on a thread of its own. Many languages only allow calls into them from a thread they know.
+
+## Networking uses what the system trusts
+
+TLS should come from a library that is maintained for it. On Windows that is WinHTTP. Elsewhere Factory loads libcurl when a program makes its first request, so it is not needed to build or for anything else. Factory reads the host from the URL itself, and accepts only forms that no other parser could read differently.
 
 ## Checking is not incremental, tests and proofs are
 
@@ -85,9 +93,9 @@ The ideas underneath are long established: design by contract (Eiffel), effect s
 - `factory rename` and `factory edit` change one file. Renaming in an editor also changes the files it imports. Files that import it are not found by either.
 - Hashes cover names, so renaming a function changes its hash and those of its dependents.
 - `map.set` is linear in the size of the map when it inserts a new key.
-- A process started by `process.run` is not sandboxed. It gets `PATH`, `HOME`, `LANG` and the granted variables. libcurl follows proxy settings in the environment.
-- `console.read_line` does not notice a deadline while it waits for input.
-- HTTP requests are sent whole, and only responses can be streamed.
+- A process started by `process.run` is not sandboxed. It gets the granted variables and the few that programs need to run, such as `PATH`. Requests follow proxy settings of the system.
+- An upload is streamed from a file. A body made on the way has to be written to a file first.
+- On Windows, `.` and `..` in the path of a URL are resolved before it is sent. Names that the system treats specially, such as `CON` or `a:b`, are refused. Batch files cannot be run, because the command interpreter reads their arguments by its own rules.
 - A native program shows its source to anyone who looks inside it.
 - Generic functions are copied for each set of types they are used with, up to 2,000 copies in a program.
 - A journal contains everything the program read and sent, including credentials in request headers. It is created readable by its owner only.

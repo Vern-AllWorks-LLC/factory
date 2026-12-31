@@ -1569,11 +1569,6 @@ static void settle(Results *rs, Decl *d) {
             if (r.pr.gave_up) r.pr.obs.v[i].proved = false;
             r.holds &= r.pr.obs.v[i].proved;
         }
-        /* The last line of defence: a proof that running the code refutes is
-         * a mistake in this file, and must not be reported as a proof. */
-        if (r.holds) r.refuted = refute_by_running(rs->p, d);
-        r.holds &= !r.refuted;
-        if (r.holds) cache_add(rs->cache, key);
     }
     d->proof = rs->v.n;
     vec_push(rs->v, r);
@@ -1596,6 +1591,19 @@ static Decl *weak_link(Results *rs, Decl *d) {
     Weak w = {rs, NULL};
     visit_refs(d, find_weak, &w);
     return w.weak;
+}
+
+/* What relies on something unproved is not proved either. */
+static void spread_weakness(Results *rs) {
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int i = 0; i < rs->v.n; i++) {
+            Result *r = &rs->v.v[i];
+            if (r->weak) continue;
+            r->weak = weak_link(rs, r->d);
+            changed |= r->weak != NULL;
+        }
+    }
 }
 
 static void put_result(Result *r, bool json, Buf *out) {
@@ -1666,15 +1674,20 @@ int run_proofs(Program *p, const char *only, Cache *cache, bool json, Buf *out) 
     }
     for (int i = 0; i < all.n; i++)
         settle(&rs, all.v[i]);
-    for (bool changed = true; changed;) {
-        changed = false;
-        for (int i = 0; i < rs.v.n; i++) {
-            Result *r = &rs.v.v[i];
-            if (r->weak) continue;
-            r->weak = weak_link(&rs, r->d);
-            changed |= r->weak != NULL;
-        }
+    spread_weakness(&rs);
+    /* The last line of defence. What is about to be called proved is also run,
+     * and if that refutes it, there is a mistake in this file. A function that
+     * relies on something unproved makes no such claim. */
+    for (int i = 0; i < rs.v.n; i++) {
+        Result *r = &rs.v.v[i];
+        if (!r->holds || r->cached || !provable(r->d)) continue;
+        if (!r->weak) r->refuted = refute_by_running(p, r->d);
+        r->holds = !r->refuted;
+        char key[65];
+        if (cache) cache_key(r->d, "prove", key);
+        if (cache && r->holds) cache_add(cache, key);
     }
+    spread_weakness(&rs);
     int proved = 0, unknown_count = 0;
     Buf list = {0};
     for (int i = 0; i < p->root->decls.n; i++) {

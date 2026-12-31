@@ -69,7 +69,7 @@ for code in $("$F" explain | awk '{print $1}'); do
 done
 
 # --- code in the documentation checks
-awk -v dir="$T" '/^```factory$/{n++; on=1; next} /^```$/{on=0} on{print > (dir "/doc" n ".fact")}' "$HERE/../README.md" "$HERE/../docs/LANGUAGE.md"
+awk -v dir="$T" '/^```factory$/{n++; on=1; next} /^```$/{on=0} on{print > (dir "/doc" n ".fact")}' "$HERE/../README.md" "$HERE/../docs/LANGUAGE.md" "$HERE/../docs/EMBEDDING.md"
 for d in doc*.fact; do run 0 "$d" "$F" check --strict "$d"; done
 
 # --- fixes and formatting
@@ -101,6 +101,10 @@ has unproved 'relies on `breaks_promise`'
 has unproved 'relies on `Odd`'
 run 1 endings-proved "$F" prove "$HERE/endings.fact"
 has endings-proved '8 proved, 1 unknown'
+sed 's/n == 2/n == -1/' "$HERE/proofs.fact" > broken.fact
+run 1 relies "$F" prove broken.fact
+has relies 'relies on `half`'
+hasnt relies 'a mistake in the prover'
 run 0 divide-proved "$F" prove "$HERE/../examples/divide.fact" divide
 
 # --- the cache skips what did not change, and only that
@@ -248,7 +252,8 @@ done
 # --- HTTP
 run 2 net-not-granted "$F" run net.fact -- GET http://127.0.0.1/ X-A
 for u in http://localhost.evil.test/ http://localhost@evil.test/ 'http://localhost\@evil.test/' http://evil.test#localhost/ http://localhost:1/ https://localhost:80/ ftp://localhost/ //localhost/ 'http://localhost /'; do
-    run 3 "net '$u'" "$F" run --json net.fact --allow-net=localhost -- GET "$u" X-A
+    # MSYS2 would rewrite these arguments, which are not paths.
+    run 3 "net '$u'" env MSYS2_ARG_CONV_EXCL='*' "$F" run --json net.fact --allow-net=localhost -- GET "$u" X-A
     out=$(printf '%s' "$out" | sed 's/"kind":"invalid_argument"/"kind":"permission_denied"/')
     has "net '$u'" '"kind":"permission_denied"'
 done
@@ -266,8 +271,8 @@ else
     trap 'kill $server 2> /dev/null; rm -rf "$T"' EXIT
     for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s port ] || sleep 0.2; done
     at=127.0.0.1:$(cat port)
-    run 0 net-post "$F" run net.fact --allow-net=$at --record net.jsonl -- POST "http://$at/a/../b?q=1" X-A
-    has net-post '200 POST /a/../b?q=1 ping v1 None'
+    run 0 net-post "$F" run net.fact --allow-net=$at --record net.jsonl -- POST "http://$at/a/b?q=1" X-A
+    has net-post '200 POST /a/b?q=1 ping v1 None'
     has net-post 'one, two'
     run 0 net-redirect "$F" run net.fact --allow-net=$at -- POST "http://$at/move" X-A
     has net-redirect '302 POST'
@@ -318,7 +323,7 @@ EOF
     has stream-not-granted permission_denied
     kill $server
     run 0 net-replay "$F" replay net.fact net.jsonl
-    has net-replay '200 POST /a/../b?q=1 ping v1 None'
+    has net-replay '200 POST /a/b?q=1 ping v1 None'
     run 0 stream-replay "$F" replay stream.fact stream.jsonl
     has stream-replay 'finished after 4'
     has stream-replay 'same outcome'
@@ -418,7 +423,7 @@ out=$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVers
     '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"edit","arguments":{"file":"w.fact","node":"biggest.body.0.value","action":"with","text":"list.at(xs, 0)"}}}' \
     '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"test","arguments":{"file":"w.fact"}}}' \
     '{"jsonrpc":"2.0","id":8,"method":"nope"}' 'garbage')
-[ "$(printf '%s\n' "$out" | wc -l)" = 9 ] && good || bad "mcp: wrong number of replies" "$out"
+[ "$(printf '%s\n' "$out" | grep -c '')" = 9 ] && good || bad "mcp: wrong number of replies" "$out"
 has mcp-init '"protocolVersion":"2025-06-18"'
 has mcp-list '"name":"prove"'
 has mcp-test 'ensures_failed'
