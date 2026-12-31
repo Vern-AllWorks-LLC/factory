@@ -1,4 +1,4 @@
-import hashlib, http.server, time
+import socketserver, hashlib, http.server, time
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
@@ -37,7 +37,11 @@ class H(http.server.BaseHTTPRequestHandler):
             pass
         self.close_connection = True
     def log_message(self, *a): pass
-s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+class Server(http.server.ThreadingHTTPServer):
+    def server_bind(self):  # without looking up the name of this machine, which can take a minute
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+s = Server(("127.0.0.1", 0), H)
 s.daemon_threads = True
 print(s.server_port, flush=True)
 s.serve_forever()

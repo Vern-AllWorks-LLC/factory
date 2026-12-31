@@ -94,7 +94,8 @@ has security-still HTML_INJECTION
 run 0 security-fix-advanced env FACTORY_SECURITY=advanced "$F" fix page.fact --write
 has security-fix-advanced 'applied 1 fix; 0 errors and 0 security findings left'
 run 0 security-fixed "$F" check --strict page.fact
-run 0 security-grant "$F" run stdout.fact --allow-read=/
+case $(uname -s) in MINGW* | MSYS*) root=C:/ ;; *) root=/ ;; esac # the shell of MSYS2 would replace a plain /
+run 0 security-grant "$F" run stdout.fact --allow-read=$root
 has security-grant 'opens far more'
 
 # --- calls from other languages
@@ -280,6 +281,11 @@ has timeout 'timed out'
 run 0 no-program "$F" run proc.fact --allow-run=nosuch --allow-env=SHOWN -- nosuch
 has no-program 'No such file'
 run 3 other-program "$F" run proc.fact --allow-run=sleep --allow-env=SHOWN -- sh -c true
+lost=0
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do # it ends without reading its input
+    "$F" run proc.fact --allow-run=true --allow-env=SHOWN -- true > /dev/null 2>&1 || lost=$((lost + 1))
+done
+[ $lost = 0 ] && good || bad "input that is not read: $lost of 30 runs failed"
 run 3 other-variable "$F" run proc.fact --allow-run=true --allow-env=OTHER -- true
 
 for e in 'Some(console) == Some(console)' '[console] == [console]' 'console == console' 'list.contains([], console)' 'json.encode(console) == ""'; do

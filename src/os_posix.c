@@ -250,6 +250,13 @@ const char *os_run(const OsCommand *c, OsResult *r) {
     while ((got = read(fds[3][0], &exec_error, sizeof exec_error)) < 0 && errno == EINTR) {}
     if (got <= 0) exec_error = 0;
     fcntl(fds[0][1], F_SETFL, O_NONBLOCK);
+#ifdef __APPLE__
+#ifndef F_SETNOSIGPIPE
+#define F_SETNOSIGPIPE 73
+#endif
+    /* There the signal goes to the whole process, and another thread would take it. */
+    fcntl(fds[0][1], F_SETNOSIGPIPE, 1);
+#endif
     Buf *out[2] = {&r->out, &r->err};
     size_t sent = 0;
     int64_t deadline = os_monotonic_ms() + (c->timeout_ms > 86400000 ? 86400000 : c->timeout_ms);

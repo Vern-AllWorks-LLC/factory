@@ -247,6 +247,9 @@ static void report_security(Options *o, Program *p) {
     fputs(buf_str(&b), stderr);
     buf_free(&b);
     const char *folders[] = {o->allow_read, o->allow_write}, *names[] = {"--allow-read", "--allow-write"}, *home = getenv("HOME");
+#ifdef _WIN32
+    home = getenv("USERPROFILE");
+#endif
     for (int i = 0; i < 2; i++) {
         const char *f = folders[i];
         if (f && (strcmp(f, "/") == 0 || (f[0] && f[1] == ':' && strlen(f) <= 3) || (home && strcmp(f, home) == 0)))
