@@ -24,6 +24,9 @@ bool find_node(Module *m, const char *id, Node *out);
 /* Uses of declarations inside one declaration. */
 void visit_refs(Decl *d, void (*fn)(void *ctx, Decl *target, int start, int end), void *ctx);
 
+/* Set `group` and `recursive` on every declaration of a checked program. */
+void find_groups(Program *p);
+
 /* Hash of a declaration's canonical text, without comments. */
 void decl_hash(Decl *d, char out[65]);
 /* d and everything it depends on, in the order the text mentions them. The caller frees the array. */

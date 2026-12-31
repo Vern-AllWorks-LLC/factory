@@ -7,9 +7,12 @@
  * that the facts and its negation have no solution, by case splitting and
  * Fourier-Motzkin elimination over the integers.
  *
- * Everything here errs towards "unknown". A proof says that if the function
- * returns, it met its contract and did not fault, limits on steps, memory and
- * call depth aside. It does not say that the function returns.
+ * A loop or recursive function must also have a measure: integers that stay at
+ * zero or more and get smaller each time, or a value that is replaced by a part
+ * of itself. Without one it might never finish.
+ *
+ * Everything here errs towards "unknown". The search below only finds
+ * certificates. The checker in verify.c decides whether they are proofs.
  * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
 #include "prove.h"
 
@@ -18,6 +21,8 @@
 
 #include "builtins.h"
 #include "query.h"
+#include "testgen.h"
+#include "verify.h"
 
 #define MAX_PATHS 200     /* per function */
 #define MAX_ATOMS 64      /* unknowns in one query */
@@ -27,13 +32,6 @@
 #define MAX_INLINE 4
 
 /* ---- terms: opaque values, equal exactly when they are the same pointer ---- */
-
-typedef struct Term {
-    const char *key;
-    int id;
-    bool literal; /* a text literal: different literals are different values */
-    struct Term *next;
-} Term;
 
 static Term *term_table[4096];
 static int term_count;
@@ -58,20 +56,6 @@ static Term *fresh(void) {
 }
 
 /* ---- linear expressions: c + sum of coef * term ---- */
-
-typedef struct {
-    Term *t;
-    int64_t coef;
-} Part;
-
-/* Bounds such as 1 - (least Int) need more than 64 bits. */
-__extension__ typedef __int128 Wide;
-
-typedef struct {
-    Wide c;
-    int n;
-    Part *v; /* sorted by term id, no zero coefficients */
-} Lin;
 
 #define COEF_LIMIT ((int64_t)1 << 62)
 
@@ -114,15 +98,6 @@ static Lin *lin_combine(Lin *a, int64_t ka, Lin *b, int64_t kb) {
 }
 
 /* ---- formulas ---- */
-
-typedef enum { F_TRUE, F_FALSE, F_LE, F_EQ, F_ATOM, F_NOT, F_AND, F_OR } FormKind;
-
-typedef struct Form {
-    FormKind k;
-    Lin *lin; /* F_LE: lin <= 0; F_EQ: lin == 0 */
-    Term *t;
-    struct Form *a, *b;
-} Form;
 
 static Form f_true = {.k = F_TRUE}, f_false = {.k = F_FALSE};
 
@@ -167,10 +142,11 @@ static Form *f_lin_eq(Lin *a, Lin *b) { return f_eq0(lin_combine(a, 1, b, -1)); 
 static Form *f_lt(Lin *a, Lin *b) { return f_not(f_le(b, a)); }
 static Form *f_iff(Form *a, Form *b) { return f_and(f_or(f_not(a), b), f_or(f_not(b), a)); }
 
-/* ---- the solver ---- */
+/* ---- the solver: a search for certificates ---- */
 
 typedef struct {
     Wide c, v[MAX_ATOMS]; /* sum of v[i] * atom i + c <= 0 */
+    int line;             /* how it was derived */
 } Row;
 
 typedef struct {
@@ -192,6 +168,21 @@ typedef struct {
 /* Work done for the current function. Past the limit everything is unknown. */
 static long work;
 
+static Cert *cert(int k) {
+    Cert *c = arena(sizeof *c);
+    c->k = k;
+    return c;
+}
+
+static Cert *cert_split(Form *f, bool sense, Cert *left, Cert *right) {
+    Cert *c = cert(CERT_SPLIT);
+    c->f = f;
+    c->sense = sense;
+    c->left = left;
+    c->right = right;
+    return c;
+}
+
 static int atom_index(Query *q, Term *t) {
     for (int i = 0; i < q->natoms; i++)
         if (q->atoms[i] == t) return i;
@@ -200,13 +191,14 @@ static int atom_index(Query *q, Term *t) {
     return q->natoms++;
 }
 
-/* Divide by the common factor; the constant may round towards the integers. */
-static bool tighten(Row *r, int n) {
+/* Divide by the common factor; the constant may round towards the integers.
+ * Returns the divisor, or 0 if the numbers are too large to go on with. */
+static Wide tighten(Row *r, int n) {
     const Wide limit = (Wide)1 << 88;
     Wide g = 0;
     for (int i = 0; i < n; i++) {
         Wide a = r->v[i] < 0 ? -r->v[i] : r->v[i], b = g;
-        if (a > limit) return false;
+        if (a > limit) return 0;
         while (b) {
             Wide t = a % b;
             a = b;
@@ -214,53 +206,78 @@ static bool tighten(Row *r, int n) {
         }
         g = a;
     }
-    if (r->c > limit || r->c < -limit) return false;
-    if (g > 1) {
-        for (int i = 0; i < n; i++) r->v[i] /= g;
-        r->c = r->c >= 0 ? (r->c + g - 1) / g : -(-r->c / g);
-    }
-    return true;
+    if (r->c > limit || r->c < -limit) return 0;
+    if (g < 2) return 1;
+    for (int i = 0; i < n; i++) r->v[i] /= g;
+    r->c = r->c >= 0 ? (r->c + g - 1) / g : -(-r->c / g);
+    return g;
 }
 
-static bool add_row(Row *rows, int *n, Row *r, int vars) {
+typedef VEC(Line) Lines;
+
+/* Returns false if there is no room. A row that says nothing new is dropped. */
+static bool add_row(Row *rows, int *n, Row *r, int vars, Lines *lines, Line line) {
+    int at = 0;
     work += 4 + *n / 4;
-    for (int i = 0; i < *n; i++)
-        if (memcmp(rows[i].v, r->v, (size_t)vars * sizeof *r->v) == 0) {
-            if (r->c > rows[i].c) rows[i].c = r->c;
-            return true;
-        }
-    if (*n == MAX_ROWS) return false;
-    rows[(*n)++] = *r;
+    while (at < *n && memcmp(rows[at].v, r->v, (size_t)vars * sizeof *r->v) != 0) at++;
+    if (at < *n && r->c <= rows[at].c) return true;
+    if (at == MAX_ROWS) return false;
+    r->line = lines->n;
+    vec_push(*lines, line);
+    rows[at] = *r;
+    if (at == *n) (*n)++;
     return true;
 }
 
-/* True only if the inequalities have no integer solution. */
-static bool infeasible(Query *q, Case *c) {
-    if (work > MAX_WORK) return false;
+/* The lines that the last one rests on, renumbered. */
+static Cert *cert_lines(Lines *all, int last) {
+    int *number = xmalloc((size_t)(last + 1) * sizeof *number), n = 0;
+    for (int i = 0; i <= last; i++) number[i] = -1;
+    number[last] = 0;
+    for (int i = last; i >= 0; i--)
+        if (number[i] >= 0 && !all->v[i].known) number[all->v[i].a] = number[all->v[i].b] = 0;
+    Cert *c = cert(CERT_LINES);
+    for (int i = 0; i <= last; i++)
+        if (number[i] >= 0) number[i] = n++;
+    c->lines = arena((size_t)n * sizeof *c->lines);
+    c->nlines = n;
+    for (int i = 0; i <= last; i++) {
+        if (number[i] < 0) continue;
+        Line l = all->v[i];
+        if (!l.known) l.a = number[l.a], l.b = number[l.b];
+        c->lines[number[i]] = l;
+    }
+    free(number);
+    return c;
+}
+
+/* A certificate that the inequalities have no integer solution, or NULL. */
+static Cert *infeasible(Query *q, Case *c) {
+    if (work > MAX_WORK) return NULL;
     work += 50;
     Row *rows = xmalloc(MAX_ROWS * sizeof *rows), *next = xmalloc(MAX_ROWS * sizeof *next);
-    int n = 0;
-    bool result = false;
+    Lines lines = {0};
+    int n = 0, wrong = -1;
     for (int i = 0; i < c->nle; i++) {
         Row r = {.c = c->le[i]->c};
-        bool fits = true;
+        bool room = true;
         for (int j = 0; j < c->le[i]->n; j++) {
             int k = atom_index(q, c->le[i]->v[j].t);
-            if (k < 0) fits = false;
+            if (k < 0) room = false;
             else r.v[k] = c->le[i]->v[j].coef;
         }
         /* Leaving out a fact can only make a proof harder. */
-        if (!fits || !tighten(&r, MAX_ATOMS)) continue;
-        if (!add_row(rows, &n, &r, MAX_ATOMS)) break;
+        Wide d = room ? tighten(&r, MAX_ATOMS) : 0;
+        if (d && !add_row(rows, &n, &r, MAX_ATOMS, &lines, (Line){.known = c->le[i], .divisor = d})) break;
     }
     int vars = q->natoms;
     for (;;) {
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; i < n && wrong < 0; i++) {
             bool constant = true;
             for (int j = 0; j < vars; j++) constant &= rows[i].v[j] == 0;
-            if (constant && rows[i].c > 0) result = true;
+            if (constant && rows[i].c > 0) wrong = rows[i].line;
         }
-        if (result) break;
+        if (wrong >= 0) break;
         /* Eliminate the variable that creates the fewest rows. */
         int best = -1;
         long cost = 0;
@@ -273,18 +290,20 @@ static bool infeasible(Query *q, Case *c) {
         int m = 0;
         bool full = false;
         for (int i = 0; i < n && !full; i++)
-            if (rows[i].v[best] == 0) full = !add_row(next, &m, &rows[i], vars);
+            if (rows[i].v[best] == 0) full = !add_row(next, &m, &rows[i], vars, &lines, lines.v[rows[i].line]);
         for (int i = 0; i < n && !full; i++) {
             if (rows[i].v[best] <= 0) continue;
             for (int j = 0; j < n && !full; j++) {
                 full = work > MAX_WORK;
                 if (rows[j].v[best] >= 0) continue;
-                Row r = {0};
+                Row x = {0};
                 Wide a = -rows[j].v[best], b = rows[i].v[best];
-                bool ok = a < ((Wide)1 << 36) && b < ((Wide)1 << 36);
-                for (int k = 0; k < vars; k++) r.v[k] = ok ? rows[i].v[k] * a + rows[j].v[k] * b : 0;
-                r.c = ok ? rows[i].c * a + rows[j].c * b : 0;
-                if (ok && tighten(&r, vars)) full = !add_row(next, &m, &r, vars);
+                if (a >= (Wide)1 << 36 || b >= (Wide)1 << 36) continue;
+                for (int k = 0; k < vars; k++) x.v[k] = rows[i].v[k] * a + rows[j].v[k] * b;
+                x.c = rows[i].c * a + rows[j].c * b;
+                Wide d = tighten(&x, vars);
+                Line l = {.a = rows[i].line, .b = rows[j].line, .ka = a, .kb = b, .divisor = d};
+                if (d) full = !add_row(next, &m, &x, vars, &lines, l);
             }
         }
         if (full) break;
@@ -293,9 +312,11 @@ static bool infeasible(Query *q, Case *c) {
         next = t;
         n = m;
     }
+    Cert *found = wrong >= 0 ? cert_lines(&lines, wrong) : NULL;
     free(rows);
     free(next);
-    return result;
+    free(lines.v);
+    return found;
 }
 
 /* Assert f (or its negation). Returns false on an immediate contradiction. */
@@ -360,67 +381,60 @@ static void free_case(Case *c) {
     free(c->split);
 }
 
-static bool refuted(Query *q, Case *c, int room);
+static Cert *refuted(Query *q, Case *c, int room);
 
-static bool branch(Query *q, Case *c, Form *f, bool want, int room) {
+/* Refute the case where f has the given truth: at a glance, or in full. */
+static Cert *refute_with(Query *q, Case *c, Form *f, bool want, int room, bool full) {
     Case d = copy_case(c, room);
-    bool r = !assert_form(&d, f, want) || refuted(q, &d, room);
+    Cert *r = !assert_form(&d, f, want) ? cert(CERT_CLASH) : full ? refuted(q, &d, room) : infeasible(q, &d);
     free_case(&d);
     return r;
 }
 
-/* Whether asserting f alone contradicts the atoms or the inequalities. */
-static bool dead(Query *q, Case *c, Form *f, bool want, int room) {
-    Case d = copy_case(c, room);
-    bool r = !assert_form(&d, f, want) || infeasible(q, &d);
-    free_case(&d);
-    return r;
-}
-
-/* True only if the case has no solution. */
-static bool refuted(Query *q, Case *c, int room) {
-    if (q->gave_up || ++q->branches > MAX_BRANCHES || work > MAX_WORK) return q->gave_up = true, false;
-    if (infeasible(q, c)) return true;
+/* A certificate that the case has no solution, or NULL. */
+static Cert *refuted(Query *q, Case *c, int room) {
+    if (q->gave_up || ++q->branches > MAX_BRANCHES || work > MAX_WORK) return q->gave_up = true, NULL;
+    Cert *now = infeasible(q, c);
+    if (now) return now;
     /* Settle the splits that have one side left before guessing. */
-    for (int i = 0; i < c->nsplit; i++) {
-        Form *f = c->split[i], *g = f->k == F_NOT ? f->a : f;
-        bool sense = f->k != F_NOT; /* true: a or b; false: not (a and b), or not (lin == 0) */
-        Form *x, *y;
+    int open = -1;
+    Form *left = NULL, *right = NULL;
+    for (int i = c->nsplit - 1; i >= 0; i--) {
+        /* `f` is a or b; or its negation is not (a and b), or not (lin == 0). */
+        Form *f = c->split[i], *g = f->k == F_NOT ? f->a : f, *x = g->a, *y = g->b;
+        bool known = f->k != F_NOT, sense = known;
         if (g->k == F_EQ) {
-            x = form(F_LE, lin_combine(g->lin, 1, lin_const(1), 1), NULL, NULL, NULL);
-            y = form(F_LE, lin_combine(g->lin, -1, lin_const(1), 1), NULL, NULL, NULL);
-            if (!x->lin || !y->lin) continue;
+            Lin *below = lin_combine(g->lin, 1, lin_const(1), 1), *above = lin_combine(g->lin, -1, lin_const(1), 1);
+            if (!below || !above) continue;
+            x = form(F_LE, below, NULL, NULL, NULL);
+            y = form(F_LE, above, NULL, NULL, NULL);
             sense = true;
-        } else {
-            x = g->a;
-            y = g->b;
         }
-        if (q->branches++ > MAX_BRANCHES) return q->gave_up = true, false;
-        bool dx = dead(q, c, x, sense, room), dy = dead(q, c, y, sense, room);
-        if (dx && dy) return true;
-        if (!dx && !dy) continue;
+        if (q->branches++ > MAX_BRANCHES) return q->gave_up = true, NULL;
+        Cert *dx = refute_with(q, c, x, sense, room, false), *dy = refute_with(q, c, y, sense, room, false);
+        if (dx && dy) return cert_split(g, known, dx, dy);
+        if (!dx && !dy) {
+            if (open < 0) open = i, left = x, right = y;
+            continue;
+        }
         c->split[i] = c->split[--c->nsplit];
-        if (!assert_form(c, dx ? y : x, sense)) return true;
-        return refuted(q, c, room);
+        Cert *rest = !assert_form(c, dx ? y : x, sense) ? cert(CERT_CLASH) : refuted(q, c, room);
+        if (!rest) return NULL;
+        return dx ? cert_split(g, known, dx, rest) : cert_split(g, known, rest, dy);
     }
-    if (c->nsplit == 0) return false;
-    Form *f = c->split[--c->nsplit], *g = f->k == F_NOT ? f->a : f;
-    if (g->k == F_EQ) {
-        Lin *lo = lin_combine(g->lin, 1, lin_const(1), 1), *hi = lin_combine(g->lin, -1, lin_const(1), 1);
-        if (!lo || !hi) return refuted(q, c, room);
-        return branch(q, c, form(F_LE, lo, NULL, NULL, NULL), true, room) &&
-               branch(q, c, form(F_LE, hi, NULL, NULL, NULL), true, room);
-    }
-    bool sense = f->k != F_NOT;
-    return branch(q, c, g->a, sense, room) && branch(q, c, g->b, sense, room);
+    if (open < 0) return NULL;
+    Form *f = c->split[open], *g = f->k == F_NOT ? f->a : f;
+    bool known = f->k != F_NOT, sense = known || g->k == F_EQ;
+    c->split[open] = c->split[--c->nsplit];
+    Cert *a = refute_with(q, c, left, sense, room, true);
+    Cert *b = a ? refute_with(q, c, right, sense, room, true) : NULL;
+    return b ? cert_split(g, known, a, b) : NULL;
 }
 
 /* ---- facts and relevance ---- */
 
-typedef struct Facts {
-    Form *f;
-    struct Facts *next;
-} Facts;
+/* Certificates that the checker turned down. There should never be any. */
+static int rejected;
 
 static void mark_terms(Form *f, char *seen, bool *hit, bool set) {
     if (!f) return;
@@ -436,15 +450,11 @@ static void mark_terms(Form *f, char *seen, bool *hit, bool set) {
     mark_terms(f->b, seen, hit, set);
 }
 
-/* Whether the goal follows from the facts. */
-static bool follows(Facts *facts, Form *goal) {
-    if (goal->k == F_TRUE) return true;
-    if (work > MAX_WORK) return false;
+static Cert *search(Facts *facts, Form *goal) {
+    if (goal->k == F_TRUE) return cert(CERT_CLASH);
+    if (work > MAX_WORK) return NULL;
     VEC(Form *) all = {0}, used = {0};
-    for (Facts *x = facts; x; x = x->next) {
-        if (x->f->k == F_FALSE) return true;
-        vec_push(all, x->f);
-    }
+    for (Facts *x = facts; x; x = x->next) vec_push(all, x->f);
     /* Keep the facts that share terms with the goal, directly or not. */
     char *seen = xmalloc((size_t)term_count + 1);
     memset(seen, 0, (size_t)term_count + 1);
@@ -457,7 +467,7 @@ static bool follows(Facts *facts, Form *goal) {
         grew = false;
         for (int i = 0; i < all.n; i++) {
             if (!all.v[i]) continue;
-            hit = whole;
+            hit = whole || all.v[i]->k == F_FALSE;
             mark_terms(all.v[i], seen, &hit, false);
             if (!hit) continue;
             mark_terms(all.v[i], seen, &hit, true);
@@ -470,13 +480,22 @@ static bool follows(Facts *facts, Form *goal) {
     free(seen);
     Case empty = {0}, c = copy_case(&empty, room * 2);
     Query q = {0};
-    bool r = !assert_form(&c, goal, false);
-    for (int i = used.n - 1; i >= 0 && !r; i--) r = !assert_form(&c, used.v[i], true);
-    if (!r) r = refuted(&q, &c, room * 2);
+    bool wrong = !assert_form(&c, goal, false);
+    for (int i = used.n - 1; i >= 0 && !wrong; i--) wrong = !assert_form(&c, used.v[i], true);
+    Cert *found = wrong ? cert(CERT_CLASH) : refuted(&q, &c, room * 2);
     free_case(&c);
     free(all.v);
     free(used.v);
-    return r;
+    return found;
+}
+
+/* Whether the goal follows from the facts. */
+static bool follows(Facts *facts, Form *goal) {
+    Cert *c = search(facts, goal);
+    if (!c) return false;
+    if (verify(facts, goal, c)) return true;
+    rejected++;
+    return false;
 }
 
 /* ---- symbolic values ---- */
@@ -490,7 +509,18 @@ typedef struct Sym {
     int tag, n; /* S_AGG: a record, or a variant whose tag is known */
     struct Sym **v;
     Term *t;
+    Term *name; /* the term this unknown was made from */
 } Sym;
+
+/* A guess at what gets smaller. */
+typedef struct {
+    enum { TRY_INT, TRY_LENGTH, TRY_GAP, TRY_PART } k;
+    int i, j;     /* parameters */
+    Expr *a, *b;  /* for a loop: a - b */
+    bool alive;
+} Guess;
+
+#define MAX_GUESSES 12
 
 typedef struct {
     Sym **env;
@@ -514,6 +544,14 @@ typedef struct {
     int quiet;       /* above zero, obligations belong to someone else */
     Expr *blame;     /* report obligations at this expression instead */
     int inlining;
+    /* Recursion: how large the parameters were on entry. */
+    Sym **entry;
+    Term **entry_names;
+    Lin *measure[MAX_MEASURE];
+    bool measured;
+    Guess guesses[MAX_GUESSES];
+    int nguesses;
+    Expr *recursive_call; /* the first one met */
 } Prover;
 
 static Sym *sym(SymKind k) {
@@ -597,6 +635,19 @@ static Term *sub_term(const char *op, Term *t, int a, int b) {
     return term(op, kids, 3, NULL);
 }
 
+/* A field of a value. Values are finite, so it is smaller than the whole. */
+static Term *field_of(Term *t, int tag, int i) {
+    Term *f = sub_term("field", t, tag, i);
+    f->part_of = t;
+    return f;
+}
+
+static bool part_of(Term *t, Term *whole) {
+    for (t = t ? t->part_of : NULL; t; t = t->part_of)
+        if (t == whole) return true;
+    return false;
+}
+
 static Sym *eval(Prover *p, State *s, Expr *e);
 static Form *eval_form(Prover *p, State *s, Expr *e) { return eval(p, s, e)->f; }
 
@@ -622,8 +673,10 @@ static Form *refinement_form(Prover *p, State *s, Decl *d, Sym *v) {
     return f_and(f, eval_in(p, s, d, env, d->e));
 }
 
+static Sym *unknown(Prover *p, State *s, Type *t, Term *name, int depth);
+
 /* An unknown value of a type, named by a term, with what its type guarantees. */
-static Sym *unknown(Prover *p, State *s, Type *t, Term *name, int depth) {
+static Sym *unknown_value(Prover *p, State *s, Type *t, Term *name, int depth) {
     Sym *r;
     switch (t->kind) {
     case TY_INT:
@@ -646,7 +699,7 @@ static Sym *unknown(Prover *p, State *s, Type *t, Term *name, int depth) {
         if (d->kind == D_RECORD && depth < 4) {
             r = sym_agg(0, d->params.n);
             for (int i = 0; i < d->params.n; i++)
-                r->v[i] = unknown(p, s, d->params.v[i].te->type, sub_term("field", name, 0, i), depth + 1);
+                r->v[i] = unknown(p, s, d->params.v[i].te->type, field_of(name, 0, i), depth + 1);
             return r;
         }
         break;
@@ -655,6 +708,12 @@ static Sym *unknown(Prover *p, State *s, Type *t, Term *name, int depth) {
     }
     r = sym(S_TERM);
     r->t = name;
+    return r;
+}
+
+static Sym *unknown(Prover *p, State *s, Type *t, Term *name, int depth) {
+    Sym *r = unknown_value(p, s, t, name, depth);
+    r->name = name;
     return r;
 }
 
@@ -707,7 +766,7 @@ static Form *equal(Prover *p, State *s, Sym *a, Sym *b, Type *t, int depth) {
         Form *f = f_lin_eq(tag_of(s, other->t, t), lin_const(known->tag));
         for (int i = 0; i < known->n; i++) {
             Type *ft = variant_type(t, known->tag, i);
-            Sym *x = unknown(p, s, ft, sub_term("field", other->t, known->tag, i), depth + 1);
+            Sym *x = unknown(p, s, ft, field_of(other->t, known->tag, i), depth + 1);
             f = f_and(f, equal(p, s, known->v[i], x, ft, depth + 1));
         }
         return f;
@@ -721,22 +780,22 @@ static Form *equal(Prover *p, State *s, Sym *a, Sym *b, Type *t, int depth) {
 
 /* ---- obligations ---- */
 
-static void oblige(Prover *p, State *s, const char *kind, int start, int end, const char *text, Form *goal) {
-    if (!p->quiet) {
-        if (p->blame) start = p->blame->start, end = p->blame->end;
-        bool ok = !p->gave_up && follows(s->facts, goal);
-        Obligation *o = NULL;
-        for (int i = 0; i < p->obs.n && !o; i++) {
-            Obligation *x = &p->obs.v[i];
-            if (x->start == start && x->end == end && strcmp(x->kind, kind) == 0 && strcmp(x->text, text) == 0) o = x;
-        }
-        if (o) {
-            o->proved &= ok;
-        } else {
-            Obligation n = {kind, start, end, ok, text};
-            vec_push(p->obs, n);
-        }
+/* A condition met on several paths is proved only if it is proved on each. */
+static void note(Prover *p, const char *kind, int start, int end, const char *text, bool ok) {
+    if (p->quiet) return;
+    if (p->blame) start = p->blame->start, end = p->blame->end;
+    for (int i = 0; i < p->obs.n; i++) {
+        Obligation *x = &p->obs.v[i];
+        if (x->start != start || x->end != end || strcmp(x->kind, kind) != 0 || strcmp(x->text, text) != 0) continue;
+        x->proved &= ok;
+        return;
     }
+    Obligation n = {kind, start, end, ok, text};
+    vec_push(p->obs, n);
+}
+
+static void oblige(Prover *p, State *s, const char *kind, int start, int end, const char *text, Form *goal) {
+    if (!p->quiet) note(p, kind, start, end, text, !p->gave_up && follows(s->facts, goal));
     /* Past this point the operation did not fault, so its condition held. */
     assume(s, goal);
 }
@@ -843,14 +902,22 @@ static Sym *builtin_call(Prover *p, State *s, Expr *e, Sym **a) {
         assume(s, f_or(f_lin_eq(r, x), f_eq0(lin_combine(r, 1, x, 1))));
         return sym_int(r);
     }
-    case B_LIST_LENGTH: case B_TEXT_LENGTH: case B_MAP_LENGTH: return sym_int(LEN(0));
+    case B_LIST_LENGTH: case B_TEXT_LENGTH: case B_MAP_LENGTH: case B_BYTES_LENGTH: return sym_int(LEN(0));
     case B_LIST_AT:
+        name->part_of = as_term(a[0]);
         NEED("index_out_of_range", f_and(f_le(zero, a[1]->lin), f_lt(a[1]->lin, LEN(0))));
         break;
     case B_LIST_SET:
         NEED("index_out_of_range", f_and(f_le(zero, a[1]->lin), f_lt(a[1]->lin, LEN(0))));
         break;
-    case B_LIST_SLICE: case B_TEXT_SLICE:
+    case B_BYTES_AT: {
+        NEED("index_out_of_range", f_and(f_le(zero, a[1]->lin), f_lt(a[1]->lin, LEN(0))));
+        Sym *byte = unknown(p, s, e->type, name, 0);
+        assume(s, f_and(f_le(zero, byte->lin), f_le(byte->lin, lin_const(255))));
+        return byte;
+    }
+    case B_BYTES_FROM_LIST: NEED("invalid_argument", f_unknown()); break;
+    case B_LIST_SLICE: case B_TEXT_SLICE: case B_BYTES_SLICE:
         NEED("index_out_of_range",
              f_and(f_and(f_le(zero, a[1]->lin), f_le(a[1]->lin, a[2]->lin)), f_le(a[2]->lin, LEN(0))));
         break;
@@ -881,6 +948,7 @@ static Sym *builtin_call(Prover *p, State *s, Expr *e, Sym **a) {
         /* Paths, names and requests may reach beyond a grant. */
         if (e->builtin->effect) NEED("permission_denied", f_unknown());
     }
+    if (id == B_LIST_GET || id == B_MAP_GET) name->part_of = as_term(a[0]);
     Sym *r = unknown(p, s, e->type, name, 0);
     Lin *len = NULL;
     switch (id) {
@@ -889,8 +957,8 @@ static Sym *builtin_call(Prover *p, State *s, Expr *e, Sym **a) {
     case B_TEXT_LOWER: case B_TEXT_UPPER: case B_TEXT_CHARS: case B_MAP_KEYS:
         len = LEN(0);
         break;
-    case B_LIST_CONCAT: len = lin_combine(LEN(0), 1, LEN(1), 1); break;
-    case B_LIST_SLICE: case B_TEXT_SLICE: len = lin_combine(a[2]->lin, 1, a[1]->lin, -1); break;
+    case B_LIST_CONCAT: case B_BYTES_CONCAT: len = lin_combine(LEN(0), 1, LEN(1), 1); break;
+    case B_LIST_SLICE: case B_TEXT_SLICE: case B_BYTES_SLICE: len = lin_combine(a[2]->lin, 1, a[1]->lin, -1); break;
     case B_MAP_EMPTY: len = zero; break;
     case B_TEXT_SHA256: len = lin_const(64); break;
     case B_INT_RANGE: {
@@ -914,6 +982,72 @@ static bool pure(Decl *d) {
     return true;
 }
 
+/* now is smaller than before, compared from the first component, and not below zero */
+static Form *smaller(Lin **now, Lin **before, int n) {
+    Form *f = &f_false, *equal_so_far = &f_true, *positive = &f_true;
+    for (int i = 0; i < n; i++) {
+        f = f_or(f, f_and(equal_so_far, f_lt(now[i], before[i])));
+        equal_so_far = f_and(equal_so_far, f_lin_eq(now[i], before[i]));
+        positive = f_and(positive, f_le(lin_const(0), now[i]));
+    }
+    return f_and(f, positive);
+}
+
+static Lin *guess_size(State *s, Guess *g, Sym **params) {
+    if (g->k == TRY_INT) return params[g->i]->lin;
+    if (g->k == TRY_LENGTH) return length_of(s, params[g->i]);
+    return lin_combine(params[g->i]->lin, 1, params[g->j]->lin, -1);
+}
+
+/* A call that may lead back here must bring something closer to an end. */
+static void recursive_call(Prover *p, State *s, Expr *e, Decl *d, Sym **env) {
+    Decl *me = checked(p->d), *to = checked(d);
+    if (me->measure.n && me->measure.n == to->measure.n && p->measured) {
+        Lin *now[MAX_MEASURE];
+        for (int i = 0; i < to->measure.n; i++) {
+            State inner = {env, 0, s->facts};
+            now[i] = eval(p, &inner, to->measure.v[i])->lin;
+            s->facts = inner.facts;
+        }
+        oblige(p, s, "decreases_failed", e->start, e->end, "the measure gets smaller",
+               smaller(now, p->measure, to->measure.n));
+        return;
+    }
+    if (decl_origin(p->d) != decl_origin(d) || me->measure.n || me->tangled) {
+        oblige(p, s, "decreases_failed", e->start, e->end, "functions that call each other each need a `decreases`",
+               f_unknown());
+        return;
+    }
+    if (!p->recursive_call) p->recursive_call = e;
+    for (int i = 0; i < p->nguesses; i++) {
+        Guess *g = &p->guesses[i];
+        if (!g->alive) continue;
+        if (g->k == TRY_PART) {
+            g->alive = part_of(env[g->i]->name, p->entry_names[g->i]);
+            continue;
+        }
+        Lin *now = guess_size(s, g, env), *before = guess_size(s, g, p->entry);
+        g->alive = now && before && follows(s->facts, smaller(&now, &before, 1));
+    }
+}
+
+static void start_guesses(Prover *p, Decl *d) {
+#define GUESS(...)                                                                      \
+    do {                                                                                \
+        if (p->nguesses < MAX_GUESSES) p->guesses[p->nguesses++] = (Guess){__VA_ARGS__, .alive = true}; \
+    } while (0)
+    for (int i = 0; i < d->params.n; i++) {
+        Type *t = d->params.v[i].te->type;
+        while (t->kind == TY_NAMED && t->decl->kind == D_REFINE) t = t->decl->te->type;
+        if (t->kind == TY_INT) GUESS(.k = TRY_INT, .i = i);
+        else if (t->kind == TY_LIST || t->kind == TY_TEXT || t->kind == TY_BYTES) GUESS(.k = TRY_LENGTH, .i = i);
+        if (t->kind != TY_INT) GUESS(.k = TRY_PART, .i = i);
+    }
+    for (int i = 0; i < d->params.n; i++)
+        for (int j = 0; j < d->params.n; j++)
+            if (i != j && p->entry[i]->k == S_INT && p->entry[j]->k == S_INT) GUESS(.k = TRY_GAP, .i = i, .j = j);
+}
+
 static Sym *function_call(Prover *p, State *s, Expr *e, Sym **a) {
     Decl *d = e->decl;
     int size = d->params.n + 1 > d->nslots ? d->params.n + 1 : d->nslots;
@@ -928,6 +1062,8 @@ static Sym *function_call(Prover *p, State *s, Expr *e, Sym **a) {
         oblige(p, s, "requires_failed", e->start, e->end, source_of(ks->v[i].e), f);
     }
     p->blame = outer;
+    if (!p->quiet && decl_origin(p->d)->recursive && decl_origin(d)->group == decl_origin(p->d)->group)
+        recursive_call(p, s, e, d, env);
     /* See through small functions, such as predicates used in contracts. */
     Block *body = &checked(d)->body;
     Stmt *only = body->n == 1 ? body->v[0] : NULL;
@@ -1054,7 +1190,7 @@ static Sym *eval(Prover *p, State *s, Expr *e) {
         p->blame = outer;
         assume(s, f_iff(f_lin_eq(tag, lin_const(1)), f));
         Type *base = checked(e->decl)->te->type;
-        Sym *inner = unknown(p, s, base, sub_term("field", r->t, 1, 0), 1);
+        Sym *inner = unknown(p, s, base, field_of(r->t, 1, 0), 1);
         assume(s, f_or(f_not(f), equal(p, s, inner, v, base, 1)));
         return r;
     }
@@ -1062,14 +1198,21 @@ static Sym *eval(Prover *p, State *s, Expr *e) {
         Sym *o = eval(p, s, e->args[0]);
         if (e->index == -2) return o;
         if (o->k == S_AGG) return o->v[e->index];
-        return unknown(p, s, e->type, sub_term("field", as_term(o), 0, e->index), 0);
+        return unknown(p, s, e->type, field_of(as_term(o), 0, e->index), 0);
     }
     case E_CALL: {
         Sym **a = arena(((size_t)e->nargs + 1) * sizeof *a);
         for (int i = 0; i < e->nargs; i++) a[i] = eval(p, s, e->args[i]);
         return e->decl ? function_call(p, s, e, a) : builtin_call(p, s, e, a);
     }
+    case E_WITHIN: {
+        eval(p, s, e->args[0]);
+        Sym *ms = eval(p, s, e->args[1]);
+        oblige(p, s, "invalid_argument", e->start, e->end, source_of(e), f_lt(lin_const(0), ms->lin));
+        return sym_agg(0, 0);
+    }
     case E_PARALLEL: {
+        if (e->nargs == 3) eval(p, s, e->args[2]);
         Sym *xs = eval(p, s, e->args[1]);
         Facts *before = s->facts;
         if (e->index >= 0) s->env[e->index] = unknown_new(p, s, e->args[1]->type->a);
@@ -1140,6 +1283,27 @@ static void invariants(Prover *p, State *s, Stmt *x, bool check) {
     }
 }
 
+/* Differences that a loop condition keeps above zero. */
+static void loop_guesses(Expr *c, Guess *g, int *n) {
+    if (c->kind != E_BINARY) return;
+    if (c->op == OP_AND) {
+        loop_guesses(c->args[0], g, n);
+        loop_guesses(c->args[1], g, n);
+        return;
+    }
+    if (c->op == OP_EQ || c->op == OP_OR || c->args[0]->type->kind != TY_INT) return;
+    bool up = c->op == OP_GT || c->op == OP_GE;
+    for (int i = 0; i < (c->op == OP_NE ? 2 : 1) && *n < MAX_GUESSES; i++, up = !up)
+        g[(*n)++] = (Guess){.k = TRY_GAP, .a = c->args[up ? 0 : 1], .b = c->args[up ? 1 : 0], .alive = true};
+}
+
+static Lin *loop_gap(Prover *p, State *s, Guess *g) {
+    p->quiet++;
+    Lin *l = lin_combine(eval(p, s, g->a)->lin, 1, eval(p, s, g->b)->lin, -1);
+    p->quiet--;
+    return l;
+}
+
 static void run_loop(Prover *p, State s, Stmt *x, Outcomes *out) {
     bool range = x->kind == S_FOR && x->e->kind == E_CALL && x->e->builtin && x->e->builtin->id == B_INT_RANGE;
     Sym *from = NULL, *to = NULL;
@@ -1147,7 +1311,7 @@ static void run_loop(Prover *p, State s, Stmt *x, Outcomes *out) {
         from = eval(p, &s, x->e->args[0]);
         to = eval(p, &s, x->e->args[1]);
     } else if (x->kind == S_FOR) {
-        eval(p, &s, x->e);
+        to = eval(p, &s, x->e);
     }
     invariants(p, &s, x, true);
     /* An arbitrary round: whatever the body changes is unknown, but for the invariants. */
@@ -1160,20 +1324,65 @@ static void run_loop(Prover *p, State s, Stmt *x, Outcomes *out) {
         assume(&round, c);
         assume(&after, f_not(c));
     } else {
-        Sym *item = unknown_new(p, &round, x->e->type->a);
+        Term *name = fresh();
+        if (!range) name->part_of = as_term(to);
+        Sym *item = unknown(p, &round, x->e->type->a, name, 0);
         if (range) assume(&round, f_and(f_le(from->lin, item->lin), f_lt(item->lin, to->lin)));
         if (x->slot >= 0) round.env[x->slot] = item;
     }
+    /* A while loop needs something that gets smaller with every round. */
+    Guess guesses[MAX_GUESSES];
+    Lin *before[MAX_GUESSES] = {0};
+    int nguesses = 0;
+    if (x->kind == S_WHILE && x->measure.n) {
+        for (int i = 0; i < x->measure.n; i++) {
+            before[i] = eval(p, &round, x->measure.v[i])->lin;
+            oblige(p, &round, "decreases_failed", x->measure.v[i]->start, x->measure.v[i]->end,
+                   "the measure is not below zero", f_le(lin_const(0), before[i]));
+        }
+    } else if (x->kind == S_WHILE) {
+        loop_guesses(x->e, guesses, &nguesses);
+        for (int i = 0; i < nguesses; i++) {
+            before[i] = loop_gap(p, &round, &guesses[i]);
+            guesses[i].alive = before[i] && follows(round.facts, f_le(lin_const(0), before[i]));
+        }
+    }
     if (!follows(after.facts, &f_false)) add_outcome(p, out, after, W_NEXT, NULL);
     Outcomes body = {0};
+    bool again = false;
     run_block(p, round, &x->body, &body);
     for (int i = 0; i < body.n; i++) {
         Outcome *o = &body.v[i];
         if (o->way == W_RETURN) add_outcome(p, out, o->s, W_RETURN, o->ret);
         else if (o->way == W_BREAK) add_outcome(p, out, o->s, W_NEXT, NULL);
-        else invariants(p, &o->s, x, true);
+        else {
+            invariants(p, &o->s, x, true);
+            if (x->kind != S_WHILE) continue;
+            again = true;
+            Lin *now[MAX_MEASURE];
+            for (int j = 0; j < x->measure.n; j++) now[j] = eval(p, &o->s, x->measure.v[j])->lin;
+            if (x->measure.n) {
+                Form *less = &f_false, *same = &f_true;
+                for (int j = 0; j < x->measure.n; j++) {
+                    less = f_or(less, f_and(same, f_lt(now[j], before[j])));
+                    same = f_and(same, f_lin_eq(now[j], before[j]));
+                }
+                oblige(p, &o->s, "decreases_failed", x->measure.v[0]->start, x->measure.v[x->measure.n - 1]->end,
+                       "the measure gets smaller", less);
+            }
+            for (int j = 0; j < nguesses; j++) {
+                if (!guesses[j].alive) continue;
+                Lin *gap = loop_gap(p, &o->s, &guesses[j]);
+                guesses[j].alive = gap && follows(o->s.facts, f_lt(gap, before[j]));
+            }
+        }
     }
     free(body.v);
+    if (again && !x->measure.n) {
+        bool ends = false;
+        for (int j = 0; j < nguesses; j++) ends |= guesses[j].alive;
+        note(p, "decreases_failed", x->e->start, x->e->end, "the loop ends; `decreases` can say why", ends);
+    }
 }
 
 /* The right-hand side of a binding. With `try`, also returns early on Err. */
@@ -1191,10 +1400,10 @@ static Sym *run_rhs(Prover *p, State *s, Expr *e, Outcomes *out) {
     bad.facts = s->facts;
     assume(&bad, f_lin_eq(tag, lin_const(1)));
     Sym *err = sym_agg(1, 1);
-    err->v[0] = unknown(p, &bad, t->b, sub_term("field", r->t, 1, 0), 1);
+    err->v[0] = unknown(p, &bad, t->b, field_of(r->t, 1, 0), 1);
     add_outcome(p, out, bad, W_RETURN, err);
     assume(s, f_lin_eq(tag, lin_const(0)));
-    return unknown(p, s, t->a, sub_term("field", r->t, 0, 0), 1);
+    return unknown(p, s, t->a, field_of(r->t, 0, 0), 1);
 }
 
 static void run_match(Prover *p, State s, Stmt *x, Outcomes *out) {
@@ -1210,7 +1419,7 @@ static void run_match(Prover *p, State s, Stmt *x, Outcomes *out) {
         for (int j = 0; j < a->nbinds && j < variant_fields(t, a->tag); j++) {
             if (a->slots[j] < 0) continue;
             arm.env[a->slots[j]] =
-                tag ? unknown(p, &arm, variant_type(t, a->tag, j), sub_term("field", v->t, a->tag, j), 1) : v->v[j];
+                tag ? unknown(p, &arm, variant_type(t, a->tag, j), field_of(v->t, a->tag, j), 1) : v->v[j];
         }
         run_block(p, arm, &a->body, out);
     }
@@ -1228,8 +1437,10 @@ static void run_stmt(Prover *p, State s, Stmt *x, Outcomes *out) {
         if (!run_rhs(p, &s, x->e, out)) return;
         break;
     case S_PARALLEL:
+        if (x->e) eval(p, &s, x->e);
         for (int i = 0; i < x->body.n; i++) {
             Sym *v = eval(p, &s, x->body.v[i]->e);
+            if (x->e) v = unknown_new(p, &s, x->body.v[i]->te->type); /* Some of it, or None if it was late */
             if (x->body.v[i]->slot >= 0) s.env[x->body.v[i]->slot] = v;
         }
         break;
@@ -1288,9 +1499,17 @@ static void prove_decl(Prover *p, Decl *d) {
     State s = {arena((size_t)size * sizeof *s.env), size, NULL};
     p->d = d;
     work = 0;
-    for (int i = 0; i < d->params.n; i++) s.env[i] = unknown_new(p, &s, d->params.v[i].te->type);
+    p->entry = arena(((size_t)d->params.n + 1) * sizeof *p->entry);
+    p->entry_names = arena(((size_t)d->params.n + 1) * sizeof *p->entry_names);
+    for (int i = 0; i < d->params.n; i++) {
+        p->entry_names[i] = fresh();
+        p->entry[i] = s.env[i] = unknown(p, &s, d->params.v[i].te->type, p->entry_names[i], 0);
+    }
+    start_guesses(p, d);
     for (int i = 0; i < d->contracts.n; i++)
         if (!d->contracts.v[i].ensures) assume(&s, eval_form(p, &s, d->contracts.v[i].e));
+    for (int i = 0; i < d->measure.n; i++) p->measure[i] = eval(p, &s, d->measure.v[i])->lin;
+    p->measured = true;
     Outcomes out = {0};
     run_block(p, s, &d->body, &out);
     for (int i = 0; i < out.n && !p->gave_up; i++) {
@@ -1304,6 +1523,12 @@ static void prove_decl(Prover *p, Decl *d) {
         }
     }
     free(out.v);
+    if (p->recursive_call) {
+        bool ends = false;
+        for (int i = 0; i < p->nguesses; i++) ends |= p->guesses[i].alive;
+        note(p, "decreases_failed", p->recursive_call->start, p->recursive_call->end,
+             "the recursion ends; `decreases` can say why", ends);
+    }
 }
 
 /* What is known about one function or test. */
@@ -1313,6 +1538,7 @@ typedef struct {
     bool cached;
     bool holds;      /* its own conditions are proved */
     Decl *weak;      /* something it calls that is not proved */
+    const char *refuted; /* arguments that break what was proved */
 } Result;
 
 typedef struct {
@@ -1336,6 +1562,10 @@ static void settle(Results *rs, Decl *d) {
             if (r.pr.gave_up) r.pr.obs.v[i].proved = false;
             r.holds &= r.pr.obs.v[i].proved;
         }
+        /* The last line of defence: a proof that running the code refutes is
+         * a mistake in this file, and must not be reported as a proof. */
+        if (r.holds) r.refuted = refute_by_running(rs->p, d);
+        r.holds &= !r.refuted;
         if (r.holds) cache_add(rs->cache, key);
     }
     d->proof = rs->v.n;
@@ -1370,14 +1600,16 @@ static void put_result(Result *r, bool json, Buf *out) {
         if (r->cached) buf_puts(out, "(unchanged)\n");
         else buf_printf(out, "(%d condition%s)\n", r->pr.obs.n, r->pr.obs.n == 1 ? "" : "s");
         if (r->pr.gave_up) buf_puts(out, "    too complex; split the function\n");
-        if (weak) buf_printf(out, "    relies on `%s`, which is not proved\n", weak);
+        if (r->refuted) buf_printf(out, "    a mistake in the prover: it holds on paper but fails for %s; please report this\n", r->refuted);
+        if (weak && r->weak != d) buf_printf(out, "    relies on `%s`, which is not proved\n", weak);
     } else {
         buf_puts(out, "{\"name\":");
         json_cstr(out, decl_id(d));
         buf_printf(out, ",\"status\":\"%s\"", proved ? "proved" : "unknown");
         if (r->cached) buf_puts(out, ",\"cached\":true");
         if (r->pr.gave_up) buf_puts(out, ",\"too_complex\":true");
-        if (weak) {
+        if (r->refuted) buf_printf(out, ",\"prover_mistake\":%s", r->refuted);
+        if (weak && r->weak != d) {
             buf_puts(out, ",\"relies_on_unproved\":");
             json_cstr(out, weak);
         }
@@ -1405,6 +1637,7 @@ static void put_result(Result *r, bool json, Buf *out) {
 
 int run_proofs(Program *p, const char *only, Cache *cache, bool json, Buf *out) {
     Results rs = {.cache = cache, .p = p};
+    find_groups(p);
     /* A proof trusts the functions it calls, in any module, so they are examined too. */
     char *wanted = arena((size_t)p->root->decls.n + 1);
     VEC(Decl *) all = {0};
@@ -1443,8 +1676,8 @@ int run_proofs(Program *p, const char *only, Cache *cache, bool json, Buf *out) 
         put_result(r, json, &list);
     }
     if (json)
-        buf_printf(out, "{\"ok\":%s,\"proved\":%d,\"unknown\":%d,\"declarations\":[%s]}\n",
-                   unknown_count ? "false" : "true", proved, unknown_count, buf_str(&list));
+        buf_printf(out, "{\"ok\":%s,\"proved\":%d,\"unknown\":%d,\"rejected_certificates\":%d,\"declarations\":[%s]}\n",
+                   unknown_count ? "false" : "true", proved, unknown_count, rejected, buf_str(&list));
     else
         buf_printf(out, "%s%d proved, %d unknown\n", buf_str(&list), proved, unknown_count);
     buf_free(&list);

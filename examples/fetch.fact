@@ -21,12 +21,12 @@ fn size(net: Net, url: Text) -> Result<Int, Text> {
         method: "GET",
         url: url,
         headers: map.set(map.empty(), "accept", "text/html"),
-        body: "",
+        body: bytes.from_text(""),
         timeout_ms: 10000,
     );
     let reply: HttpResponse = try net.request(net, request);
     if reply.status != 200 {
         return Err(url ++ " answered " ++ int.to_text(reply.status));
     }
-    return Ok(text.length(reply.body));
+    return Ok(bytes.length(reply.body));
 }

@@ -8,6 +8,7 @@
 
 #include <dlfcn.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define MAX_REPLY ((size_t)64 << 20)
@@ -33,6 +34,13 @@ static struct {
     const char *(*easy_strerror)(int);
     void *(*slist_append)(void *, const char *);
     void (*slist_free_all)(void *);
+    void *(*multi_init)(void);
+    int (*multi_add_handle)(void *, void *);
+    int (*multi_remove_handle)(void *, void *);
+    int (*multi_perform)(void *, int *);
+    int (*multi_wait)(void *, void *, unsigned, int, int *);
+    void *(*multi_info_read)(void *, int *);
+    int (*multi_cleanup)(void *);
     bool ready;
 } curl;
 
@@ -55,6 +63,13 @@ static void load_curl(void) {
     LOAD(easy_strerror, "curl_easy_strerror");
     LOAD(slist_append, "curl_slist_append");
     LOAD(slist_free_all, "curl_slist_free_all");
+    LOAD(multi_init, "curl_multi_init");
+    LOAD(multi_add_handle, "curl_multi_add_handle");
+    LOAD(multi_remove_handle, "curl_multi_remove_handle");
+    LOAD(multi_perform, "curl_multi_perform");
+    LOAD(multi_wait, "curl_multi_wait");
+    LOAD(multi_info_read, "curl_multi_info_read");
+    LOAD(multi_cleanup, "curl_multi_cleanup");
 #undef LOAD
     curl.ready = ok && curl.global_init(GLOBAL_DEFAULT) == 0;
 }
@@ -118,6 +133,7 @@ typedef struct {
     HttpCall *call;
     HttpReply *reply;
     bool too_large;
+    bool headers_done;
 } Transfer;
 
 static size_t on_body(char *data, size_t size, size_t n, void *arg) {
@@ -131,7 +147,15 @@ static size_t on_header(char *data, size_t size, size_t n, void *arg) {
     Transfer *t = arg;
     size_t len = size * n;
     /* A new status line replaces an interim response. */
-    if (len >= 5 && memcmp(data, "HTTP/", 5) == 0) return t->reply->headers.n = 0, len;
+    if (len >= 5 && memcmp(data, "HTTP/", 5) == 0) {
+        const char *space = memchr(data, ' ', len);
+        t->reply->headers.n = 0;
+        t->reply->status = 0;
+        for (const char *d = space ? space + 1 : data + len; d < data + len && *d >= '0' && *d <= '9' && t->reply->status < 1000; d++)
+            t->reply->status = t->reply->status * 10 + (*d - '0');
+        return len;
+    }
+    if (len <= 2 && (data[0] == '\r' || data[0] == '\n')) t->headers_done = t->reply->status >= 200;
     char *colon = memchr(data, ':', len);
     if (!colon || t->reply->headers.n >= 1000) return len;
     size_t name = (size_t)(colon - data), from = name + 1, to = len;
@@ -158,21 +182,21 @@ static int on_progress(void *arg, int64_t a, int64_t b, int64_t c, int64_t d) {
     return t->call->cancelled(t->call->ctx);
 }
 
-const char *http_send(HttpCall *c, HttpReply *r) {
+static const char *unavailable(void) {
     pthread_once(&curl_once, load_curl);
-    if (!curl.ready) return "libcurl is not installed, and net.request needs it";
-    void *h = curl.easy_init();
-    if (!h) return "libcurl could not start a request";
-    Transfer t = {c, r, false};
-    char message[ERROR_SIZE] = {0};
-    void *list = NULL;
+    return curl.ready ? NULL : "libcurl is not installed, and requests need it";
+}
+
+/* Set up a transfer. `list` receives header memory to free afterwards. */
+static bool configure(void *h, Transfer *t, char *message, void **list) {
+    HttpCall *c = t->call;
     bool ok = true, typed = false;
 #define SET(...) ok &= curl.easy_setopt(h, __VA_ARGS__) == 0
 #define ADD(text)                                      \
     do {                                               \
-        void *longer = curl.slist_append(list, text);  \
+        void *longer = curl.slist_append(*list, text); \
         ok &= longer != NULL;                          \
-        if (longer) list = longer;                     \
+        if (longer) *list = longer;                    \
     } while (0)
     for (int i = 0; i < c->nheaders; i++) {
         const char *v = c->headers[i].value;
@@ -190,11 +214,11 @@ const char *http_send(HttpCall *c, HttpReply *r) {
     SET(OPT_TIMEOUT_MS, (long)(c->timeout_ms > 86400000 ? 86400000 : c->timeout_ms));
     SET(OPT_ERRORBUFFER, message);
     SET(OPT_WRITEFUNCTION, on_body);
-    SET(OPT_WRITEDATA, (void *)&t);
+    SET(OPT_WRITEDATA, (void *)t);
     SET(OPT_HEADERFUNCTION, on_header);
-    SET(OPT_HEADERDATA, (void *)&t);
+    SET(OPT_HEADERDATA, (void *)t);
     SET(OPT_XFERINFOFUNCTION, on_progress);
-    SET(OPT_XFERINFODATA, (void *)&t);
+    SET(OPT_XFERINFODATA, (void *)t);
     SET(OPT_NOPROGRESS, 0L);
     curl.easy_setopt(h, OPT_SUPPRESS_CONNECT_HEADERS, 1L); /* absent before 7.54 */
     if (c->body_len || (strcmp(c->method, "GET") != 0 && strcmp(c->method, "HEAD") != 0)) {
@@ -203,15 +227,108 @@ const char *http_send(HttpCall *c, HttpReply *r) {
     }
     if (strcmp(c->method, "HEAD") == 0) SET(OPT_NOBODY, 1L);
     else SET(OPT_CUSTOMREQUEST, c->method);
-    SET(OPT_HTTPHEADER, list);
+    SET(OPT_HTTPHEADER, *list);
 #undef SET
 #undef ADD
+    return ok;
+}
+
+static const char *describe(Transfer *t, const char *message, int code) {
+    if (t->too_large) return "the response is larger than 64 MB";
+    return arena_printf("%s", *message ? message : curl.easy_strerror(code));
+}
+
+const char *http_send(HttpCall *c, HttpReply *r) {
+    const char *missing = unavailable();
+    if (missing) return missing;
+    void *h = curl.easy_init();
+    if (!h) return "libcurl could not start a request";
+    Transfer t = {.call = c, .reply = r};
+    char message[ERROR_SIZE] = {0};
+    void *list = NULL;
+    bool ok = configure(h, &t, message, &list);
     int code = ok ? curl.easy_perform(h) : -1;
     if (code == 0) curl.easy_getinfo(h, INFO_RESPONSE_CODE, &r->status);
     curl.easy_cleanup(h);
     curl.slist_free_all(list);
     if (!ok) return "libcurl did not accept the request";
-    if (t.too_large) return "the response is larger than 64 MB";
-    if (code == 0) return NULL;
-    return arena_printf("%s", *message ? message : curl.easy_strerror(code));
+    return code == 0 && !t.too_large ? NULL : describe(&t, message, code);
+}
+
+/* ---- streams ---- */
+
+struct HttpStream {
+    HttpCall call;
+    HttpReply reply; /* the body holds what has arrived and was not yet taken */
+    Transfer t;
+    char message[ERROR_SIZE];
+    void *easy, *multi, *list;
+    bool announced, done;
+    int code;
+};
+
+/* libcurl's CURLMsg */
+typedef struct {
+    int msg;
+    void *easy;
+    union {
+        void *whatever;
+        int result;
+    } data;
+} Message;
+
+HttpStream *http_open(HttpCall *c, const char **error) {
+    if ((*error = unavailable())) return NULL;
+    HttpStream *s = xmalloc(sizeof *s);
+    memset(s, 0, sizeof *s);
+    s->call = *c;
+    s->t = (Transfer){.call = &s->call, .reply = &s->reply};
+    s->easy = curl.easy_init();
+    s->multi = curl.multi_init();
+    if (s->easy && s->multi && configure(s->easy, &s->t, s->message, &s->list) &&
+        curl.multi_add_handle(s->multi, s->easy) == 0)
+        return s;
+    http_close(s);
+    *error = "libcurl did not accept the request";
+    return NULL;
+}
+
+HttpStep http_next(HttpStream *s, HttpReply *r, const char **error) {
+    for (;;) {
+        /* A response without a body has its headers only when it is done. */
+        if (!s->announced && (s->t.headers_done || (s->done && s->code == 0))) {
+            s->announced = true;
+            r->status = s->reply.status;
+            r->headers.v = s->reply.headers.v; /* handed over */
+            r->headers.n = s->reply.headers.n;
+            memset(&s->reply.headers, 0, sizeof s->reply.headers);
+            return HTTP_STARTED;
+        }
+        if (s->announced && s->reply.body.len) {
+            r->body = s->reply.body;
+            memset(&s->reply.body, 0, sizeof s->reply.body);
+            return HTTP_DATA;
+        }
+        if (s->done) {
+            if (s->code == 0) return HTTP_FINISHED;
+            *error = describe(&s->t, s->message, s->code);
+            return HTTP_FAILED;
+        }
+        if (s->call.cancelled(s->call.ctx)) return *error = "cancelled", HTTP_FAILED;
+        int running = 0, left = 0;
+        if (curl.multi_perform(s->multi, &running) != 0) return *error = "libcurl failed", HTTP_FAILED;
+        for (Message *m; (m = curl.multi_info_read(s->multi, &left));)
+            if (m->msg == 1) s->done = true, s->code = m->data.result;
+        if (!s->done && !s->reply.body.len) curl.multi_wait(s->multi, NULL, 0, 50, NULL);
+    }
+}
+
+void http_close(HttpStream *s) {
+    if (s->multi && s->easy) curl.multi_remove_handle(s->multi, s->easy);
+    if (s->easy) curl.easy_cleanup(s->easy);
+    if (s->multi) curl.multi_cleanup(s->multi);
+    if (s->list) curl.slist_free_all(s->list);
+    buf_free(&s->reply.body);
+    free(s->reply.headers.v);
+    free(s);
 }

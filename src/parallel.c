@@ -36,6 +36,7 @@ static Value copy_value(Interp *to, Value v) {
     Value r;
     switch (o->kind) {
     case O_TEXT: return new_text(to, o->u.s, (size_t)o->n);
+    case O_BYTES: return new_bytes(to, o->u.s, (size_t)o->n);
     case O_CAP: return new_cap(to, o->tag, o->u.s);
     case O_AGG:
         r = new_agg(to, o->tag, (int)o->n);
@@ -82,7 +83,7 @@ static void *task_thread(void *arg) {
     return NULL;
 }
 
-static Task *start_task(Interp *in, Expr *call, Value *args, int64_t index, uint64_t steps, size_t mem) {
+static Task *start_task(Interp *in, Expr *call, Value *args, int64_t index, uint64_t steps, size_t mem, int64_t deadline) {
     Task *t = xmalloc(sizeof *t);
     memset(t, 0, sizeof *t);
     interp_init(&t->in, in->prog, in->host);
@@ -95,6 +96,7 @@ static Task *start_task(Interp *in, Expr *call, Value *args, int64_t index, uint
     t->in.root_mod = in->depth ? in->frames[in->depth - 1].d->mod : in->root_mod;
     t->in.stack_limit = in->stack_limit;
     atomic_init(&t->cancel.on, false);
+    t->cancel.deadline = deadline;
     t->cancel.up = in->cancel;
     t->in.cancel = &t->cancel;
     t->call = call;
@@ -122,16 +124,18 @@ typedef struct {
     Task *t;
     Value list;
     int64_t index;
+    bool option;
 } Take;
 
 static void take_result(Interp *in, void *arg) {
     Take *k = arg;
     pass_output(in, &k->t->in);
     Value v = copy_value(in, k->t->result);
+    if (k->option) v = v_some(in, v);
     k->list.u.o->u.v[k->index] = v;
 }
 
-Value run_tasks(Interp *in, Expr **calls, bool single, Value *args, const int *first, int64_t n) {
+Value run_tasks(Interp *in, Expr **calls, bool single, Value *args, const int *first, int64_t n, int64_t within) {
     Value results = new_list(in, n);
     if (n == 0) return results;
     Task *live[WINDOW];
@@ -142,21 +146,43 @@ Value run_tasks(Interp *in, Expr **calls, bool single, Value *args, const int *f
     size_t mem = (in->max_mem - in->mem) / (size_t)(n < WINDOW ? n : WINDOW);
     Fault f = {0};
     in->groups++;
+    /* Which tasks were too late is a fact about the outside world: it is
+     * recorded, and a replay takes it from the journal instead of the clock. */
+    bool *late = NULL, replayed = false;
+    int64_t deadline = 0;
+    if (within) {
+        late = xmalloc((size_t)n);
+        memset(late, 0, (size_t)n);
+        replayed = recall_late(in, within, n, late);
+        if (!replayed && !add_i64(monotonic_ms(), within, &deadline)) deadline = INT64_MAX;
+    }
     while (joined < n && !f.kind) {
         while (started < n && started < joined + window) {
             Expr *call = calls[single ? 0 : started];
             Value *a = args + (single ? started * call->nargs : first[started]);
-            live[started % WINDOW] = start_task(in, call, a, started, steps, mem);
+            if (within && !replayed && monotonic_ms() >= deadline) late[started] = true;
+            live[started % WINDOW] = late && late[started] ? NULL : start_task(in, call, a, started, steps, mem, deadline);
             started++;
         }
         Task *t = live[joined % WINDOW];
+        if (!t) {
+            results.u.o->u.v[joined++] = v_tag(0);
+            continue;
+        }
         if (t->threaded) pthread_join(t->thread, NULL);
+        if (!t->ok && deadline && strcmp(t->in.fault.kind, "cancelled") == 0 && !interp_cancelled(in)) {
+            /* It leaves no trace, so that what follows does not depend on how far it got. */
+            late[joined] = true;
+            end_task(t);
+            results.u.o->u.v[joined++] = v_tag(0);
+            continue;
+        }
         used += t->in.steps;
         if (!t->ok) {
             pass_output(in, &t->in);
             f = t->in.fault;
         } else {
-            Take k = {t, results, joined};
+            Take k = {t, results, joined, within != 0};
             uint64_t before = in->steps;
             if (!interp_protect(in, take_result, &k)) f = in->fault;
             in->steps = before; /* counted below, together */
@@ -170,13 +196,23 @@ Value run_tasks(Interp *in, Expr **calls, bool single, Value *args, const int *f
         end_task(t);
         joined++;
     }
-    for (int64_t i = joined; i < started; i++) atomic_store(&live[i % WINDOW]->cancel.on, true);
+    for (int64_t i = joined; i < started; i++)
+        if (live[i % WINDOW]) atomic_store(&live[i % WINDOW]->cancel.on, true);
     for (int64_t i = joined; i < started; i++) {
         Task *t = live[i % WINDOW];
+        if (!t) continue;
         if (t->threaded) pthread_join(t->thread, NULL);
         end_task(t);
     }
-    if (f.kind) pass_fault(in, &f);
+    const char *failed = NULL;
+    if (within && !replayed) failed = record_late(in, within, n, late);
+    free(late);
+    if (f.kind) {
+        /* If this task must stop too, that is the reason, not its child. */
+        if (strcmp(f.kind, "cancelled") == 0 && interp_cancelled(in)) raise_cancelled(in);
+        pass_fault(in, &f);
+    }
+    if (failed) raise_fault(in, "journal_failed", NULL, 0, 0, "%s", failed);
     in->steps += used;
     return results;
 }

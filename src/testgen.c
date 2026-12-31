@@ -110,6 +110,12 @@ static bool gen(Gen *g, Type *t, int depth, Value *out) {
         return true;
     }
     case TY_TEXT: return *out = gen_text(g), true;
+    case TY_BYTES: {
+        char data[64];
+        size_t n = pick(g, (uint64_t)(g->size < 63 ? g->size : 63) + 1);
+        for (size_t i = 0; i < n; i++) data[i] = (char)(pick(g, 3) ? 'a' + (int)pick(g, 4) : (int)pick(g, 256));
+        return *out = new_bytes(in, data, n), true;
+    }
     case TY_LIST:
         *out = new_list(in, 0);
         for (uint64_t n = pick(g, width + 1); n > 0; n--) {
@@ -233,6 +239,15 @@ static void simpler(Interp *in, Type *t, Value v, Values *out, int depth) {
         }
         break;
     }
+    case TY_BYTES: {
+        Obj *o = v.u.o;
+        if (o->n == 0) break;
+        vec_push(*out, new_bytes(in, "", 0));
+        vec_push(*out, new_bytes(in, o->u.s, (size_t)o->n / 2));
+        vec_push(*out, new_bytes(in, o->u.s + 1, (size_t)o->n - 1));
+        vec_push(*out, new_bytes(in, o->u.s, (size_t)o->n - 1));
+        break;
+    }
     case TY_LIST: {
         Obj *o = v.u.o;
         if (o->n == 0) break;
@@ -341,6 +356,24 @@ static void reduce(Interp *in, Case *c, Fault *f) {
     }
 }
 
+static const char *show_arguments(Case *c) {
+    Buf b = {0};
+    buf_putc(&b, '{');
+    for (int i = 0; i < c->d->params.n; i++) {
+        Buf v = {0};
+        show_value(&v, c->args[i], c->d->params.v[i].te->type, 2000);
+        if (i) buf_putc(&b, ',');
+        json_cstr(&b, c->d->params.v[i].name);
+        buf_putc(&b, ':');
+        json_str(&b, buf_str(&v), v.len);
+        buf_free(&v);
+    }
+    buf_putc(&b, '}');
+    const char *s = arena_strn(buf_str(&b), b.len);
+    buf_free(&b);
+    return s;
+}
+
 typedef struct {
     const char *kind, *status;
     int cases;
@@ -383,19 +416,7 @@ static Outcome run_one(Interp *in, Gen *g, Decl *d, int cases, uint64_t seed) {
         o.status = "fail";
         o.fault = in->fault;
         reduce(in, &c, &o.fault);
-        Buf b = {0};
-        for (int i = 0; i < d->params.n; i++) {
-            Buf v = {0};
-            show_value(&v, c.args[i], d->params.v[i].te->type, 2000);
-            buf_puts(&b, i ? "," : "{");
-            json_cstr(&b, d->params.v[i].name);
-            buf_putc(&b, ':');
-            json_str(&b, buf_str(&v), v.len);
-            buf_free(&v);
-        }
-        if (d->params.n) buf_putc(&b, '}');
-        o.counterexample = d->params.n ? arena_strn(buf_str(&b), b.len) : NULL;
-        buf_free(&b);
+        o.counterexample = d->params.n ? show_arguments(&c) : NULL;
         break;
     }
     if (o.cases == 0) o.status = "inconclusive";
@@ -412,6 +433,38 @@ static bool testable(Decl *d) {
     for (int i = 0; i < d->params.n; i++)
         if (d->params.v[i].te->type->kind == TY_CAP) return false;
     return ensures;
+}
+
+const char *refute_by_running(Program *p, Decl *d) {
+    if (d->tparams.n) d = d->sample;
+    if (!d || d->params.n > MAX_PARAMS) return NULL;
+    for (int i = 0; i < d->params.n; i++)
+        if (d->params.v[i].te->type->kind == TY_CAP) return NULL;
+    Interp in;
+    interp_init(&in, p, NULL);
+    in.max_steps = 100000;
+    in.max_mem = (size_t)16 << 20;
+    Gen g = {.in = &in, .rng = 1};
+    Decl **deps;
+    int n = closure(decl_origin(d), &deps);
+    for (int i = 0; i < n; i++) visit_decl_nodes(deps[i], harvest, &g);
+    free(deps);
+    const char *found = NULL;
+    Case c = {.d = d};
+    int cases = d->params.n ? 60 : 1, slow = 0;
+    for (int i = 0; i < cases && !found && slow < 5; i++) {
+        interp_reset(&in);
+        g.size = 1 + i * 20 / cases;
+        GenArgs ga = {&g, &c, false};
+        if (!interp_protect(&in, run_gen, &ga) || !ga.ok || attempt(&in, &c)) continue;
+        const char *k = in.fault.kind;
+        if (strcmp(k, "step_limit") == 0 || strcmp(k, "memory_limit") == 0 || strcmp(k, "call_depth") == 0) slow++;
+        else found = show_arguments(&c);
+    }
+    free(g.ints.v);
+    free(g.texts.v);
+    interp_free(&in);
+    return found;
 }
 
 int run_tests(Program *p, int cases, uint64_t seed, Cache *cache, bool json, Buf *out) {

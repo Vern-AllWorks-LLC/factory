@@ -1,0 +1,38 @@
+record Blob {
+    name: Text,
+    data: Bytes,
+}
+
+test "bytes" {
+    let b: Bytes = bytes.from_text("aé");
+    expect bytes.length(b) == 3 && bytes.at(b, 1) == 195;
+    expect bytes.to_text(b) == Some("aé");
+    expect bytes.to_text(bytes.slice(b, 0, 2)) == None;
+    expect bytes.concat(bytes.slice(b, 0, 2), bytes.slice(b, 2, 3)) == b;
+    expect bytes.from_list([97, 195, 169]) == b;
+    expect bytes.index_of(b, bytes.from_list([169])) == Some(2);
+    expect bytes.index_of(b, bytes.from_text("z")) == None;
+    expect bytes.to_base64(bytes.from_list([])) == "";
+    expect bytes.to_base64(bytes.from_text("f")) == "Zg==";
+    expect bytes.to_base64(bytes.from_text("foobar")) == "Zm9vYmFy";
+    expect bytes.from_base64("Zm8=") == Some(bytes.from_text("fo"));
+}
+
+test "malformed base64 is refused" {
+    for t in ["Z", "Zg=", "Zg", "Zh==", "Zm9=", "=Zg=", "Zg==Zg==", "Zm 9", "Zm9v\n"] {
+        expect bytes.from_base64(t) == None;
+    }
+}
+
+test "bytes survive base64 and JSON" (b: Bytes, blob: Blob) {
+    expect bytes.from_base64(bytes.to_base64(b)) == Some(b);
+    let back: Result<Blob, Text> = json.decode(json.encode(blob));
+    expect back == Ok(blob);
+}
+
+test "changing bytes leaves other holders alone" {
+    var b: Bytes = bytes.from_text("a");
+    let old: Bytes = b;
+    set b = bytes.concat(b, b);
+    expect old == bytes.from_text("a") && bytes.length(b) == 2;
+}

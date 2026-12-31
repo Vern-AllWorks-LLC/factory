@@ -9,6 +9,7 @@
 #include "builtins.h"
 #include "interp.h"
 #include "json.h"
+#include "query.h"
 
 /* ---- types ---- */
 
@@ -57,6 +58,7 @@ const char *type_name(Type *t) {
     case TY_INT: return "Int";
     case TY_FLOAT: return "Float";
     case TY_TEXT: return "Text";
+    case TY_BYTES: return "Bytes";
     case TY_LIST: return arena_printf("List<%s>", type_name(t->a));
     case TY_OPTION: return arena_printf("Option<%s>", type_name(t->a));
     case TY_RESULT: return arena_printf("Result<%s, %s>", type_name(t->a), type_name(t->b));
@@ -87,7 +89,7 @@ static bool builtin_type(const char *name, TypeKind *k, int *nargs, int *cap) {
         TypeKind k;
         int nargs;
     } table[] = {{"Unit", TY_UNIT, 0},     {"Bool", TY_BOOL, 0},     {"Int", TY_INT, 0},
-                 {"Float", TY_FLOAT, 0},   {"Text", TY_TEXT, 0},     {"List", TY_LIST, 1},
+                 {"Float", TY_FLOAT, 0},   {"Text", TY_TEXT, 0}, {"Bytes", TY_BYTES, 0},     {"List", TY_LIST, 1},
                  {"Option", TY_OPTION, 1}, {"Result", TY_RESULT, 2}, {"Map", TY_MAP, 2}};
     *cap = 0;
     for (size_t i = 0; i < sizeof table / sizeof *table; i++)
@@ -162,6 +164,18 @@ static void init_builtins(Module *prelude) {
 
 /* ---- module loading ---- */
 
+const SourceFile *memory_files;
+int memory_file_count;
+
+static bool read_source(const char *path, Buf *out) {
+    for (int i = 0; i < memory_file_count; i++)
+        if (strcmp(memory_files[i].path, path) == 0) {
+            buf_putn(out, memory_files[i].text, memory_files[i].len);
+            return true;
+        }
+    return read_file(path, out);
+}
+
 static Module *new_module(Program *p, const char *path, const char *src, size_t len) {
     Module *m = arena(sizeof *m);
     m->prog = p;
@@ -223,7 +237,7 @@ static void load_imports(Module *m) {
         if (!found) {
             Buf src = {0};
             errno = 0;
-            bool ok = read_file(path, &src);
+            bool ok = read_source(path, &src);
             if (ok && src.len > 16u << 20) ok = false, errno = EFBIG;
             if (!ok) {
                 diag(m, SEV_ERROR, "IMPORT_FAILED", im->start, im->end, "cannot read `%s`: %s", path,
@@ -260,7 +274,7 @@ static void load_imports(Module *m) {
 Program *load_program(const char *path, const char *override) {
     Buf src = {0};
     if (override) buf_puts(&src, override);
-    else if (!read_file(path, &src)) return NULL;
+    else if (!read_source(path, &src)) return NULL;
     if (src.len > 16u << 20) {
         errno = EFBIG;
         return NULL;
@@ -410,7 +424,7 @@ static Decl *resolve_type_decl(Checker *c, const char *mod, const char *name, in
     Near near = {name, NULL, 99};
     for (int i = 0; i < m->decls.n; i++)
         if (m->decls.v[i]->kind <= D_REFINE) consider(&near, m->decls.v[i]->name);
-    static const char *const base[] = {"Unit", "Bool", "Int", "Float", "Text", "List", "Option", "Result", "Map"};
+    static const char *const base[] = {"Unit", "Bool", "Int", "Float", "Text", "Bytes", "List", "Option", "Result", "Map"};
     for (size_t i = 0; !mod && i < sizeof base / sizeof *base; i++) consider(&near, base[i]);
     for (int i = 0; !mod && i < CAP_COUNT; i++) consider(&near, cap_names[i]);
     suggest(e, &near, ns, ne);
@@ -585,6 +599,8 @@ static Type *mismatch(Checker *c, Expr *e, Type *want, Type *got) {
         text = arena_printf("Ok(%s)", src);
     } else if (want->kind == TY_TEXT && got->kind == TY_INT) {
         text = arena_printf("int.to_text(%s)", src);
+    } else if (want->kind == TY_BYTES && got->kind == TY_TEXT) {
+        text = arena_printf("bytes.from_text(%s)", src);
     } else if (want->kind == TY_TEXT && got->kind == TY_FLOAT) {
         text = arena_printf("float.to_text(%s)", src);
     } else if (want->kind == TY_TEXT && got->kind == TY_BOOL) {
@@ -868,7 +884,7 @@ static Type *unknown_function(Checker *c, Expr *e) {
         suggest(d, &near, e->name_start, e->name_end);
     } else if (find_local(c, e->mod)) {
         Type *t = find_local(c, e->mod)->type;
-        static const char *const ns[] = {[TY_TEXT] = "text", [TY_LIST] = "list", [TY_MAP] = "map",
+        static const char *const ns[] = {[TY_TEXT] = "text", [TY_BYTES] = "bytes", [TY_LIST] = "list", [TY_MAP] = "map",
                                          [TY_INT] = "int", [TY_FLOAT] = "float", [TY_OPTION] = "option",
                                          [TY_RESULT] = "result", [TY_VAR] = NULL};
         diag(c->m, SEV_ERROR, "NO_METHODS", e->start, e->name_end,
@@ -1303,11 +1319,20 @@ static Type *infer(Checker *c, Expr *e, Type *want) {
             diag(c->m, SEV_ERROR, "BAD_TYPE", list->start, list->end, "`parallel` needs a List, not %s", type_name(xs));
         int mark = c->locals.n;
         e->index = add_local(c, e->name, xs->kind == TY_LIST ? xs->a : T_ERR_, e->name_start, e->name_end);
-        Type *t = check_task(c, call, want && want->kind == TY_LIST ? want->a : NULL);
+        Type *item = want && want->kind == TY_LIST ? want->a : NULL;
+        bool within = e->nargs == 3;
+        if (within) item = item && item->kind == TY_OPTION ? item->a : NULL;
+        Type *t = check_task(c, call, item);
         pop_locals(c, mark);
+        if (within) check_expr(c, e->args[2], NULL);
         if (t->kind == TY_ERROR || xs->kind == TY_ERROR) return T_ERR_;
-        return wrap(TY_LIST, t, NULL);
+        /* A task that misses the deadline gives None. */
+        return wrap(TY_LIST, within ? wrap(TY_OPTION, t, NULL) : t, NULL);
     }
+    case E_WITHIN:
+        check_expr(c, e->args[0], type_make(TY_CAP, NULL, NULL, NULL, CAP_CLOCK, NULL));
+        check_expr(c, e->args[1], T_INT_);
+        return T_UNIT_;
     case E_HOLE: {
         if (!want) return unknown_type(c, e);
         if (want->kind == TY_ERROR) return want;
@@ -1453,18 +1478,29 @@ static void check_invariants(Checker *c, Stmt *s) {
     const char *outer = c->pure;
     c->pure = "an invariant";
     for (int i = 0; i < s->invariants.n; i++) check_expr(c, s->invariants.v[i].e, T_BOOL_);
+    for (int i = 0; i < s->measure.n; i++) check_expr(c, s->measure.v[i], T_INT_);
     c->pure = outer;
 }
 
 /* Tasks cannot name each other, because their names appear only after the block. */
 static void check_parallel(Checker *c, Stmt *s) {
+    if (s->e) check_expr(c, s->e, NULL);
     for (int i = 0; i < s->body.n; i++) {
         Stmt *t = s->body.v[i];
         if (t->kind != S_LET || !t->te) {
             err(c, "BAD_PARALLEL", t->start, t->end, "a `parallel` block holds only `let name: Type = function(...);`");
             continue;
         }
-        check_task(c, t->e, resolve_type(c, t->te, false));
+        Type *want = resolve_type(c, t->te, false);
+        if (s->e && want->kind != TY_OPTION && want->kind != TY_ERROR) {
+            Diag *d = diag(c->m, SEV_ERROR, "BAD_PARALLEL", t->te->start, t->te->end,
+                           "with a deadline each result is an Option, which is None if the task was too late");
+            const char *text = arena_printf("Option<%s>", type_name(want));
+            diag_fix(d, FIX_SUGGESTION, t->te->start, t->te->end, text, arena_printf("write `%s`", text));
+        } else if (s->e && want->kind == TY_OPTION) {
+            want = want->a;
+        }
+        check_task(c, t->e, want);
     }
     for (int i = 0; i < s->body.n; i++) {
         Stmt *t = s->body.v[i];
@@ -1677,6 +1713,7 @@ static void check_body(Checker *c, Decl *d) {
             /* Every `ensures` shares the slot after the parameters. */
             c->nslots = k->ensures ? slots : c->nslots;
         }
+        for (int i = 0; i < d->measure.n; i++) check_expr(c, d->measure.v[i], T_INT_);
         c->nslots = d->params.n + 1;
         c->pure = d->kind == D_TEST ? "a test" : NULL;
         c->ret = d->kind == D_FN ? d->te->type : NULL;
@@ -1894,5 +1931,11 @@ void check_program(Program *p) {
         if (m != p->prelude && m->parsed_ok) check_canonical(m);
     }
     free(c.locals.v);
-    if (!p->errors) check_static_contracts(p);
+    if (p->errors) return;
+    /* A measure is compared between calls within a group. */
+    bool measured = false;
+    for (int i = 0; i < p->mods.n; i++)
+        for (int j = 0; j < p->mods.v[i]->decls.n; j++) measured |= p->mods.v[i]->decls.v[j]->measure.n > 0;
+    if (measured) find_groups(p);
+    check_static_contracts(p);
 }

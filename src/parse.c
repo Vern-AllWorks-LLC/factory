@@ -651,12 +651,27 @@ static Expr *parse_expr(Parser *p) {
     return e;
 }
 
+/* within(clock, milliseconds), straight after `parallel` */
+static Expr *parse_within(Parser *p) {
+    if (!at_word(p, "within") || peek(p, 1)->kind != T_LPAREN) return NULL;
+    Expr *e = new_expr(E_WITHIN, advance(p)->start);
+    advance(p);
+    parse_args(p, e, T_RPAREN, "`,` or `)`");
+    e->end = prev(p)->end;
+    if (e->nargs != 2) {
+        diag(p->m, SEV_ERROR, "BAD_PARALLEL", e->start, e->end, "a deadline is `within(clock, milliseconds)`");
+        bail(p);
+    }
+    return e;
+}
+
 /* The right-hand side of a statement, where `try` is allowed. */
 static Expr *parse_rhs(Parser *p) {
     if (at(p, T_PARALLEL)) {
         Expr *e = new_expr(E_PARALLEL, advance(p)->start);
-        e->args = arena(2 * sizeof *e->args);
-        e->nargs = 2;
+        e->args = arena(3 * sizeof *e->args);
+        e->args[2] = parse_within(p);
+        e->nargs = e->args[2] ? 3 : 2;
         e->args[0] = parse_expr(p);
         need(p, T_FOR, "`for name in list`");
         Token *t = need(p, T_LOWER, "a name in lower_snake_case");
@@ -740,6 +755,15 @@ static void parse_invariants(Parser *p, Contracts *out) {
     }
 }
 
+static void parse_measure(Parser *p, Measure *out) {
+    if (!at_word(p, "decreases")) return;
+    advance(p);
+    do {
+        if (out->n == MAX_MEASURE) fail(p, "at most three measures");
+        vec_push(*out, parse_expr(p));
+    } while (accept(p, T_COMMA));
+}
+
 static void parse_if(Parser *p, Stmt *s) {
     s->kind = S_IF;
     s->e = parse_expr(p);
@@ -786,6 +810,7 @@ static Stmt *parse_stmt(Parser *p) {
         s->kind = S_WHILE;
         s->e = parse_expr(p);
         parse_invariants(p, &s->invariants);
+        parse_measure(p, &s->measure);
         parse_block(p, &s->body);
         semi = false;
         break;
@@ -796,12 +821,17 @@ static Stmt *parse_stmt(Parser *p) {
         need(p, T_IN, "`in`");
         s->e = parse_expr(p);
         parse_invariants(p, &s->invariants);
+        if (at_word(p, "decreases")) {
+            diag(p->m, SEV_ERROR, "SYNTAX", cur(p)->start, cur(p)->end, "a `for` loop always ends, so it has no measure");
+            bail(p);
+        }
         parse_block(p, &s->body);
         semi = false;
         break;
     case T_PARALLEL:
         advance(p);
         s->kind = S_PARALLEL;
+        s->e = parse_within(p);
         parse_block(p, &s->body);
         semi = false;
         break;
@@ -946,6 +976,7 @@ static void parse_decl(Parser *p) {
         advance(p);
         d->te = parse_type(p);
         parse_contracts(p, d);
+        parse_measure(p, &d->measure);
         parse_block(p, &d->body);
     } else if (at_word(p, "test") && peek(p, 1)->kind == T_TEXT) {
         advance(p);

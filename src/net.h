@@ -32,6 +32,14 @@ typedef struct {
 const char *url_host(const char *url, Buf *host);
 /* Why a request cannot be sent as given, or NULL. */
 const char *http_invalid(HttpCall *c);
+/* A response read as it arrives. The call's text and body must stay valid until http_close. */
+typedef struct HttpStream HttpStream;
+typedef enum { HTTP_STARTED, HTTP_DATA, HTTP_FINISHED, HTTP_FAILED } HttpStep;
+HttpStream *http_open(HttpCall *c, const char **error);
+/* STARTED fills in the status and headers, DATA the body, FAILED the error. */
+HttpStep http_next(HttpStream *s, HttpReply *r, const char **error);
+void http_close(HttpStream *s);
+
 /* Returns an error message, or NULL. */
 const char *http_send(HttpCall *c, HttpReply *r);
 

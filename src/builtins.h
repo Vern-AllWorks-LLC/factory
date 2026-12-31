@@ -43,6 +43,16 @@
     PURE(TEXT_CODE, "text.code(t: Text) -> Int", "First code point; t must not be empty.")         \
     PURE(TEXT_FROM_CODE, "text.from_code(code: Int) -> Option<Text>", "Text of one code point; None if invalid.") \
     PURE(TEXT_SHA256, "text.sha256(t: Text) -> Text", "SHA-256 of the UTF-8 bytes, in hex.")       \
+    PURE(BYTES_FROM_TEXT, "bytes.from_text(t: Text) -> Bytes", "The UTF-8 bytes of a text.")       \
+    PURE(BYTES_TO_TEXT, "bytes.to_text(b: Bytes) -> Option<Text>", "The text, or None if the bytes are not UTF-8.") \
+    PURE(BYTES_FROM_LIST, "bytes.from_list(values: List<Int>) -> Bytes", "One byte per item; each must be 0 to 255.") \
+    PURE(BYTES_FROM_BASE64, "bytes.from_base64(t: Text) -> Option<Bytes>", "Decode padded base64; None if malformed.") \
+    PURE(BYTES_TO_BASE64, "bytes.to_base64(b: Bytes) -> Text", "Padded base64.")                   \
+    PURE(BYTES_LENGTH, "bytes.length(b: Bytes) -> Int", "Number of bytes.")                        \
+    PURE(BYTES_AT, "bytes.at(b: Bytes, index: Int) -> Int", "A byte, 0 to 255; requires 0 <= index < length.") \
+    PURE(BYTES_SLICE, "bytes.slice(b: Bytes, from: Int, to: Int) -> Bytes", "Bytes from..to; requires 0 <= from <= to <= length.") \
+    PURE(BYTES_CONCAT, "bytes.concat(a: Bytes, b: Bytes) -> Bytes", "a followed by b.")            \
+    PURE(BYTES_INDEX_OF, "bytes.index_of(b: Bytes, part: Bytes) -> Option<Int>", "Index of the first occurrence.") \
     PURE(LIST_LENGTH, "list.length(xs: List<T>) -> Int", "Number of items.")                       \
     PURE(LIST_AT, "list.at(xs: List<T>, index: Int) -> T", "The item; requires 0 <= index < length.") \
     PURE(LIST_GET, "list.get(xs: List<T>, index: Int) -> Option<T>", "The item, or None when out of range.") \
@@ -71,6 +81,8 @@
     EFFECT(CONSOLE_ERROR, "console.error(console: Console, line: Text) -> Unit", "Write a line to standard error.") \
     EFFECT(CONSOLE_READ_LINE, "console.read_line(console: Console) -> Option<Text>", "Read a line from standard input; None at the end.") \
     EFFECT(FILE_READ, "file.read(files: FileRead, path: Text) -> Result<Text, Text>", "Read a UTF-8 file.") \
+    EFFECT(FILE_READ_BYTES, "file.read_bytes(files: FileRead, path: Text) -> Result<Bytes, Text>", "Read any file.") \
+    EFFECT(FILE_WRITE_BYTES, "file.write_bytes(files: FileWrite, path: Text, content: Bytes) -> Result<Unit, Text>", "Create or replace a file.") \
     EFFECT(FILE_LIST, "file.list(files: FileRead, path: Text) -> Result<List<Text>, Text>", "Sorted names in a folder; `.` is the granted folder.") \
     EFFECT(FILE_WRITE, "file.write(files: FileWrite, path: Text, content: Text) -> Result<Unit, Text>", "Create or replace a file.") \
     EFFECT(FILE_REMOVE, "file.remove(files: FileWrite, path: Text) -> Result<Unit, Text>", "Delete a file.") \
@@ -79,7 +91,8 @@
     EFFECT(CLOCK_SLEEP_MS, "clock.sleep_ms(clock: Clock, duration: Int) -> Unit", "Pause; requires duration >= 0.") \
     EFFECT(RANDOM_INT, "random.int(random: Random, from: Int, to: Int) -> Int", "Uniform, from inclusive to exclusive; requires from < to.") \
     EFFECT(PROCESS_RUN, "process.run(process: Process, command: List<Text>, input: Text, timeout_ms: Int) -> Result<ProcessOutput, Text>", "Run a granted program directly, without a shell.") \
-    EFFECT(NET_REQUEST, "net.request(net: Net, request: HttpRequest) -> Result<HttpResponse, Text>", "Send an HTTP or HTTPS request to a granted host. Redirects are returned, not followed.")
+    EFFECT(NET_REQUEST, "net.request(net: Net, request: HttpRequest) -> Result<HttpResponse, Text>", "Send an HTTP or HTTPS request to a granted host. Redirects are returned, not followed.") \
+    EFFECT(NET_STREAM, "net.stream(net: Net, request: HttpRequest) -> List<HttpEvent>", "The events of an HTTP exchange. A for loop gets each one as it happens; leaving the loop ends the exchange.")
 
 #define AS_ID(id, sig, doc) B_##id,
 typedef enum { BUILTINS(AS_ID, AS_ID) B_COUNT } BuiltinId;
@@ -110,14 +123,21 @@ extern Builtin builtins[B_COUNT];
     "    method: Text,\n"              \
     "    url: Text,\n"                 \
     "    headers: Map<Text, Text>,\n"  \
-    "    body: Text,\n"                \
+    "    body: Bytes,\n"               \
     "    timeout_ms: Int,\n"           \
     "}\n"                              \
     "\n"                               \
     "record HttpResponse {\n"          \
     "    status: Int,\n"               \
     "    headers: Map<Text, Text>,\n"  \
-    "    body: Text,\n"                \
+    "    body: Bytes,\n"               \
+    "}\n"                              \
+    "\n"                               \
+    "enum HttpEvent {\n"               \
+    "    Started(status: Int, headers: Map<Text, Text>),\n" \
+    "    Data(bytes: Bytes),\n"        \
+    "    Finished,\n"                  \
+    "    Failed(problem: Text),\n"     \
     "}\n"
 
 #endif

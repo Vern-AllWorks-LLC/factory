@@ -83,6 +83,11 @@ void json_encode(Interp *in, Buf *b, Value v, Type *t) {
     case TY_INT: buf_printf(b, "%lld", (long long)v.u.i); break;
     case TY_FLOAT: format_float(b, v.u.f); break;
     case TY_TEXT: json_str(b, v.u.o->u.s, (size_t)v.u.o->n); break;
+    case TY_BYTES:
+        buf_putc(b, '"');
+        base64_encode(b, v.u.o->u.s, (size_t)v.u.o->n);
+        buf_putc(b, '"');
+        break;
     case TY_LIST:
         buf_putc(b, '[');
         for (int64_t i = 0; i < v.u.o->n; i++) {
@@ -488,6 +493,15 @@ static bool decode_inner(Scan *s, Type *t, Value *out) {
         return *out = v_float(d), true;
     }
     case TY_TEXT: return decode_text(s, out);
+    case TY_BYTES: {
+        Buf text = {0}, data = {0};
+        bool ok = scan_string(s, &text);
+        if (ok && !base64_decode(&data, buf_str(&text), text.len)) ok = fail(s, "expected padded base64");
+        if (ok) *out = new_bytes(in, buf_str(&data), data.len);
+        buf_free(&text);
+        buf_free(&data);
+        return ok;
+    }
     case TY_LIST: {
         if (!eat(s, '[')) return fail(s, "expected an array");
         *out = new_list(in, 0);
@@ -637,6 +651,7 @@ static void schema(Buf *b, Type *t, Decls *defs) {
     case TY_INT: buf_puts(b, "{\"type\":\"integer\"}"); break;
     case TY_FLOAT: buf_puts(b, "{\"type\":\"number\"}"); break;
     case TY_TEXT: buf_puts(b, "{\"type\":\"string\"}"); break;
+    case TY_BYTES: buf_puts(b, "{\"type\":\"string\",\"contentEncoding\":\"base64\"}"); break;
     case TY_LIST:
         buf_puts(b, "{\"type\":\"array\",\"items\":");
         schema(b, t->a, defs);

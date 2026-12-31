@@ -15,6 +15,9 @@
 
 uintptr_t main_stack_limit;
 
+/* Objects that hold bytes rather than values. */
+static bool raw(Obj *o) { return o->kind == O_TEXT || o->kind == O_CAP || o->kind == O_BYTES; }
+
 /* ---- limits and faults ---- */
 
 void guard_stack(Interp *in) {
@@ -24,13 +27,25 @@ void guard_stack(Interp *in) {
 }
 
 bool interp_cancelled(Interp *in) {
-    for (Cancel *c = in->cancel; c; c = c->up)
+    int64_t now = 0;
+    for (Cancel *c = in->cancel; c; c = c->up) {
         if (atomic_load_explicit(&c->on, memory_order_relaxed)) return true;
+        if (c->deadline && (now = now ? now : monotonic_ms()) >= c->deadline) return true;
+    }
     return false;
 }
 
+NORETURN void raise_cancelled(Interp *in) {
+    if (in->task_depth == 0) raise_fault(in, "time_limit", NULL, 0, 0, "the run used up its time");
+    raise_fault(in, "cancelled", NULL, 0, 0, "the task was cancelled");
+}
+
 void charge(Interp *in, uint64_t steps) {
-    if (in->cancel && interp_cancelled(in)) raise_fault(in, "cancelled", NULL, 0, 0, "the task was cancelled");
+    if (in->cancel) {
+        bool stop = false;
+        for (Cancel *c = in->cancel; c; c = c->up) stop |= atomic_load_explicit(&c->on, memory_order_relaxed);
+        if (stop || (++in->ticks % 256 == 0 && interp_cancelled(in))) raise_cancelled(in);
+    }
     in->steps += steps;
     if (in->steps > in->max_steps) {
         in->steps = in->max_steps;
@@ -180,6 +195,7 @@ bool interp_protect(Interp *in, void (*fn)(Interp *, void *), void *arg) {
     jmp_buf here;
     jmp_buf *volatile outer = in->handler;
     volatile int sp = in->sp, depth = in->depth;
+    Stream *volatile streams = in->streams;
     /* Everything allocated after the mark belongs to fn. */
     Obj *mark = xmalloc(sizeof *mark);
     memset(mark, 0, sizeof *mark);
@@ -196,13 +212,14 @@ bool interp_protect(Interp *in, void (*fn)(Interp *, void *), void *arg) {
     }
     in->handler = outer;
     if (!ok) {
+        while (in->streams != streams) stream_abandon(in);
         while (in->objs != mark) {
             Obj *o = in->objs;
             in->objs = o->next;
-            size_t item = o->kind == O_TEXT || o->kind == O_CAP ? 1
+            size_t item = raw(o) ? 1
                           : o->kind == O_MAP ? 2 * sizeof(Value) : sizeof(Value);
             if (o->kind != O_MARK) in->mem -= sizeof *o + (size_t)o->cap * item;
-            if (o->kind == O_TEXT || o->kind == O_CAP) free(o->u.s);
+            if (raw(o)) free(o->u.s);
             else free(o->u.v);
             free(o);
         }
@@ -232,7 +249,7 @@ void interp_init(Interp *in, Program *p, Host *host) {
 }
 
 static void obj_free_storage(Obj *o) {
-    if (o->kind == O_TEXT || o->kind == O_CAP) free(o->u.s);
+    if (raw(o)) free(o->u.s);
     else free(o->u.v);
     free(o);
 }
@@ -265,7 +282,7 @@ Value v_tag(int tag) { return (Value){.k = V_TAG, .u.i = tag}; }
 static Value v_obj(Obj *o) { return (Value){.k = V_OBJ, .u.o = o}; }
 
 static size_t item_size(Obj *o) {
-    return o->kind == O_TEXT || o->kind == O_CAP ? 1 : o->kind == O_MAP ? 2 * sizeof(Value) : sizeof(Value);
+    return raw(o) ? 1 : o->kind == O_MAP ? 2 * sizeof(Value) : sizeof(Value);
 }
 
 static void take_mem(Interp *in, size_t n) {
@@ -310,6 +327,12 @@ static Value text_take(Interp *in, const char *s, size_t n, int64_t chars) {
 }
 
 Value new_text(Interp *in, const char *s, size_t n) { return text_take(in, s, n, utf8_count(s, n)); }
+
+Value new_bytes(Interp *in, const char *s, size_t n) {
+    Value v = text_take(in, s, n, 0);
+    v.u.o->kind = O_BYTES;
+    return v;
+}
 
 Value new_list(Interp *in, int64_t n) {
     Obj *o = new_obj(in, O_LIST, n);
@@ -368,7 +391,7 @@ void decref(Interp *in, Value v) {
     while (dead) {
         Obj *o = dead;
         dead = o->next;
-        if (o->kind != O_TEXT && o->kind != O_CAP) {
+        if (!raw(o)) {
             int64_t n = o->kind == O_MAP ? 2 * o->n : o->n;
             for (int64_t i = 0; i < n; i++) {
                 Value c = o->u.v[i];
@@ -402,7 +425,7 @@ bool value_equal(Interp *in, Value a, Value b) {
     Obj *x = a.u.o, *y = b.u.o;
     if (x == y) return true;
     if (x->n != y->n || x->tag != y->tag) return false;
-    if (x->kind == O_TEXT || x->kind == O_CAP) {
+    if (raw(x)) {
         charge(in, (uint64_t)x->n / 64);
         return memcmp(x->u.s, y->u.s, (size_t)x->n) == 0;
     }
@@ -420,7 +443,7 @@ static Obj *own(Interp *in, Value v) {
     Obj *c = new_obj(in, o->kind, o->cap ? o->n + 1 : 0);
     c->tag = o->tag;
     c->chars = o->chars;
-    if (o->kind == O_TEXT) {
+    if (raw(o)) {
         memcpy(c->u.s, o->u.s, (size_t)o->n + 1);
     } else {
         int64_t n = o->kind == O_MAP ? 2 * o->n : o->n;
@@ -507,6 +530,14 @@ static void show(Buf *b, Value v, Type *t, size_t limit, int depth) {
             for (n = limit; n > 0 && ((unsigned char)o->u.s[n] & 0xc0) == 0x80;) n--;
         fmt_text_literal(b, o->u.s, n);
         if (cut) buf_puts(b, "...");
+        break;
+    }
+    case TY_BYTES: {
+        /* Like a map, bytes have no literal. */
+        size_t n = (size_t)v.u.o->n, room = limit - b->len;
+        buf_puts(b, "bytes{");
+        base64_encode(b, v.u.o->u.s, n < room ? n : room - room % 3);
+        buf_puts(b, n < room ? "}" : "...}");
         break;
     }
     case TY_LIST:
@@ -827,7 +858,58 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
         return new_text(in, tmp, 64);
     }
 
+    case B_BYTES_FROM_TEXT: return new_bytes(in, TXT(0)->u.s, (size_t)TXT(0)->n);
+    case B_BYTES_TO_TEXT:
+        charge(in, (uint64_t)TXT(0)->n / 16);
+        if (utf8_count(TXT(0)->u.s, (size_t)TXT(0)->n) < 0) return v_tag(0);
+        return v_some(in, new_text(in, TXT(0)->u.s, (size_t)TXT(0)->n));
+    case B_BYTES_FROM_LIST: {
+        Value r = new_bytes(in, "", 0);
+        obj_reserve(in, r.u.o, TXT(0)->n + 1);
+        for (int64_t i = 0; i < TXT(0)->n; i++) {
+            int64_t x = TXT(0)->u.v[i].u.i;
+            if (x < 0 || x > 255) bad_argument(in, "bytes.from_list needs items from 0 to 255");
+            r.u.o->u.s[i] = (char)x;
+        }
+        r.u.o->n = TXT(0)->n;
+        r.u.o->u.s[r.u.o->n] = 0;
+        return r;
+    }
+    case B_BYTES_FROM_BASE64: {
+        Buf b = {0};
+        if (!base64_decode(&b, TXT(0)->u.s, (size_t)TXT(0)->n)) return buf_free(&b), v_tag(0);
+        Value r = new_bytes(in, buf_str(&b), b.len);
+        buf_free(&b);
+        return v_some(in, r);
+    }
+    case B_BYTES_TO_BASE64: {
+        Buf b = {0};
+        base64_encode(&b, TXT(0)->u.s, (size_t)TXT(0)->n);
+        Value r = new_text(in, buf_str(&b), b.len);
+        buf_free(&b);
+        return r;
+    }
+    case B_BYTES_AT:
+        check_index(in, INT(1), TXT(0)->n);
+        return v_int((unsigned char)TXT(0)->u.s[INT(1)]);
+    case B_BYTES_SLICE:
+        check_range(in, INT(1), INT(2), TXT(0)->n);
+        return new_bytes(in, TXT(0)->u.s + INT(1), (size_t)(INT(2) - INT(1)));
+    case B_BYTES_CONCAT: {
+        Obj *x = own(in, taken(a, 0)), *y = TXT(1);
+        obj_reserve(in, x, x->n + y->n + 1);
+        memcpy(x->u.s + x->n, y->u.s, (size_t)y->n + 1);
+        x->n += y->n;
+        return v_obj(x);
+    }
+    case B_BYTES_INDEX_OF: {
+        charge(in, (uint64_t)TXT(0)->n / 16);
+        int64_t at = text_find(TXT(0), TXT(1), 0);
+        return at < 0 ? v_tag(0) : v_some(in, v_int(at));
+    }
+
     case B_LIST_LENGTH:
+    case B_BYTES_LENGTH:
     case B_MAP_LENGTH: return v_int(TXT(0)->n);
     case B_LIST_AT:
         check_index(in, INT(1), TXT(0)->n);
@@ -953,7 +1035,7 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
 
 static Value eval(Interp *in, Expr *e);
 
-static void push_frame(Interp *in, Decl *d, Expr *site) {
+static void push_slots(Interp *in, Decl *d, Expr *site, int slots) {
     guard_stack(in);
     if (in->depth >= in->max_depth)
         raise_fault(in, "call_depth", NULL, 0, 0, "calls are nested more than %d deep", in->max_depth);
@@ -961,15 +1043,17 @@ static void push_frame(Interp *in, Decl *d, Expr *site) {
         in->frames_cap = in->frames_cap ? in->frames_cap * 2 : 64;
         in->frames = xrealloc(in->frames, (size_t)in->frames_cap * sizeof *in->frames);
     }
-    int need = in->sp + d->nslots;
+    int need = in->sp + slots;
     if (need > in->stack_cap) {
         while (in->stack_cap < need) in->stack_cap = in->stack_cap ? in->stack_cap * 2 : 256;
         in->stack = xrealloc(in->stack, (size_t)in->stack_cap * sizeof *in->stack);
     }
     for (int i = in->sp; i < need; i++) in->stack[i] = v_unit();
-    in->frames[in->depth++] = (Frame){d, in->sp, site};
+    in->frames[in->depth++] = (Frame){.d = d, .base = in->sp, .site = site};
     in->sp = need;
 }
+
+static void push_frame(Interp *in, Decl *d, Expr *site) { push_slots(in, d, site, d->nslots); }
 
 static void pop_frame(Interp *in) {
     int base = in->frames[--in->depth].base;
@@ -1050,34 +1134,62 @@ bool requires_hold(Interp *in, Decl *d, Value *args) {
     return ok;
 }
 
+static bool measure_less(const int64_t *a, const int64_t *b, int n) {
+    for (int i = 0; i < n; i++)
+        if (a[i] != b[i]) return a[i] < b[i];
+    return false;
+}
+
+/* A recursive call must have a smaller measure than the call that makes it. */
+void check_call_measure(Interp *in, Decl *d, Expr *site) {
+    Frame *f = &in->frames[in->depth - 1];
+    int64_t now[MAX_MEASURE];
+    for (int i = 0; i < d->measure.n; i++) now[i] = eval(in, d->measure.v[i]).u.i;
+    f = &in->frames[in->depth - 1];
+    memcpy(f->measure, now, sizeof now);
+    if (in->depth < 2 || !site) return;
+    Frame *up = f - 1;
+    if (decl_origin(up->d)->group != decl_origin(d)->group || up->d->measure.n != d->measure.n) return;
+    bool ok = measure_less(now, up->measure, d->measure.n);
+    for (int i = 0; i < d->measure.n; i++) ok &= now[i] >= 0;
+    if (!ok)
+        raise_fault(in, "decreases_failed", up->d->mod, site->start, site->end,
+                    "the measure of `%s` must get smaller with each recursive call, and stay at zero or more", d->name);
+}
+
 typedef enum { FLOW_NEXT, FLOW_RETURN, FLOW_BREAK, FLOW_CONTINUE } Flow;
 static Flow exec_block(Interp *in, Block *b);
 
+/* A precondition is broken by the caller, so the call is what gets reported. */
+static NORETURN void requires_fault(Interp *in, Decl *d, Contract *bad, Expr *site) {
+    in->fault.contract = expr_source(bad->e);
+    Module *caller = in->depth > 1 ? in->frames[in->depth - 2].d->mod : in->root_mod;
+    bool has_caller = site && caller;
+    raise_fault(in, "requires_failed", has_caller ? caller : d->mod, has_caller ? site->start : bad->start,
+                has_caller ? site->end : bad->end, "a precondition of `%s` does not hold", d->name);
+}
+
+static NORETURN void ensures_fault(Interp *in, Decl *d, Contract *bad, Value result) {
+    in->fault.contract = expr_source(bad->e);
+    raise_fault(in, "ensures_failed", d->mod, bad->start, bad->end,
+                "`%s` returned %s, which breaks its postcondition", d->name, shown(result, d->te->type));
+}
+
 Value call_function(Interp *in, Decl *d, Value *args, Expr *site) {
+    if (d->native) return ((NativeFn)d->native)(in, args, site);
     charge(in, 1);
     push_frame(in, d, site);
     for (int i = 0; i < d->params.n; i++) *slot(in, i) = args[i];
     Contract *bad = d->contracts.n ? first_failing(in, d, false) : NULL;
-    if (bad) {
-        /* The caller is at fault, so report the call. */
-        in->fault.contract = expr_source(bad->e);
-        Module *caller = in->depth > 1 ? in->frames[in->depth - 2].d->mod : in->root_mod;
-        bool has_caller = site && caller;
-        Module *m = has_caller ? caller : d->mod;
-        raise_fault(in, "requires_failed", m, has_caller ? site->start : bad->start,
-                    has_caller ? site->end : bad->end, "a precondition of `%s` does not hold", d->name);
-    }
+    if (bad) requires_fault(in, d, bad, site);
+    if (d->measure.n) check_call_measure(in, d, site);
     exec_block(in, &d->body);
     Value r = in->ret;
     in->ret = v_unit();
     if (d->contracts.n) {
         set_slot(in, d->params.n, incref(r));
         bad = first_failing(in, d, true);
-        if (bad) {
-            in->fault.contract = expr_source(bad->e);
-            raise_fault(in, "ensures_failed", d->mod, bad->start, bad->end,
-                        "`%s` returned %s, which breaks its postcondition", d->name, shown(r, d->te->type));
-        }
+        if (bad) ensures_fault(in, d, bad, r);
     }
     pop_frame(in);
     return r;
@@ -1112,7 +1224,9 @@ Value apply_call(Interp *in, Expr *e, Value *a) {
     at_expr(in, e);
     if (e->decl) return call_function(in, e->decl, a, e);
     charge(in, 1);
-    Value r = e->builtin->effect ? host_effect(in, e, a) : call_pure(in, e, a);
+    Value r = e->builtin->id == B_NET_STREAM ? collect_stream(in, e, a)
+              : e->builtin->effect           ? host_effect(in, e, a)
+                                             : call_pure(in, e, a);
     for (int i = 0; i < e->nargs; i++) decref(in, a[i]);
     return r;
 }
@@ -1132,14 +1246,31 @@ static Value eval_call(Interp *in, Expr *e) {
     return r;
 }
 
+static int64_t check_within(Interp *in, Expr *e, int64_t ms) {
+    if (ms <= 0)
+        raise_fault(in, "invalid_argument", cur_mod(in), e->start, e->end, "a deadline must be above zero milliseconds");
+    return ms;
+}
+
+/* A deadline in milliseconds from now. */
+static int64_t eval_within(Interp *in, Expr *e) {
+    decref(in, eval(in, e->args[0]));
+    return check_within(in, e, eval(in, e->args[1]).u.i);
+}
+
+/* Room for the arguments of n tasks. */
+static Value task_arguments(Interp *in, int64_t n, int nargs) {
+    if (n > INT64_MAX / 64 || (nargs && (size_t)n > in->max_mem / sizeof(Value) / (size_t)nargs)) take_mem(in, SIZE_MAX);
+    return new_list(in, n * nargs);
+}
+
 /* parallel f(x) for x in xs */
 static Value eval_parallel(Interp *in, Expr *e) {
+    int64_t within = e->nargs == 3 ? eval_within(in, e->args[2]) : 0;
     Expr *call = e->args[0];
     Value xs = eval(in, e->args[1]);
     int64_t n = xs.u.o->n;
-    if (n > INT64_MAX / 64 || (call->nargs && (size_t)n > in->max_mem / sizeof(Value) / (size_t)call->nargs))
-        take_mem(in, SIZE_MAX);
-    Value args = new_list(in, n * call->nargs);
+    Value args = task_arguments(in, n, call->nargs);
     for (int64_t i = 0; i < n; i++) {
         set_slot(in, e->index, incref(xs.u.o->u.v[i]));
         for (int j = 0; j < call->nargs; j++) {
@@ -1149,7 +1280,7 @@ static Value eval_parallel(Interp *in, Expr *e) {
     }
     decref(in, xs);
     at_expr(in, e);
-    Value r = run_tasks(in, &call, true, args.u.o->u.v, NULL, n);
+    Value r = run_tasks(in, &call, true, args.u.o->u.v, NULL, n, within);
     decref(in, args);
     return r;
 }
@@ -1284,17 +1415,26 @@ static bool eval_rhs(Interp *in, Expr *e, Value *out) {
     return true;
 }
 
+static NORETURN void invariant_fault(Interp *in, Contract *c) {
+    in->fault.contract = expr_source(c->e);
+    raise_fault(in, "invariant_failed", cur_mod(in), c->start, c->end, "a loop invariant does not hold");
+}
+
+static NORETURN void expect_fault(Interp *in, Stmt *s) {
+    raise_fault(in, "expect_failed", cur_mod(in), s->start, s->end, "expected `%s` to be true", expr_source(s->e));
+}
+
 /* The invariants of a loop hold before each round and when the condition ends it. */
 static void check_invariants(Interp *in, Stmt *s) {
     for (int i = 0; i < s->invariants.n; i++) {
         Contract *c = &s->invariants.v[i];
-        if (condition(in, c->e)) continue;
-        in->fault.contract = expr_source(c->e);
-        raise_fault(in, "invariant_failed", cur_mod(in), c->start, c->end, "a loop invariant does not hold");
+        if (!condition(in, c->e)) invariant_fault(in, c);
     }
 }
 
-static void exec_parallel(Interp *in, Block *b) {
+static void exec_parallel(Interp *in, Stmt *s) {
+    Block *b = &s->body;
+    int64_t within = s->e ? eval_within(in, s->e) : 0;
     if (b->n == 0) return;
     int total = 0;
     Expr **calls = arena((size_t)b->n * sizeof *calls);
@@ -1311,35 +1451,59 @@ static void exec_parallel(Interp *in, Block *b) {
             args.u.o->u.v[first[i] + j] = v;
         }
     at_expr(in, calls[0]);
-    Value r = run_tasks(in, calls, false, args.u.o->u.v, first, b->n);
+    Value r = run_tasks(in, calls, false, args.u.o->u.v, first, b->n, within);
     decref(in, args);
     for (int i = 0; i < b->n; i++) set_slot(in, b->v[i]->slot, incref(r.u.o->u.v[i]));
     decref(in, r);
 }
 
 static Flow exec_for(Interp *in, Stmt *s) {
-    /* A range is counted, not built. */
-    bool range = s->e->kind == E_CALL && s->e->builtin && s->e->builtin->id == B_INT_RANGE;
+    int id = s->e->kind == E_CALL && s->e->builtin ? (int)s->e->builtin->id : -1;
+    /* A range is counted, not built. The events of a stream are taken one by one. */
+    bool range = id == B_INT_RANGE;
+    Stream *stream = NULL;
     Value list = v_unit();
-    int64_t i = 0, n;
+    int64_t i = 0, n = INT64_MAX;
     if (range) {
         i = eval(in, s->e->args[0]).u.i;
         n = eval(in, s->e->args[1]).u.i;
+    } else if (id == B_NET_STREAM) {
+        Value a[2];
+        a[0] = eval(in, s->e->args[0]);
+        a[1] = eval(in, s->e->args[1]);
+        at_expr(in, s->e);
+        stream = stream_open(in, s->e, a);
     } else {
         list = eval(in, s->e);
         n = list.u.o->n;
     }
     Flow f = FLOW_NEXT;
+    Value item;
     for (; i < n; i++) {
+        if (stream) {
+            at_expr(in, s->e);
+            if (!stream_next(in, stream, &item)) break;
+        }
         charge(in, 1);
         check_invariants(in, s);
-        set_slot(in, s->slot, range ? v_int(i) : incref(list.u.o->u.v[i]));
+        set_slot(in, s->slot, stream ? item : range ? v_int(i) : incref(list.u.o->u.v[i]));
         f = exec_block(in, &s->body);
         if (f == FLOW_BREAK || f == FLOW_RETURN) break;
     }
-    if (i >= n) check_invariants(in, s);
+    if (f != FLOW_BREAK && f != FLOW_RETURN) check_invariants(in, s);
+    if (stream) stream_close(in, stream);
     decref(in, list);
     return f == FLOW_RETURN ? f : FLOW_NEXT;
+}
+
+/* The measure of a while loop, before a round. */
+void check_loop_measure(Interp *in, Stmt *s, const int64_t *now, int64_t *last, bool first) {
+    bool ok = true;
+    for (int i = 0; i < s->measure.n; i++) ok &= now[i] >= 0;
+    if (!ok || (!first && !measure_less(now, last, s->measure.n)))
+        raise_fault(in, "decreases_failed", cur_mod(in), s->measure.v[0]->start, s->measure.v[s->measure.n - 1]->end,
+                    "the measure of a loop must get smaller with each round, and stay at zero or more");
+    memcpy(last, now, (size_t)s->measure.n * sizeof *now);
 }
 
 static Flow exec(Interp *in, Stmt *s) {
@@ -1359,18 +1523,23 @@ static Flow exec(Interp *in, Stmt *s) {
     case S_IF:
         if (eval(in, s->e).u.i) return exec_block(in, &s->body);
         return s->has_else ? exec_block(in, &s->els) : FLOW_NEXT;
-    case S_WHILE:
-        for (;;) {
+    case S_WHILE: {
+        int64_t measure[MAX_MEASURE];
+        for (bool first = true;; first = false) {
             check_invariants(in, s);
             if (!eval(in, s->e).u.i) break;
+            int64_t now[MAX_MEASURE];
+            for (int i = 0; i < s->measure.n; i++) now[i] = eval(in, s->measure.v[i]).u.i;
+            if (s->measure.n) check_loop_measure(in, s, now, measure, first);
             charge(in, 1);
             Flow f = exec_block(in, &s->body);
             if (f == FLOW_RETURN) return f;
             if (f == FLOW_BREAK) break;
         }
         return FLOW_NEXT;
+    }
     case S_FOR: return exec_for(in, s);
-    case S_PARALLEL: exec_parallel(in, &s->body); return FLOW_NEXT;
+    case S_PARALLEL: exec_parallel(in, s); return FLOW_NEXT;
     case S_MATCH: {
         v = eval(in, s->e);
         int tag = value_tag(v);
@@ -1388,9 +1557,7 @@ static Flow exec(Interp *in, Stmt *s) {
         in->ret = eval(in, s->e);
         return FLOW_RETURN;
     case S_EXPECT:
-        if (!condition(in, s->e))
-            raise_fault(in, "expect_failed", cur_mod(in), s->start, s->end, "expected `%s` to be true",
-                        expr_source(s->e));
+        if (!condition(in, s->e)) expect_fault(in, s);
         return FLOW_NEXT;
     case S_BREAK: return FLOW_BREAK;
     case S_CONTINUE: return FLOW_CONTINUE;
@@ -1404,6 +1571,70 @@ static Flow exec_block(Interp *in, Block *b) {
         if (f != FLOW_NEXT) return f;
     }
     return FLOW_NEXT;
+}
+
+/* ---- support for compiled programs: see native.h ---- */
+
+void native_charge(Interp *in) { charge(in, 0); }
+
+Value *native_enter(Interp *in, Decl *d, Expr *site) {
+    push_slots(in, d, site, d->params.n);
+    return &in->stack[in->frames[in->depth - 1].base];
+}
+
+void native_leave(Interp *in) { pop_frame(in); }
+void native_at(Interp *in, Expr *e) { at_expr(in, e); }
+Value native_const(Interp *in, Expr *e) { return eval(in, e); }
+Value native_concat(Interp *in, Expr *e, Value a, Value b) {
+    at_expr(in, e);
+    return concat(in, a, b);
+}
+Value native_refine(Interp *in, Expr *e, Value v) { return refine(in, e, v); }
+int64_t native_within(Interp *in, Expr *e, int64_t ms) { return check_within(in, e, ms); }
+Value native_task_arguments(Interp *in, int64_t n, int nargs) { return task_arguments(in, n, nargs); }
+
+NORETURN void native_arithmetic(Interp *in, Expr *e, int64_t a, int64_t b) {
+    if (e->op == OP_NEG)
+        raise_fault(in, "overflow", cur_mod(in), e->start, e->end, "Int overflow in negation");
+    arithmetic_fault(in, e, v_int(a), v_int(b));
+}
+
+NORETURN void native_index(Interp *in, Expr *e, int64_t i, int64_t n) {
+    at_expr(in, e);
+    check_index(in, i, n);
+    raise_fault(in, "internal", NULL, 0, 0, "the index was valid");
+}
+
+NORETURN void native_hole(Interp *in, Expr *e) {
+    eval(in, e);
+    raise_fault(in, "internal", NULL, 0, 0, "a hole had a value");
+}
+
+/* The operands of a comparison that was false. */
+static void keep_operands(Interp *in, Expr *e, Value a, Value b) {
+    if (e->kind != E_BINARY || e->op < OP_EQ || e->op > OP_GE) return;
+    in->fault.left = shown(a, e->args[0]->type);
+    in->fault.right = shown(b, e->args[1]->type);
+}
+
+NORETURN void native_requires(Interp *in, Decl *d, int i, Expr *site, Value a, Value b) {
+    keep_operands(in, d->contracts.v[i].e, a, b);
+    requires_fault(in, d, &d->contracts.v[i], site);
+}
+
+NORETURN void native_ensures(Interp *in, Decl *d, int i, Value result, Value a, Value b) {
+    keep_operands(in, d->contracts.v[i].e, a, b);
+    ensures_fault(in, d, &d->contracts.v[i], result);
+}
+
+NORETURN void native_invariant(Interp *in, Stmt *s, int i, Value a, Value b) {
+    keep_operands(in, s->invariants.v[i].e, a, b);
+    invariant_fault(in, &s->invariants.v[i]);
+}
+
+NORETURN void native_expect(Interp *in, Stmt *s, Value a, Value b) {
+    keep_operands(in, s->e, a, b);
+    expect_fault(in, s);
 }
 
 /* ---- contracts on literal arguments ---- */

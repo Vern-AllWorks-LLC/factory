@@ -24,6 +24,12 @@ static Expr *clone_expr(Expr *e) {
     return c;
 }
 
+static Measure clone_measure(Measure *m) {
+    Measure c = {0};
+    for (int i = 0; i < m->n; i++) vec_push(c, clone_expr(m->v[i]));
+    return c;
+}
+
 static Block clone_block(Block *b);
 
 static Contract clone_contract(Contract k) {
@@ -48,6 +54,7 @@ static Stmt *clone_stmt(Stmt *s) {
     }
     memset(&c->invariants, 0, sizeof c->invariants);
     for (int i = 0; i < s->invariants.n; i++) vec_push(c->invariants, clone_contract(s->invariants.v[i]));
+    c->measure = clone_measure(&s->measure);
     return c;
 }
 
@@ -83,6 +90,7 @@ Decl *clone_decl(Decl *d) {
     c->e = clone_expr(d->e);
     memset(&c->contracts, 0, sizeof c->contracts);
     for (int i = 0; i < d->contracts.n; i++) vec_push(c->contracts, clone_contract(d->contracts.v[i]));
+    c->measure = clone_measure(&d->measure);
     c->body = clone_block(&d->body);
     return c;
 }

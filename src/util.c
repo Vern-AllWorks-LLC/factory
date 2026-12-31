@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static NORETURN void out_of_memory(void) {
@@ -288,6 +289,46 @@ int64_t utf8_count(const char *s, size_t n) {
         i += (size_t)k;
     }
     return count;
+}
+
+/* ---- base64 (RFC 4648) ---- */
+
+static const char base64_digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+void base64_encode(Buf *b, const char *s, size_t n) {
+    const unsigned char *p = (const unsigned char *)s;
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+        char out[4] = {base64_digits[v >> 18], base64_digits[v >> 12 & 63], i + 1 < n ? base64_digits[v >> 6 & 63] : '=',
+                       i + 2 < n ? base64_digits[v & 63] : '='};
+        buf_putn(b, out, 4);
+    }
+}
+
+bool base64_decode(Buf *b, const char *s, size_t n) {
+    if (n % 4) return false;
+    for (size_t i = 0; i < n; i += 4) {
+        uint32_t v = 0;
+        int pad = 0;
+        for (int j = 0; j < 4; j++) {
+            char c = s[i + (size_t)j];
+            const char *d = c ? strchr(base64_digits, c) : NULL;
+            if (c == '=' && i + 4 == n && j >= 2) pad++;
+            else if (!d || pad) return false;
+            v = v << 6 | (d ? (uint32_t)(d - base64_digits) : 0);
+        }
+        /* Bits that would be dropped must be zero, so each value has one spelling. */
+        if ((pad == 1 && (v & 0xff)) || (pad == 2 && (v & 0xffff))) return false;
+        char out[3] = {(char)(v >> 16), (char)(v >> 8), (char)v};
+        buf_putn(b, out, (size_t)(3 - pad));
+    }
+    return true;
+}
+
+int64_t monotonic_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
 /* ---- files ---- */

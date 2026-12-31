@@ -1,0 +1,91 @@
+/* Factory: what compiled programs are made of.
+ *
+ * `factory build` writes one C function for each Factory function and links it
+ * with the ordinary runtime. The program carries its own source, which is
+ * checked again when it starts: types, contracts and locations come from there,
+ * so that faults and JSON are the same as in the interpreter.
+ * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
+#ifndef FACTORY_NATIVE_H
+#define FACTORY_NATIVE_H
+
+#include <math.h>
+
+#include "host.h"
+#include "parallel.h"
+
+typedef struct {
+    const SourceFile *files; /* the first is the root */
+    int nfiles;
+    void (*const *functions)(void); /* one NativeFn for each compiled function, in order */
+    int nfunctions;
+    const char *program_hash;
+    const char *const *options;
+    int noptions;
+    bool tests;
+    /* Where the compiled code expects its tables. */
+    Decl ***decls;
+    Expr ***exprs;
+    Stmt ***stmts;
+} NativeImage;
+
+int native_main(const NativeImage *image, int argc, char **argv);
+
+/* The functions to compile, and every expression and statement in them. The
+ * compiler and the program number them alike, because both start from the same
+ * source. */
+typedef struct {
+    VEC(Decl *) decls;
+    VEC(Expr *) exprs;
+    VEC(Stmt *) stmts;
+} NativeTables;
+
+void native_tables(Program *p, bool tests, NativeTables *t);
+
+void native_charge(Interp *in);
+Value *native_enter(Interp *in, Decl *d, Expr *site);
+void native_leave(Interp *in);
+void native_at(Interp *in, Expr *e);
+Value native_const(Interp *in, Expr *e);
+Value native_concat(Interp *in, Expr *e, Value a, Value b);
+Value native_refine(Interp *in, Expr *e, Value v);
+int64_t native_within(Interp *in, Expr *e, int64_t ms);
+Value native_task_arguments(Interp *in, int64_t n, int nargs);
+void check_call_measure(Interp *in, Decl *d, Expr *site);
+void check_loop_measure(Interp *in, Stmt *s, const int64_t *now, int64_t *last, bool first);
+NORETURN void native_arithmetic(Interp *in, Expr *e, int64_t a, int64_t b);
+NORETURN void native_index(Interp *in, Expr *e, int64_t i, int64_t n);
+NORETURN void native_hole(Interp *in, Expr *e);
+NORETURN void native_requires(Interp *in, Decl *d, int i, Expr *site, Value a, Value b);
+NORETURN void native_ensures(Interp *in, Decl *d, int i, Value result, Value a, Value b);
+NORETURN void native_invariant(Interp *in, Stmt *s, int i, Value a, Value b);
+NORETURN void native_expect(Interp *in, Stmt *s, Value a, Value b);
+
+/* Small operations, written out so that the C compiler can see through them. */
+
+#define N_UNIT ((Value){.k = V_UNIT, .u.i = 0})
+#define N_INT(x) ((Value){.k = V_INT, .u.i = (x)})
+#define N_BOOL(x) ((Value){.k = V_BOOL, .u.i = (x)})
+#define N_FLOAT(x) ((Value){.k = V_FLOAT, .u.f = (x)})
+#define N_RARE(x) __builtin_expect(!!(x), 0)
+
+/* The same count as in the interpreter, so limits mean the same. */
+#define N_STEP(in, n)                                                                          \
+    do {                                                                                       \
+        (in)->steps += (n);                                                                    \
+        if (N_RARE((in)->steps > (in)->max_steps || (in)->cancel != NULL)) native_charge(in);  \
+    } while (0)
+
+static inline Value n_keep(Value v) {
+    if (v.k == V_OBJ) v.u.o->rc++;
+    return v;
+}
+
+static inline void n_drop(Interp *in, Value v) {
+    if (v.k != V_OBJ) return;
+    if (v.u.o->rc > 1) v.u.o->rc--;
+    else decref(in, v);
+}
+
+static inline int n_tag(Value v) { return v.k == V_OBJ ? v.u.o->tag : (int)v.u.i; }
+
+#endif

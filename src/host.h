@@ -39,6 +39,20 @@ void host_free(Host *h);
 /* Perform, record or replay one effect. Borrows the arguments. */
 Value host_effect(Interp *in, Expr *e, Value *args);
 
+/* The events of an HTTP exchange, one at a time. An open stream is closed by
+ * stream_close, or by interp_protect if a fault passes the loop. */
+Stream *stream_open(Interp *in, Expr *e, Value *args);
+bool stream_next(Interp *in, Stream *s, Value *event);
+void stream_close(Interp *in, Stream *s);
+void stream_abandon(Interp *in);
+/* All events at once. Borrows the arguments. */
+Value collect_stream(Interp *in, Expr *e, Value *args);
+
+/* Which tasks of a group missed its deadline. Recording returns an error
+ * message or NULL. Recalling returns false when this is not a replay. */
+const char *record_late(Interp *in, int64_t within, int64_t n, const bool *late);
+bool recall_late(Interp *in, int64_t within, int64_t n, bool *late);
+
 /* Split the recorded text into lines. */
 void index_journal(Host *h);
 

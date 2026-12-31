@@ -1,0 +1,22 @@
+/* Factory: the runtime library and its headers, as data for `factory build`.
+ * RUNTIME_FILE and HEADERS_FILE come from the Makefile.
+ * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
+
+#ifdef __APPLE__
+#define SECTION ".const_data\n"
+#define NAME(s) "_" s
+#else
+#define SECTION ".section .rodata\n"
+#define NAME(s) s
+#endif
+
+#define EMBED(name, file)                                                     \
+    __asm__(SECTION ".globl " NAME(name) "\n.balign 16\n" NAME(name) ":\n"    \
+            ".incbin \"" file "\"\n"                                          \
+            ".globl " NAME(name "_end") "\n" NAME(name "_end") ":\n.byte 0\n" \
+            ".text\n")
+
+EMBED("embedded_runtime", RUNTIME_FILE);
+EMBED("embedded_headers", HEADERS_FILE);
+
+typedef int embed_is_not_empty;

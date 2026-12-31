@@ -109,9 +109,20 @@ static void emit(Buf *b, Expr *e, int indent, int tail) {
         break;
     case E_PARALLEL:
         buf_puts(b, "parallel ");
+        if (e->nargs == 3) {
+            emit(b, e->args[2], -1, 0);
+            buf_putc(b, ' ');
+        }
         emit(b, e->args[0], indent, 5);
         buf_printf(b, " for %s in ", e->name);
         emit(b, e->args[1], indent, tail);
+        break;
+    case E_WITHIN:
+        buf_puts(b, "within(");
+        emit(b, e->args[0], -1, 0);
+        buf_puts(b, ", ");
+        emit(b, e->args[1], -1, 0);
+        buf_putc(b, ')');
         break;
     case E_UNARY:
         buf_puts(b, op_text[e->op]);
@@ -156,6 +167,17 @@ static void put_comments(Buf *b, Comments *c, int indent, bool on) {
 }
 
 static void fmt_block(Buf *b, Block *blk, int indent, bool comments);
+
+static void fmt_measure(Buf *b, Measure *m, int indent) {
+    if (!m->n) return;
+    buf_putc(b, '\n');
+    buf_indent(b, indent);
+    buf_puts(b, "decreases ");
+    for (int i = 0; i < m->n; i++) {
+        if (i) buf_puts(b, ", ");
+        emit(b, m->v[i], -1, 0);
+    }
+}
 
 static void fmt_tparams(Buf *b, Decl *d) {
     for (int i = 0; i < d->tparams.n; i++) buf_printf(b, "%s%s", i ? ", " : "<", d->tparams.v[i]);
@@ -221,7 +243,8 @@ static void fmt_stmt(Buf *b, Stmt *s, int indent, bool comments) {
             buf_puts(b, "invariant ");
             emit(b, s->invariants.v[i].e, indent + 1, 0);
         }
-        if (s->invariants.n) {
+        fmt_measure(b, &s->measure, indent + 1);
+        if (s->invariants.n || s->measure.n) {
             buf_putc(b, '\n');
             buf_indent(b, indent);
         } else {
@@ -232,6 +255,10 @@ static void fmt_stmt(Buf *b, Stmt *s, int indent, bool comments) {
         return;
     case S_PARALLEL:
         buf_puts(b, "parallel ");
+        if (s->e) {
+            emit(b, s->e, -1, 0);
+            buf_putc(b, ' ');
+        }
         fmt_block(b, &s->body, indent, comments);
         buf_putc(b, '\n');
         return;
@@ -322,6 +349,7 @@ static void fmt_head(Buf *b, Decl *d, bool comments) {
         buf_puts(b, d->contracts.v[i].ensures ? "\n    ensures " : "\n    requires ");
         emit(b, d->contracts.v[i].e, 1, 0);
     }
+    fmt_measure(b, &d->measure, 1);
 }
 
 void fmt_signature(Buf *b, Decl *d) {
@@ -335,7 +363,7 @@ void fmt_decl(Buf *b, Decl *d, bool comments) {
     case D_FN:
     case D_TEST:
         fmt_head(b, d, comments);
-        buf_putc(b, d->contracts.n ? '\n' : ' ');
+        buf_putc(b, d->contracts.n || d->measure.n ? '\n' : ' ');
         fmt_block(b, &d->body, 0, comments);
         buf_putc(b, '\n');
         break;

@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Fuzzer. Usage: tests/fuzz.py FACTORY SECONDS [SEED [mutate|prove]]
+"""Fuzzer. Usage: tests/fuzz.py FACTORY SECONDS [SEED [mutate|prove|loops|native]]
 
 Mutates the example programs and checks that no command crashes, that
 formatting is idempotent, and that formatting preserves meaning (hashes).
 Also writes random arithmetic functions with random contracts, and checks that
-testing never refutes what `factory prove` calls proved.
+testing never refutes what `factory prove` calls proved. Some of the functions
+loop over so few states that running for long means running forever, which a
+proof must have ruled out. Native programs must do exactly what the interpreter
+does.
 Mutated programs run without grants, so they can only print.
 Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License."""
 import json, os, random, re, subprocess, sys, tempfile, time
@@ -13,7 +16,7 @@ from pathlib import Path
 factory = os.path.abspath(sys.argv[1])
 seconds = float(sys.argv[2])
 rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
-share = {"mutate": 0.0, "prove": 1.0}[sys.argv[4]] if len(sys.argv) > 4 else 0.5
+mode = sys.argv[4] if len(sys.argv) > 4 else None
 root = Path(__file__).resolve().parent.parent
 corpus = [p.read_text() for p in [*sorted(root.glob("tests/*.fact")), *sorted(root.glob("examples/**/*.fact"))]]
 corpus += re.split(r"=== \w+\n", (root / "tests/diagnostics.txt").read_text())[1:]
@@ -141,6 +144,63 @@ def random_program():
     return "\n\n".join(fns) + "\n"
 
 
+def clamp(e):
+    return f"int.max(-40, int.min(40, {e}))"
+
+
+def looping_program():
+    """Loops over two variables from -40 to 40, and recursion over one."""
+    fns = []
+    for k in range(5):
+        names = ["x", "y", "n"]
+        cond = condition(1, names)
+        body = []
+        for _ in range(rng.randrange(1, 4)):
+            v = rng.choice(["x", "y"])
+            change = clamp(rng.choice([f"{v} - {rng.randrange(0, 4)}", f"{v} + {rng.randrange(0, 4)}", f"{v} / 2", expression(1, names)]))
+            line = f"        set {v} = {change};"
+            body.append(f"        if {condition(0, names)} {{\n    {line}\n        }}" if rng.random() < 0.4 else line)
+        if rng.random() < 0.2:
+            body.append(f"        if {condition(0, names)} {{ break; }}")
+        extra = f"\n        invariant {condition(0, names)}" if rng.random() < 0.3 else ""
+        extra += f"\n        decreases {expression(1, names)}" if rng.random() < 0.3 else ""
+        fns.append(f"fn loop{k}(n: Int) -> Int\n    requires n >= -40 && n <= 40\n    ensures result >= -40\n{{\n"
+                   f"    var x: Int = n;\n    var y: Int = {rng.randrange(-9, 30)};\n    while {cond}{extra}\n    {{\n"
+                   + "\n".join(body) + "\n    }\n    return x;\n}")
+        smaller = rng.choice(["n - 1", "n / 2", "n - 3", "n % 7", clamp(expression(1, ["n"]))])
+        measure = f"\n    decreases {expression(1, ['n'])}" if rng.random() < 0.3 else ""
+        fns.append(f"fn deep{k}(n: Int) -> Int\n    requires n >= {rng.choice([-40, 0])} && n <= 40\n    ensures result == 1{measure}\n{{\n"
+                   f"    if {condition(0, ['n'])} {{ return 1; }}\n    return deep{k}({smaller});\n}}")
+    return "\n\n".join(fns) + "\n"
+
+
+def compare_native(path, text, tmp, tests=True):
+    """The interpreter and a native program must agree, to the last step."""
+    exe = os.path.join(tmp, "native")
+    limits = ["--json", "--max-steps", "300000", "--max-memory", "64"]
+    done = 0
+    for build, interpret in ((["build", path, "--output", exe, *limits], ["run", path, *limits]),
+                             (["build", path, "--output", exe, "--tests"], ["test", "--json", "--cases", "30", path]))[: 1 + tests]:
+        code, out, err = run(*build)
+        if code == 1 and b"no `main` function" in err:
+            continue
+        if code != 0:
+            report(f"build status {code}", text, out + err)
+        want = run(*interpret)
+        args = ["--json", "--cases", "30"] if "--tests" in build else []
+        r = subprocess.run([exe, *args], capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+        if (r.returncode, r.stdout, r.stderr) != want:
+            report("a native program differs from the interpreter", text, b"native:\n" + r.stdout + r.stderr + b"\ninterpreter:\n" + want[1] + want[2])
+        done += 1
+    return done
+
+
+def with_main(text):
+    arg = lambda: f"same({rng.randrange(-3, 5)})"  # hides the value from the checker
+    calls = "".join(f"    console.print(console, int.to_text(f{k}({arg()}, {arg()})));\n" for k in rng.sample(range(6), 6))
+    return text + f"\nfn same(n: Int) -> Int {{\n    return n;\n}}\n\nfn main(console: Console) -> Int {{\n{calls}    return 0;\n}}\n"
+
+
 def run(*args):
     r = subprocess.run([factory, *args], capture_output=True, env=env, timeout=60, stdin=subprocess.DEVNULL)
     return r.returncode, r.stdout, r.stderr
@@ -151,35 +211,54 @@ def report(what, text, detail=b""):
     sys.exit(1)
 
 
-def cross_check(path, text, cases):
+def cross_check(path, text, cases, finite=False):
     """What is proved must survive testing. Returns the number of proofs."""
     code, out, err = run("prove", "--json", path)
     if code not in (0, 1) or err:
         report(f"prove status {code}", text, err)
-    proved = {d["name"] for d in json.loads(out)["declarations"] if d["status"] == "proved"}
+    answer = json.loads(out)
+    if answer["rejected_certificates"] or any("prover_mistake" in d for d in answer["declarations"]):
+        report("the prover made a mistake", text, out)
+    proved = {d["name"] for d in answer["declarations"] if d["status"] == "proved"}
+    if finite:
+        # The others may well run forever, so test the proved ones alone.
+        text = "\n\n".join(f for f in text.split("\n\n") if f.split("(")[0][3:] in proved) + "\n"
+        if not proved:
+            return 0
+        Path(path).write_text(text)
+    limits = () if finite else ("step_limit", "memory_limit", "call_depth")
     code, out, err = run("test", "--json", "--cases", str(cases), path)
     if code not in (0, 1) or err:
         report(f"test status {code}", text, err)
     for t in json.loads(out)["tests"]:
         name = t["name"] if t["kind"] == "contract" else "test:" + t["name"]
-        if t["status"] == "fail" and name in proved and t["fault"]["kind"] not in ("step_limit", "memory_limit", "call_depth"):
+        if t["status"] == "fail" and name in proved and t["fault"]["kind"] not in limits:
             report(f"`{name}` was proved, but testing refutes it", text, json.dumps(t).encode())
     return len(proved)
 
 
-runs = valid = proofs = 0
+runs = valid = proofs = natives = 0
 end = time.time() + seconds
 with tempfile.TemporaryDirectory() as tmp:
     path = os.path.join(tmp, "x.fact")
     again = os.path.join(tmp, "y.fact")
     while time.time() < end:
-        if rng.random() < share:
-            text = random_program()
+        kind = mode or rng.choice(["mutate", "mutate", "prove", "loops", "native"])
+        if kind != "mutate":
+            text = looping_program() if kind == "loops" else random_program()
+            if kind == "native":
+                text = with_main(text)
             Path(path).write_text(text)
             code, out, err = run("check", "--json", path)
-            if code != 0:
+            codes = {d["code"] for d in json.loads(out)["diagnostics"] if d["severity"] == "error"}
+            if codes - {"CONTRACT_VIOLATED"}:
                 report("a generated program does not check", text, out + err)
-            proofs += cross_check(path, text, 300)
+            if codes:
+                continue
+            if kind == "native":
+                natives += compare_native(path, text, tmp, tests=False)
+            else:
+                proofs += cross_check(path, text, 100 if kind == "loops" else 300, kind == "loops")
             continue
         text = mutate(rng.choice(corpus))
         Path(path).write_text(text)
@@ -212,4 +291,6 @@ with tempfile.TemporaryDirectory() as tmp:
                 json.loads(out)
                 if b'"internal"' in out:
                     report("internal fault", text, out)
-print(f"fuzz: {runs} programs, {valid} valid, {proofs} proofs of random functions, no failures")
+            if "native" in str(mode or "native") and rng.random() < 0.3:
+                natives += compare_native(path, text, tmp)
+print(f"fuzz: {runs} programs, {valid} valid, {proofs} proofs of random functions, {natives} native comparisons, no failures")

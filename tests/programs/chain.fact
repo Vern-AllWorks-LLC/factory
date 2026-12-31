@@ -1,0 +1,12 @@
+enum Chain {
+    End,
+    Link(next: Chain),
+}
+
+fn main() -> Int {
+    var c: Chain = Chain.End;
+    for _ in int.range(0, 500000) {
+        set c = Chain.Link(next: c);
+    }
+    return 0;
+}

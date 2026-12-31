@@ -69,6 +69,12 @@ int utf8_encode(uint32_t cp, char out[4]);
 /* Number of code points, or -1 if the bytes are not valid UTF-8. */
 int64_t utf8_count(const char *s, size_t n);
 
+void base64_encode(Buf *b, const char *s, size_t n);
+/* Strict: whole groups, with padding. */
+bool base64_decode(Buf *b, const char *s, size_t n);
+
+int64_t monotonic_ms(void);
+
 /* Whole-file helpers. On failure they return false and leave errno set. */
 bool read_file(const char *path, Buf *out);
 bool write_file_atomic(const char *path, const char *data, size_t n);

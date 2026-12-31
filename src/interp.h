@@ -22,7 +22,7 @@ typedef struct {
     } u;
 } Value;
 
-typedef enum { O_TEXT, O_LIST, O_MAP, O_AGG, O_CAP, O_MARK } ObjKind;
+typedef enum { O_TEXT, O_LIST, O_MAP, O_AGG, O_CAP, O_BYTES, O_MARK } ObjKind;
 
 /* Values are immutable and therefore acyclic, so reference counting is exact.
  * An object with one reference may be updated in place. */
@@ -43,7 +43,11 @@ typedef struct {
     Decl *d;
     int base;
     Expr *site; /* the call expression, in the caller's module */
+    int64_t measure[MAX_MEASURE];
 } Frame;
+
+/* An HTTP exchange that a loop is reading. */
+typedef struct Stream Stream;
 
 typedef struct {
     const char *kind;
@@ -60,6 +64,7 @@ typedef struct Host Host;
 /* A task stops when it or any task around it is cancelled. */
 typedef struct Cancel {
     atomic_bool on;
+    int64_t deadline; /* on the monotonic clock, in milliseconds; 0 for none */
     struct Cancel *up;
 } Cancel;
 
@@ -83,6 +88,8 @@ typedef struct {
     /* A program is a tree of tasks; the root's name is empty. */
     const char *task;
     int task_depth, groups;
+    Stream *streams; /* open ones, newest first */
+    unsigned ticks;  /* the clock is read once in many steps */
     Cancel *cancel;
     Module *root_mod;  /* where the task was started, for faults outside any call */
     uintptr_t stack_limit; /* lowest usable address of this thread's stack */
@@ -114,6 +121,9 @@ void fault_text(Buf *b, Fault *f);
 /* Raise a fault that happened in a finished task, adding the callers here. */
 NORETURN void pass_fault(Interp *in, Fault *f);
 
+/* A compiled function. It consumes its arguments. */
+typedef Value (*NativeFn)(Interp *in, Value *args, Expr *site);
+
 /* Takes ownership of the arguments. */
 Value call_function(Interp *in, Decl *d, Value *args, Expr *site);
 /* Whether a value satisfies a refinement. Borrows the value. */
@@ -126,6 +136,8 @@ bool requires_hold(Interp *in, Decl *d, Value *args);
 void charge(Interp *in, uint64_t steps);
 void guard_stack(Interp *in);
 bool interp_cancelled(Interp *in);
+/* Raise the fault for a run or task that must stop. */
+NORETURN void raise_cancelled(Interp *in);
 extern uintptr_t main_stack_limit;
 
 /* Value construction. new_agg and new_list start with unit fields. */
@@ -135,6 +147,7 @@ Value v_float(double f);
 Value v_unit(void);
 Value v_tag(int tag);
 Value new_text(Interp *in, const char *s, size_t n);
+Value new_bytes(Interp *in, const char *s, size_t n);
 Value new_list(Interp *in, int64_t n);
 Value new_map(Interp *in);
 Value new_agg(Interp *in, int tag, int n);

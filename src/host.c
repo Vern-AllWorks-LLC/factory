@@ -114,7 +114,7 @@ static const char *open_error(void) {
     return errno == ELOOP ? "symbolic links are not followed" : strerror(errno);
 }
 
-static Effect file_read(Interp *in, int root, const char *rel) {
+static Effect file_read(Interp *in, int root, const char *rel, bool binary) {
     int fd = open_beneath(root, rel, O_RDONLY | O_NONBLOCK, 0);
     if (fd < 0) return failure(in, open_error(), rel);
     struct stat st;
@@ -132,7 +132,8 @@ static Effect file_read(Interp *in, int root, const char *rel) {
     Effect r;
     if (err) r = failure(in, strerror(err), rel);
     else if (b.len > MAX_IO) r = failure(in, "the file is larger than 64 MB", rel);
-    else if (utf8_count(buf_str(&b), b.len) < 0) r = failure(in, "the file is not valid UTF-8", rel);
+    else if (binary) r = done(v_ok(in, new_bytes(in, buf_str(&b), b.len)));
+    else if (utf8_count(buf_str(&b), b.len) < 0) r = failure(in, "the file is not valid UTF-8; see file.read_bytes", rel);
     else r = done(v_ok(in, new_text(in, buf_str(&b), b.len)));
     buf_free(&b);
     return r;
@@ -203,12 +204,6 @@ static Effect file_remove(Interp *in, int root, const char *rel) {
 }
 
 /* ---- processes ---- */
-
-static int64_t monotonic_ms(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
 
 /* The child sees PATH, HOME, LANG and granted variables only. */
 static char **child_env(Host *h) {
@@ -367,7 +362,9 @@ static bool request_cancelled(void *in) { return interp_cancelled(in); }
 /* Text that C code will read as a string must not contain U+0000. */
 static bool plain(Obj *t) { return !memchr(t->u.s, 0, (size_t)t->n); }
 
-static Effect net_request(Interp *in, Host *h, Value request) {
+/* Read and authorise a request. On success r->kind is NULL. The call points
+ * into the request, which must outlive it. */
+static HttpCall read_request(Interp *in, Host *h, Value request, const char **host, Effect *r) {
     enum { METHOD, URL, HEADERS, BODY, TIMEOUT }; /* fields of HttpRequest */
     Obj *headers = variant_field(request, HEADERS).u.o, *body = variant_field(request, BODY).u.o;
     Obj *method = variant_field(request, METHOD).u.o, *url = variant_field(request, URL).u.o;
@@ -381,35 +378,49 @@ static Effect net_request(Interp *in, Host *h, Value request) {
         ok &= plain(k) && plain(v);
         c.headers[i] = (Header){k->u.s, v->u.s};
     }
-    if (!ok) return fault("invalid_argument", "the request contains U+0000");
+    *host = "";
+    *r = done(v_unit());
+    if (!ok) return *r = fault("invalid_argument", "the request contains U+0000"), c;
     Buf name = {0};
-    const char *bad = url_host(c.url, &name), *host = arena_printf("%s", buf_str(&name));
+    const char *bad = url_host(c.url, &name);
+    *host = arena_printf("%s", buf_str(&name));
     buf_free(&name);
     if (!bad) bad = http_invalid(&c);
-    if (bad) return fault("invalid_argument", bad);
+    if (bad) return *r = fault("invalid_argument", bad), c;
     bool allowed = false;
-    for (int i = 0; i < h->hosts.n; i++) allowed |= strcmp(h->hosts.v[i], host) == 0;
+    for (int i = 0; i < h->hosts.n; i++) allowed |= strcmp(h->hosts.v[i], *host) == 0;
     if (!allowed)
-        return fault("permission_denied",
-                     arena_printf("host `%s` was not granted; allow it with --allow-net=%s", host, host));
+        *r = fault("permission_denied",
+                   arena_printf("host `%s` was not granted; allow it with --allow-net=%s", *host, *host));
     fflush(stdout);
+    return c;
+}
+
+static Value header_map(Interp *in, HttpReply *reply) {
+    Value map = new_map(in);
+    for (int i = 0; i < reply->headers.n; i++) {
+        Value k = new_text(in, reply->headers.v[i].name, strlen(reply->headers.v[i].name));
+        Value v = new_text(in, reply->headers.v[i].value, strlen(reply->headers.v[i].value));
+        map_put(in, map.u.o, k, v);
+    }
+    return map;
+}
+
+static Effect net_request(Interp *in, Host *h, Value request) {
+    const char *host;
+    Effect r;
+    HttpCall c = read_request(in, h, request, &host, &r);
+    if (r.kind) return r;
     HttpReply reply = {0};
     const char *err = http_send(&c, &reply);
-    Effect r;
-    if (!err && utf8_count(buf_str(&reply.body), reply.body.len) < 0) err = "the response body is not valid UTF-8";
     if (err) {
         r = failure(in, err, host);
     } else {
-        Value map = new_map(in);
-        for (int i = 0; i < reply.headers.n; i++) {
-            Value k = new_text(in, reply.headers.v[i].name, strlen(reply.headers.v[i].name));
-            Value v = new_text(in, reply.headers.v[i].value, strlen(reply.headers.v[i].value));
-            map_put(in, map.u.o, k, v);
-        }
-        Value text = new_text(in, buf_str(&reply.body), reply.body.len), v = new_agg(in, 0, 3);
+        Value map = header_map(in, &reply), body = new_bytes(in, buf_str(&reply.body), reply.body.len);
+        Value v = new_agg(in, 0, 3);
         v.u.o->u.v[0] = v_int(reply.status);
         v.u.o->u.v[1] = map;
-        v.u.o->u.v[2] = text;
+        v.u.o->u.v[2] = body;
         r = done(v_ok(in, v));
     }
     buf_free(&reply.body);
@@ -490,9 +501,10 @@ static Effect perform(Interp *in, Host *h, const Builtin *b, Value *a) {
     case B_CONSOLE_PRINT: return print_line(in, h, false, a[1].u.o);
     case B_CONSOLE_ERROR: return print_line(in, h, true, a[1].u.o);
     case B_CONSOLE_READ_LINE: return read_line(in, h);
-    case B_FILE_READ: return file_read(in, root, rel);
+    case B_FILE_READ: return file_read(in, root, rel, false);
+    case B_FILE_READ_BYTES: return file_read(in, root, rel, true);
     case B_FILE_LIST: return file_list(in, root, rel);
-    case B_FILE_WRITE: return file_write(in, root, rel, a[2].u.o);
+    case B_FILE_WRITE: case B_FILE_WRITE_BYTES: return file_write(in, root, rel, a[2].u.o);
     case B_FILE_REMOVE: return file_remove(in, root, rel);
     case B_ENV_GET: {
         const char *name = a[1].u.o->u.s;
@@ -537,7 +549,7 @@ void index_journal(Host *h) {
     size_t pos = 0;
     while (pos < h->recorded.len) {
         const char *p = h->recorded.p + pos, *end = memchr(p, '\n', h->recorded.len - pos), *v;
-        JournalLine l = {p, "", end ? (size_t)(end - p) : h->recorded.len - pos, 0};
+        JournalLine l = {.text = p, .task = "", .len = end ? (size_t)(end - p) : h->recorded.len - pos};
         size_t vn;
         if (json_member(p, l.len, "task", &v, &vn) && vn >= 2) l.task = v + 1, l.task_len = vn - 2;
         vec_push(h->lines, l);
@@ -582,7 +594,7 @@ static void encode_args(Interp *in, Buf *b, Expr *e, Value *a) {
     buf_putc(b, ']');
 }
 
-static Effect replay(Interp *in, Host *h, Expr *e, Value *a, const char *op, Buf *args) {
+static Effect replay(Interp *in, Host *h, const char *op, Buf *args, Type *result) {
     const char *line, *v;
     size_t n, vn;
 #define DIVERGED(...) return fault("replay_diverged", arena_printf(__VA_ARGS__))
@@ -607,56 +619,231 @@ static Effect replay(Interp *in, Host *h, Expr *e, Value *a, const char *op, Buf
     }
     Value r = v_unit();
     Buf err = {0};
-    bool ok = json_member(line, n, "result", &v, &vn) && json_decode(in, v, vn, e->builtin->result, &r, &err);
+    bool ok = json_member(line, n, "result", &v, &vn) && json_decode(in, v, vn, result, &r, &err);
     const char *why = arena_printf("%s", err.len ? err.p : "no result");
     buf_free(&err);
     if (!ok) DIVERGED("the result of effect %llu is damaged in the journal: %s", seq, why);
 #undef DIVERGED
-    if (e->builtin->id == B_CONSOLE_PRINT) print_line(in, h, false, a[1].u.o);
-    if (e->builtin->id == B_CONSOLE_ERROR) print_line(in, h, true, a[1].u.o);
     return done(r);
+}
+
+/* Append one effect to the journal. Returns an error message or NULL. */
+static const char *record(Interp *in, Host *h, const char *op, Buf *args, Type *result, Effect *r) {
+    Buf line = {0};
+    buf_printf(&line, "{\"seq\":%llu,", (unsigned long long)in->seq);
+    if (*in->task) buf_printf(&line, "\"task\":\"%s\",", in->task);
+    buf_printf(&line, "\"op\":\"%s\",\"arguments\":%s,", op, buf_str(args));
+    if (r->kind) {
+        buf_printf(&line, "\"fault\":{\"kind\":\"%s\",\"message\":", r->kind);
+        json_cstr(&line, r->message);
+        buf_putc(&line, '}');
+    } else {
+        buf_puts(&line, "\"result\":");
+        json_encode(in, &line, r->v, result);
+    }
+    buf_puts(&line, "}\n");
+    pthread_mutex_lock(&h->lock);
+    bool ok = fwrite(line.p, 1, line.len, h->journal) == line.len && fflush(h->journal) == 0;
+    pthread_mutex_unlock(&h->lock);
+    buf_free(&line);
+    return ok ? NULL : "the journal could not be written";
+}
+
+/* Number an effect, then perform, record or replay it. Consumes args. */
+static Value journaled(Interp *in, const char *op, Buf *args, Type *result, Effect (*act)(Interp *, Host *, void *),
+                       void *ctx) {
+    Host *h = in->host;
+    in->seq++;
+    atomic_fetch_add(&h->effects, 1);
+    Effect r = h->replaying ? replay(in, h, op, args, result) : act(in, h, ctx);
+    if (h->journal) {
+        const char *bad = record(in, h, op, args, result, &r);
+        if (bad) r = fault("journal_failed", bad);
+    }
+    buf_free(args);
+    if (r.kind) raise_fault(in, r.kind, NULL, 0, 0, "%s", r.message);
+    /* The effect may have been cut short, so nothing may be built on its result. */
+    if (in->cancel && interp_cancelled(in)) raise_cancelled(in);
+    return r.v;
+}
+
+typedef struct {
+    const Builtin *b;
+    Value *a;
+} Plain;
+
+static Effect perform_plain(Interp *in, Host *h, void *ctx) {
+    Plain *p = ctx;
+    return perform(in, h, p->b, p->a);
 }
 
 Value host_effect(Interp *in, Expr *e, Value *a) {
     Host *h = in->host;
     const Builtin *b = e->builtin;
     if (!h) raise_fault(in, "internal", NULL, 0, 0, "effects are not available here");
-    in->seq++;
-    atomic_fetch_add(&h->effects, 1);
-    if (!h->journal && !h->replaying) {
-        Effect r = perform(in, h, b, a);
-        if (r.kind) raise_fault(in, r.kind, NULL, 0, 0, "%s", r.message);
-        return r.v;
-    }
     char op[64];
     snprintf(op, sizeof op, "%s.%s", b->ns, b->name);
     Buf args = {0};
-    encode_args(in, &args, e, a);
-    Effect r;
-    if (h->replaying) {
-        r = replay(in, h, e, a, op, &args);
-    } else {
-        r = perform(in, h, b, a);
-        Buf line = {0};
-        buf_printf(&line, "{\"seq\":%llu,", (unsigned long long)in->seq);
-        if (*in->task) buf_printf(&line, "\"task\":\"%s\",", in->task);
-        buf_printf(&line, "\"op\":\"%s\",\"arguments\":%s,", op, buf_str(&args));
-        if (r.kind) {
-            buf_printf(&line, "\"fault\":{\"kind\":\"%s\",\"message\":", r.kind);
-            json_cstr(&line, r.message);
-            buf_putc(&line, '}');
-        } else {
-            buf_puts(&line, "\"result\":");
-            json_encode(in, &line, r.v, b->result);
-        }
-        buf_puts(&line, "}\n");
-        pthread_mutex_lock(&h->lock);
-        bool ok = fwrite(line.p, 1, line.len, h->journal) == line.len && fflush(h->journal) == 0;
-        pthread_mutex_unlock(&h->lock);
-        buf_free(&line);
-        if (!ok) r = fault("journal_failed", "the journal could not be written");
+    /* Encoding the arguments is only worth it for a journal. */
+    if (h->journal || h->replaying) encode_args(in, &args, e, a);
+    Plain p = {b, a};
+    Value r = journaled(in, op, &args, b->result, perform_plain, &p);
+    if (h->replaying && b->id == B_CONSOLE_PRINT) print_line(in, h, false, a[1].u.o);
+    if (h->replaying && b->id == B_CONSOLE_ERROR) print_line(in, h, true, a[1].u.o);
+    return r;
+}
+
+/* ---- streams ---- */
+
+struct Stream {
+    Stream *next;
+    Expr *e;
+    Value args[2]; /* keeps the request alive while it is sent */
+    HttpStream *http;
+    bool begun, over;
+};
+
+Stream *stream_open(Interp *in, Expr *e, Value *args) {
+    if (!in->host) raise_fault(in, "internal", NULL, 0, 0, "effects are not available here");
+    Stream *s = xmalloc(sizeof *s);
+    *s = (Stream){.next = in->streams, .e = e, .args = {args[0], args[1]}};
+    return in->streams = s;
+}
+
+/* After a fault the values are swept, so only the connection is left to close. */
+void stream_abandon(Interp *in) {
+    Stream *s = in->streams;
+    in->streams = s->next;
+    if (s->http) http_close(s->http);
+    free(s);
+}
+
+void stream_close(Interp *in, Stream *s) {
+    Value a = s->args[0], b = s->args[1];
+    stream_abandon(in);
+    decref(in, a);
+    decref(in, b);
+}
+
+enum { EVENT_STARTED, EVENT_DATA, EVENT_FINISHED, EVENT_FAILED }; /* variants of HttpEvent */
+
+static Effect event1(Interp *in, int tag, Value v) {
+    Value e = new_agg(in, tag, 1);
+    e.u.o->u.v[0] = v;
+    return done(e);
+}
+
+static Effect next_event(Interp *in, Host *h, void *ctx) {
+    Stream *s = ctx;
+    const char *err = NULL;
+    if (!s->begun) {
+        const char *host;
+        Effect r;
+        if (!h->granted[CAP_NET]) return fault("permission_denied", "Net was not granted");
+        HttpCall c = read_request(in, h, s->args[1], &host, &r);
+        if (r.kind) return r;
+        s->http = http_open(&c, &err);
     }
+    HttpReply reply = {0};
+    HttpStep step = err ? HTTP_FAILED : http_next(s->http, &reply, &err);
+    Effect r;
+    switch (step) {
+    case HTTP_STARTED: {
+        Value map = header_map(in, &reply), v = new_agg(in, EVENT_STARTED, 2);
+        v.u.o->u.v[0] = v_int(reply.status);
+        v.u.o->u.v[1] = map;
+        r = done(v);
+        break;
+    }
+    case HTTP_DATA: r = event1(in, EVENT_DATA, new_bytes(in, reply.body.p, reply.body.len)); break;
+    case HTTP_FINISHED: r = done(v_tag(EVENT_FINISHED)); break;
+    default: r = event1(in, EVENT_FAILED, new_text(in, err, strlen(err)));
+    }
+    buf_free(&reply.body);
+    free(reply.headers.v);
+    return r;
+}
+
+bool stream_next(Interp *in, Stream *s, Value *event) {
+    if (s->over) return false;
+    Buf args = {0};
+    if (in->host->journal || in->host->replaying) {
+        /* The first event carries the request, and the others only follow it. */
+        if (s->begun) buf_puts(&args, "[]");
+        else encode_args(in, &args, s->e, s->args);
+    }
+    *event = journaled(in, "net.stream", &args, s->e->type->a, next_event, s);
+    s->begun = true;
+    int tag = value_tag(*event);
+    s->over = tag == EVENT_FINISHED || tag == EVENT_FAILED;
+    return true;
+}
+
+Value collect_stream(Interp *in, Expr *e, Value *args) {
+    Value list = new_list(in, 0), a[2] = {incref(args[0]), incref(args[1])}, event;
+    Stream *s = stream_open(in, e, a);
+    while (stream_next(in, s, &event)) list_push(in, list.u.o, event);
+    stream_close(in, s);
+    return list;
+}
+
+/* ---- deadlines ---- */
+
+static Type *late_type(void) {
+    return type_make(TY_LIST, type_make(TY_BOOL, NULL, NULL, NULL, 0, NULL), NULL, NULL, 0, NULL);
+}
+
+static void late_args(Buf *b, int64_t within, int64_t n) {
+    buf_printf(b, "[%lld,%lld]", (long long)within, (long long)n);
+}
+
+const char *record_late(Interp *in, int64_t within, int64_t n, const bool *late) {
+    Host *h = in->host;
+    in->seq++;
+    atomic_fetch_add(&h->effects, 1);
+    if (!h->journal) return NULL;
+    Buf line = {0};
+    /* Written by hand, because a fault may be pending and nothing may raise another. */
+    buf_printf(&line, "{\"seq\":%llu,", (unsigned long long)in->seq);
+    if (*in->task) buf_printf(&line, "\"task\":\"%s\",", in->task);
+    buf_puts(&line, "\"op\":\"parallel.within\",\"arguments\":");
+    late_args(&line, within, n);
+    buf_puts(&line, ",\"result\":[");
+    for (int64_t i = 0; i < n; i++) buf_printf(&line, "%s%s", i ? "," : "", late[i] ? "true" : "false");
+    buf_puts(&line, "]}\n");
+    pthread_mutex_lock(&h->lock);
+    bool ok = fwrite(line.p, 1, line.len, h->journal) == line.len && fflush(h->journal) == 0;
+    pthread_mutex_unlock(&h->lock);
+    buf_free(&line);
+    return ok ? NULL : "the journal could not be written";
+}
+
+bool recall_late(Interp *in, int64_t within, int64_t n, bool *late) {
+    Host *h = in->host;
+    if (!h->replaying) return false;
+    in->seq++;
+    atomic_fetch_add(&h->effects, 1);
+    Buf args = {0};
+    late_args(&args, within, n);
+    Effect r = replay(in, h, "parallel.within", &args, late_type());
     buf_free(&args);
-    if (r.kind) raise_fault(in, r.kind, NULL, 0, 0, "%s", r.message);
-    return r.v;
+    if (!r.kind && r.v.u.o->n != n) r = fault("replay_diverged", "the journal has another number of tasks");
+    if (r.kind) {
+        free(late);
+        raise_fault(in, r.kind, NULL, 0, 0, "%s", r.message);
+    }
+    for (int64_t i = 0; i < n; i++) {
+        late[i] = r.v.u.o->u.v[i].u.i;
+        if (!late[i]) continue;
+        /* What a late task did before it was stopped is not replayed. */
+        const char *task = arena_printf("%s%s%d.%lld", in->task, *in->task ? "/" : "", in->groups, (long long)i);
+        size_t len = strlen(task);
+        for (int j = 1; j < h->lines.n; j++) {
+            JournalLine *l = &h->lines.v[j];
+            if (l->task_len >= len && memcmp(l->task, task, len) == 0 && (l->task_len == len || l->task[len] == '/'))
+                atomic_fetch_add(&h->effects, 1);
+        }
+    }
+    decref(in, r.v);
+    return true;
 }

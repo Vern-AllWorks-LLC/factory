@@ -1,0 +1,5 @@
+fn main(args: List<Text>, console: Console, process: Process, env: Env) -> Int {
+    let r: Result<ProcessOutput, Text> = process.run(process, args, "in", 1000);
+    console.print(console, json.encode(r) ++ option.or(env.get(env, "SHOWN"), "-"));
+    return 0;
+}

@@ -41,7 +41,8 @@ static const char *expr_kind(ExprKind k) {
         [E_LIST] = "list", [E_NAME] = "name", [E_LOCAL] = "local", [E_CONST] = "const", [E_CALL] = "call",
         [E_CONSTRUCT] = "construct", [E_RECORD] = "record", [E_VARIANT] = "variant", [E_REFINE] = "refine",
         [E_REFINE_FROM] = "refine_from", [E_FIELD] = "field", [E_BINARY] = "binary", [E_UNARY] = "unary",
-        [E_TRY] = "try", [E_HOLE] = "hole", [E_PARALLEL] = "parallel"};
+        [E_TRY] = "try", [E_HOLE] = "hole", [E_PARALLEL] = "parallel",
+        [E_WITHIN] = "within"};
     return names[k];
 }
 
@@ -51,7 +52,8 @@ static void walk_expr(Walk *w, Expr *e, const char *part, int index) {
     for (int i = 0; i < e->nargs; i++) {
         if (e->kind == E_BINARY) walk_expr(w, e->args[i], i ? "right" : "left", -1);
         else if (e->kind == E_UNARY || e->kind == E_TRY) walk_expr(w, e->args[i], "operand", -1);
-        else if (e->kind == E_PARALLEL) walk_expr(w, e->args[i], i ? "list" : "call", -1);
+        else if (e->kind == E_PARALLEL) walk_expr(w, e->args[i], i == 0 ? "call" : i == 1 ? "list" : "limit", -1);
+        else if (e->kind == E_WITHIN) walk_expr(w, e->args[i], i ? "milliseconds" : "clock", -1);
         else if (e->kind == E_FIELD) walk_expr(w, e->args[i], "object", -1);
         else if (e->kind == E_LIST) walk_expr(w, e->args[i], "items", i);
         else if (e->labels && e->labels[i]) walk_expr(w, e->args[i], e->labels[i], -1);
@@ -67,8 +69,9 @@ static void walk_stmt(Walk *w, Stmt *s, const char *part, int index) {
                                         "return", "expect", "do", "break", "continue", "parallel"};
     size_t mark = descend(w, part, index);
     report(w, names[s->kind], s->start, s->end, NULL, s, NULL);
-    if (s->e) walk_expr(w, s->e, s->kind == S_IF || s->kind == S_WHILE ? "condition" : "value", -1);
+    if (s->e) walk_expr(w, s->e, s->kind == S_IF || s->kind == S_WHILE ? "condition" : s->kind == S_PARALLEL ? "limit" : "value", -1);
     for (int i = 0; i < s->invariants.n; i++) walk_expr(w, s->invariants.v[i].e, "invariant", i);
+    for (int i = 0; i < s->measure.n; i++) walk_expr(w, s->measure.v[i], "decreases", i);
     if (s->kind == S_IF || s->kind == S_WHILE || s->kind == S_FOR || s->kind == S_PARALLEL)
         walk_block(w, &s->body, s->kind == S_IF ? "then" : "body");
     if (s->has_else) walk_block(w, &s->els, "else");
@@ -116,6 +119,7 @@ static void walk_decl(Walk *w, Decl *d) {
         Contract *c = &d->contracts.v[j];
         walk_expr(w, c->e, c->ensures ? "ensures" : "requires", c->ensures ? ens++ : req++);
     }
+    for (int j = 0; j < d->measure.n; j++) walk_expr(w, d->measure.v[j], "decreases", j);
     if (d->e) walk_expr(w, d->e, d->kind == D_REFINE ? "where" : "value", -1);
     walk_block(w, &d->body, "body");
     ascend(w, mark);
@@ -206,6 +210,7 @@ static void refs_block(Refs *r, Block *b) {
         refs_type(r, s->te);
         if (s->e) refs_expr(r, s->e);
         for (int j = 0; j < s->invariants.n; j++) refs_expr(r, s->invariants.v[j].e);
+        for (int j = 0; j < s->measure.n; j++) refs_expr(r, s->measure.v[j]);
         refs_block(r, &s->body);
         refs_block(r, &s->els);
         for (int j = 0; j < s->arms.n; j++) {
@@ -224,7 +229,73 @@ void visit_refs(Decl *d, void (*fn)(void *, Decl *, int, int), void *ctx) {
     refs_type(&r, d->te);
     if (d->e) refs_expr(&r, d->e);
     for (int i = 0; i < d->contracts.n; i++) refs_expr(&r, d->contracts.v[i].e);
+    for (int i = 0; i < d->measure.n; i++) refs_expr(&r, d->measure.v[i]);
     refs_block(&r, &d->body);
+}
+
+typedef VEC(Decl *) DeclSet;
+
+/* ---- groups of functions that can call each other (Tarjan's algorithm) ---- */
+
+typedef struct {
+    DeclSet stack;
+    int next, groups;
+} Groups;
+
+typedef struct {
+    Groups *g;
+    Decl *from;
+} Edge;
+
+static void group_from(Groups *g, Decl *d);
+
+/* stamp is the order of discovery, stamp_index the earliest decl reachable,
+ * and mark tells whether the decl is still on the stack. */
+static void group_edge(void *ctx, Decl *t, int start, int end) {
+    Edge *e = ctx;
+    (void)start, (void)end;
+    if (t == e->from) t->recursive = true;
+    if (!t->group && !t->stamp) {
+        group_from(e->g, t);
+        if (t->stamp_index < e->from->stamp_index) e->from->stamp_index = t->stamp_index;
+    } else if (!t->group && t->stamp < e->from->stamp_index) {
+        e->from->stamp_index = t->stamp;
+    }
+}
+
+static void group_from(Groups *g, Decl *d) {
+    d->stamp = d->stamp_index = ++g->next;
+    vec_push(g->stack, d);
+    Edge e = {g, d};
+    visit_refs(d, group_edge, &e);
+    if (d->stamp_index != d->stamp) return;
+    g->groups++;
+    int first = g->stack.n;
+    bool tangled = false;
+    do tangled |= g->stack.v[--first]->kind <= D_REFINE;
+    while (g->stack.v[first] != d);
+    bool alone = first == g->stack.n - 1;
+    for (int i = first; i < g->stack.n; i++) {
+        Decl *t = g->stack.v[i];
+        t->group = g->groups;
+        t->recursive |= !alone;
+        t->tangled = tangled && !alone;
+    }
+    g->stack.n = first;
+}
+
+void find_groups(Program *p) {
+    Groups g = {0};
+    if (p->root->decls.n && p->root->decls.v[0]->group) return;
+    for (int i = 0; i < p->mods.n; i++)
+        for (int j = 0; j < p->mods.v[i]->decls.n; j++) p->mods.v[i]->decls.v[j]->stamp = 0;
+    for (int i = 0; i < p->mods.n; i++)
+        for (int j = 0; j < p->mods.v[i]->decls.n; j++)
+            if (!p->mods.v[i]->decls.v[j]->group) group_from(&g, p->mods.v[i]->decls.v[j]);
+    free(g.stack.v);
+    /* closure() numbers its sets from one. */
+    for (int i = 0; i < p->mods.n; i++)
+        for (int j = 0; j < p->mods.v[i]->decls.n; j++) p->mods.v[i]->decls.v[j]->stamp = 0;
 }
 
 /* ---- hashes ---- */
@@ -235,8 +306,6 @@ void decl_hash(Decl *d, char out[65]) {
     sha256_hex(buf_str(&b), b.len, out);
     buf_free(&b);
 }
-
-typedef VEC(Decl *) DeclSet;
 
 static void collect(void *ctx, Decl *t, int start, int end) {
     DeclSet *s = ctx;

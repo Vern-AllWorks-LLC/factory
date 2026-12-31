@@ -1,0 +1,30 @@
+fn work(n: Int, clock: Clock, random: Random, console: Console) -> Int {
+    clock.sleep_ms(clock, (8 - n % 8) * 3);
+    console.print(console, "task " ++ int.to_text(n) ++ " " ++ int.to_text(random.int(random, 0, 1000000)));
+    return n * n;
+}
+
+fn slow_failure(n: Int, clock: Clock) -> Int {
+    if n == 3 {
+        clock.sleep_ms(clock, 60);
+        return 10 / (n - 3);
+    }
+    if n > 3 {
+        return list.at([1], n);
+    }
+    return n;
+}
+
+fn main(args: List<Text>, console: Console, clock: Clock, random: Random) -> Int {
+    if list.length(args) > 0 {
+        let ys: List<Int> = parallel slow_failure(n, clock) for n in int.range(0, 20);
+        return list.length(ys);
+    }
+    let xs: List<Int> = parallel work(n, clock, random, console) for n in int.range(0, 20);
+    parallel {
+        let a: Int = work(100, clock, random, console);
+        let b: Int = work(101, clock, random, console);
+    }
+    console.print(console, json.encode(xs) ++ int.to_text(a + b));
+    return 0;
+}

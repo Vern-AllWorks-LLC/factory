@@ -89,3 +89,50 @@ type Odd = Int where is_odd(value);
 fn as_odd(n: Int) -> Option<Odd> {
     return Odd.from(n);
 }
+
+// These meet their contracts whenever they return, but may never return.
+fn forever(n: Int) -> Int
+    ensures result == 1
+{
+    while true {}
+}
+
+fn circles(n: Int) -> Int {
+    return circles(n);
+}
+
+fn counts_up(n: Int) -> Int
+    requires n >= 0 && n < 100
+{
+    if n == 50 {
+        return n;
+    }
+    return counts_up((n + 1) % 100);
+}
+
+fn ping(n: Int) -> Int {
+    return pong(n);
+}
+
+fn pong(n: Int) -> Int {
+    return ping(n);
+}
+
+fn collatz(n: Int) -> Int {
+    var x: Int = n;
+    while x > 1 {
+        if x % 2 == 0 {
+            set x = x / 2;
+        } else {
+            set x = int.min(3 * int.min(x, 1000) + 1, 5000);
+        }
+    }
+    return x;
+}
+
+type Good = Int where checks(value);
+
+fn checks(n: Int) -> Bool {
+    let same: Option<Good> = Good.from(n);
+    return same != None;
+}
