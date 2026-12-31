@@ -28,22 +28,13 @@ test "dates" {
     expect date.parse("2027-01-01T00:59:59.123+01:00") == Some(1798761599123);
     expect date.parse("2024-02-29") == Some(1709164800000);
     expect [
-        date.parse("2023-02-29"),
-        date.parse("2024-2-9"),
-        date.parse("2024-02-09T24:00"),
-        date.parse("2024-02-09 x"),
-        date.parse(""),
+        date.parse("2023-02-29"), date.parse("2024-2-9"), date.parse("2024-02-09T24:00"),
+        date.parse("2024-02-09 x"), date.parse(""),
     ] == [None, None, None, None, None];
     expect date.weekday(0) == 4;
     let d: DateParts = date.parts(-1);
     expect [d.year, d.month, d.day, d.hour, d.minute, d.second, d.millisecond] == [
-        1969,
-        12,
-        31,
-        23,
-        59,
-        59,
-        999,
+        1969, 12, 31, 23, 59, 59, 999,
     ];
     expect date.from_parts(d) == Some(-1);
     expect date.from_parts(

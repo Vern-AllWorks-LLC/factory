@@ -63,9 +63,7 @@ fn top(counts: Map<Text, Int>, most: Int) -> List<Count>
 test "counting" {
     let counts: Map<Text, Int> = tally(map.empty(), words("The cat. The DOG, a cat; Zoë's zoo\n"));
     expect top(counts, 3) == [
-        Count(word: "cat", times: 2),
-        Count(word: "the", times: 2),
-        Count(word: "a", times: 1),
+        Count(word: "cat", times: 2), Count(word: "the", times: 2), Count(word: "a", times: 1),
     ];
     expect map.has(counts, "zoë's");
     expect words("") == [];

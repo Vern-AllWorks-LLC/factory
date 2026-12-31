@@ -72,6 +72,34 @@ static void emit_args(Buf *b, Expr *e, int indent) {
     }
 }
 
+/* Short items of a list fill the lines. */
+static bool fill_list(Buf *b, Expr *e, int indent) {
+    if (e->kind != E_LIST || e->nargs < 2) return false;
+    Buf out = {0}, flat = {0};
+    bool ok = true;
+    for (int i = 0, used = 0; ok && i < e->nargs; i++) {
+        flat.len = 0;
+        emit(&flat, e->args[i], -1, 0);
+        int n = (int)utf8_count(buf_str(&flat), flat.len);
+        ok = n <= 30;
+        if (!i || (indent + 1) * 4 + used + n + 2 > WIDTH) {
+            if (i) buf_putc(&out, '\n');
+            buf_indent(&out, indent + 1);
+            used = 0;
+        } else {
+            buf_putc(&out, ' ');
+            used++;
+        }
+        buf_printf(&out, "%s,", buf_str(&flat));
+        used += n + 1;
+    }
+    buf_putc(&out, '\n');
+    if (ok) buf_putn(b, buf_str(&out), out.len);
+    buf_free(&out);
+    buf_free(&flat);
+    return ok;
+}
+
 static void emit(Buf *b, Expr *e, int indent, int tail) {
     if (indent >= 0) {
         Buf flat = {0};
@@ -172,7 +200,7 @@ static void emit(Buf *b, Expr *e, int indent, int tail) {
         buf_putc(b, list ? '[' : '(');
         if (e->nargs) {
             if (indent >= 0) buf_putc(b, '\n');
-            emit_args(b, e, indent);
+            if (indent < 0 || !fill_list(b, e, indent)) emit_args(b, e, indent);
             if (indent >= 0) buf_indent(b, indent);
         }
         buf_putc(b, list ? ']' : ')');

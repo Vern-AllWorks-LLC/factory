@@ -18,7 +18,7 @@ def fails(kind, error, fn):
 
 
 shop = f.load(folder / "shop.fact")
-assert f.version() == "0.4.2"
+assert f.version() == "0.5.0"
 assert shop.call("divide", a=7, b=2) == 3
 fails("requires_failed", f.Fault, lambda: shop.call("divide", a=7, b=0))
 fails("not_granted", f.Refused, lambda: shop.call("total", lines=[]))

@@ -5,14 +5,66 @@
  "dollars_per_million_input_tokens": 4,
  "price_source": "https://platform.claude.com/docs/en/about-claude/pricing",
  "batches": [
-  {"languages": ["factory"], "output_tokens": 13231, "seconds": 86},
-  {"languages": ["python", "typescript"], "output_tokens": 11663, "seconds": 72},
-  {"languages": ["rust", "go"], "output_tokens": 16337, "seconds": 100},
-  {"languages": ["cpp", "java"], "output_tokens": 17860, "seconds": 113}
+  {
+   "languages": [
+    "factory"
+   ],
+   "output_tokens": 13231,
+   "seconds": 86,
+   "characters": 31965
+  },
+  {
+   "languages": [
+    "python",
+    "typescript"
+   ],
+   "output_tokens": 11663,
+   "seconds": 72,
+   "characters": 25778
+  },
+  {
+   "languages": [
+    "rust",
+    "go"
+   ],
+   "output_tokens": 16337,
+   "seconds": 100,
+   "characters": 33188
+  },
+  {
+   "languages": [
+    "cpp",
+    "java"
+   ],
+   "output_tokens": 17860,
+   "seconds": 113,
+   "characters": 42685
+  }
  ],
- "repaired": {"factory": ["passwords", "todo", "weather"], "rust": ["weather"], "cpp": ["words", "page"]},
+ "repaired": {
+  "factory": [
+   "passwords",
+   "todo",
+   "weather"
+  ],
+  "rust": [
+   "weather"
+  ],
+  "cpp": [
+   "words",
+   "page"
+  ]
+ },
  "repair_batches": [
-  {"language": "factory", "output_tokens": 2232, "seconds": 16},
-  {"language": "cpp", "output_tokens": 1677, "seconds": 13}
+  {
+   "language": "factory",
+   "output_tokens": 2232,
+   "seconds": 16
+  },
+  {
+   "language": "cpp",
+   "output_tokens": 1677,
+   "seconds": 13
+  }
  ]
 }

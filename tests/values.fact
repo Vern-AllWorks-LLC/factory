@@ -128,21 +128,14 @@ test "values" {
     expect area(Shape.Box(w: 2, h: 3)) == 6;
     expect area(Shape.Circle(radius: 1)) == 1;
     expect [twice(3), twice(40), twice(14), twice(8), twice(6)] == [
-        Err("odd!"),
-        Ok(20),
-        Ok(5),
-        Ok(2),
-        Err("odd"),
+        Err("odd!"), Ok(20), Ok(5), Ok(2), Err("odd"),
     ];
     expect sizes([1, 20, -4]) == ["small", "big"];
     expect count(["a", "b", "a"]) == map.set(map.set(map.empty(), "a", 2), "b", 1);
     expect pick(None, [4, 5]) == Some(4);
     expect pick(Some("x"), []) == Some("x");
     expect [
-        safe_at([7, 8], Some(1)),
-        safe_at([7, 8], None),
-        safe_at([], None),
-        safe_at([7], Some(-1)),
+        safe_at([7, 8], Some(1)), safe_at([7, 8], None), safe_at([], None), safe_at([7], Some(-1)),
     ] == [8, 7, -1, -1];
     expect name(-12) == "-12";
     expect [digit("I"), digit("V"), digit("\"é"), digit(""), digit("i")] == [1, 5, -7, 0, 0];

@@ -1,0 +1,205 @@
+{"version": "0.4.0", "model": "gpt-6-luna", "task": "csv", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 0, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "gpt-6-luna", "task": "roman", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 0, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "gpt-6-luna", "task": "ledger", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 0, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "gpt-6-luna", "task": "page", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 0, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "gpt-6-luna", "task": "orders", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 0, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "gpt-6-luna", "task": "search", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 0, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "gpt-6-luna", "task": "files", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 0, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "deepseek-flash", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 22, "tokens": [7700, 4986]}
+{"version": "0.4.0", "model": "kimi-k3.2-flash", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 22, "tokens": [7517, 3240]}
+{"version": "0.4.0", "model": "mistral-5-flash", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 29, "tokens": [7494, 6681]}
+{"version": "0.4.0", "model": "mistral-5-flash", "task": "ledger", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 0, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "mistral-5-flash", "task": "page", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 0, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "mistral-5-flash", "task": "orders", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 0, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "mistral-5-flash", "task": "search", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 0, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "mistral-5-flash", "task": "files", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 0, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "kimi-k3.2-flash", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 35, "tokens": [7507, 5037]}
+{"version": "0.4.0", "model": "deepseek-flash", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 35, "tokens": [7707, 9460]}
+{"version": "0.4.0", "model": "kimi-k3.2-flash", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 13, "tokens": [7562, 1906]}
+{"version": "0.4.0", "model": "deepseek-flash", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 4, "tokens": [7700, 1260]}
+{"version": "0.4.0", "model": "kimi-k3.2-flash", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 14, "tokens": [7505, 2738]}
+{"version": "0.4.0", "model": "deepseek-flash", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 32, "tokens": [7761, 9406]}
+{"version": "0.4.0", "model": "deepseek-flash", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 24, "tokens": [7774, 6519]}
+{"version": "0.4.0", "model": "deepseek-flash", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 7, "tokens": [7722, 1304]}
+{"version": "0.4.0", "model": "nemotron-3-ultra", "task": "roman", "rounds": 4, "accepted": true, "solved": true, "problems": [["SYNTAX"], ["SYNTAX"], ["SYNTAX"], []], "seconds": 76, "tokens": [38921, 9984]}
+{"version": "0.4.0", "model": "mistral-5-flash", "task": "csv", "rounds": 3, "accepted": true, "solved": true, "problems": [["NO_CODE"], ["NO_CODE"], []], "seconds": 86, "tokens": [22593, 17423], "cut_off": "length"}
+{"version": "0.4.0", "model": "nemotron-3-ultra", "task": "ledger", "rounds": 1, "accepted": true, "solved": false, "problems": [[]], "seconds": 13, "tokens": [7700, 1684]}
+{"version": "0.4.0", "model": "deepseek-flash", "task": "search", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 39, "tokens": [7715, 8309]}
+{"version": "0.4.0", "model": "nemotron-3-ultra", "task": "page", "rounds": 2, "accepted": true, "solved": true, "problems": [["SYNTAX"], []], "seconds": 14, "tokens": [15723, 1815]}
+{"version": "0.4.0", "model": "kimi-k3.2-flash", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 69, "tokens": [7577, 9602]}
+{"version": "0.4.0", "model": "deepseek-v4-pro", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 115, "tokens": [7760, 14518]}
+{"version": "0.4.0", "model": "kimi-k3.2-flash", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 19, "tokens": [7529, 2672]}
+{"version": "0.4.0", "model": "nemotron-3-ultra", "task": "csv", "rounds": 2, "accepted": true, "solved": true, "problems": [["expect_failed"], []], "seconds": 139, "tokens": [16429, 12229]}
+{"version": "0.4.0", "model": "kimi-k3.2-flash", "task": "search", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 96, "tokens": [7518, 13338]}
+{"version": "0.4.0", "model": "deepseek-v4-pro", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 35, "tokens": [7814, 4938]}
+{"version": "0.4.0", "model": "nemotron-3-ultra", "task": "search", "rounds": 3, "accepted": true, "solved": true, "problems": [["SYNTAX"], ["UNKNOWN_FIELD"], []], "seconds": 22, "tokens": [24905, 2667]}
+{"version": "0.4.0", "model": "nemotron-3-ultra", "task": "orders", "rounds": 3, "accepted": true, "solved": true, "problems": [["NO_METHODS", "SYNTAX"], ["SYNTAX"], []], "seconds": 62, "tokens": [26684, 7163]}
+{"version": "0.4.0", "model": "nemotron-3-ultra", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 6, "tokens": [7665, 674]}
+{"version": "0.4.0", "model": "gemma-4-31b", "task": "roman", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 181, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "gemma-4-31b", "task": "csv", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 181, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "deepseek-v4-pro", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 37, "tokens": [7753, 5001]}
+{"version": "0.4.0", "model": "kimi-k3.1-pro", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 207, "tokens": [7502, 6905]}
+{"version": "0.4.0", "model": "deepseek-v4-pro", "task": "csv", "rounds": 2, "accepted": true, "solved": true, "problems": [["NO_CODE"], []], "seconds": 234, "tokens": [15523, 30760], "cut_off": "length"}
+{"version": "0.4.0", "model": "kimi-k3.1-pro", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 255, "tokens": [7512, 8446]}
+{"version": "0.4.0", "model": "deepseek-v4-pro", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 76, "tokens": [7827, 9832]}
+{"version": "0.4.0", "model": "deepseek-v4-pro", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 34, "tokens": [7775, 4191]}
+{"version": "0.4.0", "model": "grok-4.7", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 325, "tokens": [9094, 909]}
+{"version": "0.4.0", "model": "kimi-k3.1-pro", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 77, "tokens": [7500, 3234]}
+{"version": "0.4.0", "model": "kimi-k3.1-pro", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 137, "tokens": [7557, 5150]}
+{"version": "0.4.0", "model": "deepseek-v4-pro", "task": "search", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 127, "tokens": [7768, 14803]}
+{"version": "0.4.0", "model": "gemma-4-31b", "task": "ledger", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 181, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "gemma-4-31b", "task": "page", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 182, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "kimi-k3.1-pro", "task": "search", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 194, "tokens": [7513, 6824]}
+{"version": "0.4.0", "model": "gemma-4-31b", "task": "orders", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 181, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "gemma-4-31b", "task": "search", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 181, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "kimi-k3.1-pro", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 65, "tokens": [7524, 2565]}
+{"version": "0.4.0", "model": "grok-4.7", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 292, "tokens": [9150, 1834]}
+{"version": "0.4.0", "model": "kimi-k3.1-pro", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 299, "tokens": [7572, 10818]}
+{"version": "0.4.0", "model": "grok-4.7", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 24, "tokens": [9094, 438]}
+{"version": "0.4.0", "model": "gemma-4-31b", "task": "files", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 181, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "grok-4.7", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 279, "tokens": [9167, 1130]}
+{"version": "0.4.0", "model": "glm-5.3", "task": "csv", "rounds": 6, "accepted": false, "solved": false, "problems": [["NO_CODE"], ["NO_CODE"], ["NO_CODE"], ["NO_CODE"], ["NO_CODE"], ["NO_CODE"]], "seconds": 1514, "tokens": [44946, 120000], "cut_off": "length"}
+{"version": "0.4.0", "model": "glm-5.3", "task": "roman", "rounds": 6, "accepted": false, "solved": false, "problems": [["NO_CODE"], ["NO_CODE"], ["NO_CODE"], ["NO_CODE"], ["NO_CODE"], ["NO_CODE"]], "seconds": 1547, "tokens": [44994, 120000], "cut_off": "length"}
+{"version": "0.4.0", "model": "glm-5.3", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 113, "tokens": [7449, 8820]}
+{"version": "0.4.0", "model": "grok-4.7", "task": "roman", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 2180, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "glm-5.3", "task": "ledger", "rounds": 3, "accepted": true, "solved": true, "problems": [["NO_CODE"], ["NO_CODE"], []], "seconds": 671, "tokens": [22563, 54544], "cut_off": "length"}
+{"version": "0.4.0", "model": "grok-4.7", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 92, "tokens": [9113, 470]}
+{"version": "0.4.0", "model": "gemma-4-31b", "task": "csv", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 181, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "gemma-4-31b", "task": "roman", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 185, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "gemma-4-31b", "task": "ledger", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 181, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "gemma-4-31b", "task": "page", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 181, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "gemma-4-31b", "task": "orders", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 181, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "gemma-4-31b", "task": "search", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 181, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "glm-5.3", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 559, "tokens": [7459, 45404]}
+{"version": "0.4.0", "model": "grok-4.7", "task": "roman", "rounds": 2, "accepted": true, "solved": true, "problems": [["SYNTAX"], []], "seconds": 621, "tokens": [20430, 4329]}
+{"version": "0.4.0", "model": "gemma-4-31b", "task": "files", "rounds": 0, "accepted": false, "solved": false, "problems": [], "seconds": 181, "tokens": [0, 0], "cut_off": "service"}
+{"version": "0.4.0", "model": "glm-5.3", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 741, "tokens": [7451, 57564]}
+{"version": "0.4.0", "model": "grok-4.7", "task": "search", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 910, "tokens": [9106, 1544]}
+{"version": "0.4.0", "model": "glm-5.3", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 498, "tokens": [7522, 41843]}
+{"version": "0.4.0", "model": "glm-5.3", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 175, "tokens": [7473, 15299]}
+{"version": "0.4.0", "model": "glm-5.3", "task": "search", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 581, "tokens": [7463, 48954]}
+{"version": "first fixes", "model": "nemotron-3-ultra", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 13, "tokens": [7963, 1881]}
+{"version": "first fixes", "model": "deepseek-flash", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 21, "tokens": [8023, 4989]}
+{"version": "first fixes", "model": "kimi-k3.2-flash", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 21, "tokens": [7822, 3672]}
+{"version": "first fixes", "model": "nemotron-3-ultra", "task": "ledger", "rounds": 1, "accepted": true, "solved": false, "problems": [[]], "seconds": 22, "tokens": [8010, 2035]}
+{"version": "first fixes", "model": "kimi-k3.2-flash", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 43, "tokens": [7812, 6183]}
+{"version": "first fixes", "model": "deepseek-flash", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 24, "tokens": [8077, 7235]}
+{"version": "first fixes", "model": "nemotron-3-ultra", "task": "page", "rounds": 2, "accepted": true, "solved": true, "problems": [["expect_failed"], []], "seconds": 14, "tokens": [16456, 1943]}
+{"version": "first fixes", "model": "deepseek-flash", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 49, "tokens": [8016, 14206]}
+{"version": "first fixes", "model": "nemotron-3-ultra", "task": "csv", "rounds": 3, "accepted": true, "solved": true, "problems": [["NO_METHODS", "SYNTAX"], ["expect_failed"], []], "seconds": 51, "tokens": [27448, 6095]}
+{"version": "first fixes", "model": "kimi-k3.2-flash", "task": "ledger", "rounds": 2, "accepted": true, "solved": true, "problems": [["UNUSED_NAME"], []], "seconds": 30, "tokens": [16932, 5035]}
+{"version": "first fixes", "model": "kimi-k3.2-flash", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 9, "tokens": [7810, 1429]}
+{"version": "first fixes", "model": "deepseek-flash", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 17, "tokens": [8016, 4763]}
+{"version": "first fixes", "model": "nemotron-3-ultra", "task": "orders", "rounds": 2, "accepted": true, "solved": true, "problems": [["DUPLICATE_NAME", "IMPORT_FAILED", "NO_METHODS"], []], "seconds": 18, "tokens": [17451, 2633]}
+{"version": "first fixes", "model": "nemotron-3-ultra", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 7, "tokens": [7975, 600]}
+{"version": "first fixes", "model": "kimi-k3.2-flash", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 33, "tokens": [7882, 5067]}
+{"version": "first fixes", "model": "deepseek-flash", "task": "orders", "rounds": 1, "accepted": true, "solved": false, "problems": [[]], "seconds": 36, "tokens": [8090, 10101]}
+{"version": "first fixes", "model": "kimi-k3.2-flash", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 12, "tokens": [7834, 2062]}
+{"version": "first fixes", "model": "kimi-k3.2-flash", "task": "search", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 48, "tokens": [7823, 7095]}
+{"version": "first fixes", "model": "deepseek-flash", "task": "search", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 39, "tokens": [8031, 9080]}
+{"version": "first fixes", "model": "deepseek-flash", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 26, "tokens": [8038, 6331]}
+{"version": "first fixes", "model": "nemotron-3-ultra", "task": "search", "rounds": 6, "accepted": false, "solved": false, "problems": [["SYNTAX"], ["PROOF"], ["PROOF"], ["PROOF"], ["PROOF"], ["PROOF"]], "seconds": 205, "tokens": [59328, 20698]}
+{"version": "first fixes", "model": "grok-4.7", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 258, "tokens": [9442, 1117]}
+{"version": "first fixes", "model": "grok-4.7", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 554, "tokens": [9447, 1615]}
+{"version": "first fixes", "model": "nemotron-3-ultra", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 10, "tokens": [7963, 1394]}
+{"version": "first fixes", "model": "nemotron-3-ultra", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 13, "tokens": [8010, 1940]}
+{"version": "first fixes", "model": "nemotron-3-ultra", "task": "csv", "rounds": 3, "accepted": true, "solved": true, "problems": [["SYNTAX"], ["expect_failed"], []], "seconds": 26, "tokens": [26807, 2742]}
+{"version": "first fixes", "model": "nemotron-3-ultra", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 5, "tokens": [7951, 660]}
+{"version": "first fixes", "model": "nemotron-3-ultra", "task": "orders", "rounds": 2, "accepted": true, "solved": true, "problems": [["DUPLICATE_NAME", "IMPORT_FAILED", "SYNTAX"], []], "seconds": 55, "tokens": [17282, 6171]}
+{"version": "first fixes", "model": "nemotron-3-ultra", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 4, "tokens": [7975, 507]}
+{"version": "first fixes", "model": "nemotron-3-ultra", "task": "search", "rounds": 6, "accepted": false, "solved": false, "problems": [["SYNTAX"], ["SYNTAX"], ["SYNTAX"], ["SYNTAX"], ["SYNTAX"], ["SYNTAX"]], "seconds": 138, "tokens": [60641, 14515]}
+{"version": "second fixes", "model": "nemotron-3-ultra", "task": "orders", "rounds": 4, "accepted": true, "solved": true, "problems": [["SYNTAX"], ["expect_failed"], ["expect_failed"], []], "seconds": 56, "tokens": [38952, 6533]}
+{"version": "second fixes", "model": "nemotron-3-ultra", "task": "search", "rounds": 6, "accepted": false, "solved": false, "problems": [["SYNTAX"], ["PROOF"], ["PROOF"], ["PROOF"], ["PROOF"], ["PROOF"]], "seconds": 144, "tokens": [59091, 11016]}
+{"version": "second fixes", "model": "nemotron-3-ultra", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 17, "tokens": [8072, 2201]}
+{"version": "second fixes", "model": "nemotron-3-ultra", "task": "search", "rounds": 6, "accepted": false, "solved": false, "problems": [["SYNTAX"], ["SYNTAX"], ["UNKNOWN_FIELD"], ["SYNTAX"], ["SYNTAX"], ["PROOF"]], "seconds": 87, "tokens": [60301, 8092]}
+{"version": "second fixes", "model": "nemotron-3-ultra", "task": "search", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 7, "tokens": [8016, 839]}
+{"version": "second fixes", "model": "nemotron-3-ultra", "task": "orders", "rounds": 3, "accepted": true, "solved": true, "problems": [["NO_METHODS"], ["DUPLICATE_NAME"], []], "seconds": 41, "tokens": [28660, 5169]}
+{"version": "0.4.1", "model": "nemotron-3-ultra", "task": "search", "rounds": 3, "accepted": true, "solved": true, "problems": [["UNKNOWN_FIELD"], ["SYNTAX"], []], "seconds": 73, "tokens": [26582, 8973]}
+{"version": "0.4.1", "model": "nemotron-3-ultra", "task": "search", "rounds": 3, "accepted": true, "solved": true, "problems": [["UNKNOWN_FIELD", "UNKNOWN_NAME"], ["PROOF"], []], "seconds": 96, "tokens": [26915, 11055]}
+{"version": "0.4.1", "model": "nemotron-3-ultra", "task": "search", "rounds": 5, "accepted": true, "solved": true, "problems": [["SYNTAX"], ["UNKNOWN_FIELD"], ["SYNTAX"], ["invariant_failed"], []], "seconds": 51, "tokens": [49925, 5640]}
+{"version": "0.4.1", "model": "nemotron-3-ultra", "task": "search", "rounds": 2, "accepted": true, "solved": true, "problems": [["SYNTAX"], []], "seconds": 26, "tokens": [16989, 3259]}
+{"version": "0.4.1", "model": "nemotron-3-ultra", "task": "search", "rounds": 3, "accepted": true, "solved": true, "problems": [["SYNTAX"], ["UNKNOWN_NAME"], []], "seconds": 57, "tokens": [26584, 6143]}
+{"version": "0.4.2", "model": "kimi-k3.2-flash", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 11, "tokens": [7940, 1607], "characters": 1356}
+{"version": "0.4.2", "model": "deepseek-flash", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 21, "tokens": [8122, 5141], "characters": 2923}
+{"version": "0.4.2", "model": "kimi-k3.2-flash", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 21, "tokens": [7988, 3624], "characters": 3782}
+{"version": "0.4.2", "model": "deepseek-flash", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 26, "tokens": [8183, 6714], "characters": 5227}
+{"version": "0.4.2", "model": "kimi-k3.2-flash", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 22, "tokens": [7928, 4017], "characters": 3879}
+{"version": "0.4.2", "model": "nemotron-3-ultra", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 13, "tokens": [8135, 1495], "characters": 3328}
+{"version": "0.4.2", "model": "deepseek-flash", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 28, "tokens": [8122, 6796], "characters": 2965}
+{"version": "0.4.2", "model": "kimi-k3.2-flash", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 10, "tokens": [7940, 1616], "characters": 1431}
+{"version": "0.4.2", "model": "deepseek-flash", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 36, "tokens": [8129, 9673], "characters": 4638}
+{"version": "0.4.2", "model": "nemotron-3-ultra", "task": "roman", "rounds": 5, "accepted": true, "solved": true, "problems": [["SYNTAX"], ["SYNTAX"], ["NOT_MUTABLE"], ["expect_failed"], []], "seconds": 58, "tokens": [59401, 9479], "characters": 5755}
+{"version": "0.4.2", "model": "nemotron-3-ultra", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 4, "tokens": [8058, 430], "characters": 1106}
+{"version": "0.4.2", "model": "kimi-k3.2-flash", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 23, "tokens": [7928, 4044], "characters": 3055}
+{"version": "0.4.2", "model": "kimi-k3.2-flash", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 8, "tokens": [7916, 1221], "characters": 1245}
+{"version": "0.4.2", "model": "deepseek-flash", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 34, "tokens": [8196, 8517], "characters": 2722}
+{"version": "0.4.2", "model": "deepseek-flash", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 10, "tokens": [8122, 2800], "characters": 1818}
+{"version": "0.4.2", "model": "deepseek-flash", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 14, "tokens": [8122, 4080], "characters": 2562}
+{"version": "0.4.2", "model": "deepseek-flash", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 40, "tokens": [8196, 10905], "characters": 4002}
+{"version": "0.4.2", "model": "kimi-k3.2-flash", "task": "csv", "rounds": 2, "accepted": true, "solved": true, "problems": [["expect_failed"], []], "seconds": 33, "tokens": [16738, 5665], "characters": 2882}
+{"version": "0.4.2", "model": "deepseek-flash", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 10, "tokens": [8144, 2413], "characters": 1837}
+{"version": "0.4.2", "model": "deepseek-flash", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 19, "tokens": [8144, 4591], "characters": 2728}
+{"version": "0.4.2", "model": "nemotron-3-ultra", "task": "csv", "rounds": 3, "accepted": true, "solved": true, "problems": [["NO_METHODS"], ["expect_failed"], []], "seconds": 70, "tokens": [26939, 5598], "characters": 3067}
+{"version": "0.4.2", "model": "nemotron-3-ultra", "task": "roman", "rounds": 2, "accepted": true, "solved": true, "problems": [["SYNTAX"], []], "seconds": 34, "tokens": [17767, 3643], "characters": 5394}
+{"version": "0.4.2", "model": "kimi-k3.2-flash", "task": "ledger", "rounds": 1, "accepted": true, "solved": false, "problems": [[]], "seconds": 18, "tokens": [7973, 2736], "characters": 3400}
+{"version": "0.4.2", "model": "nemotron-3-ultra", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 9, "tokens": [8060, 940], "characters": 3143}
+{"version": "0.4.2", "model": "kimi-k3.2-flash", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 9, "tokens": [7916, 1368], "characters": 1225}
+{"version": "0.4.2", "model": "nemotron-3-ultra", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 15, "tokens": [8117, 1644], "characters": 5349}
+{"version": "0.4.2", "model": "nemotron-3-ultra", "task": "files", "rounds": 2, "accepted": true, "solved": true, "problems": [["UNUSED_NAME"], []], "seconds": 8, "tokens": [16761, 1198], "characters": 2028}
+{"version": "0.4.2", "model": "kimi-k3.2-flash", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 27, "tokens": [7918, 4543], "characters": 3354}
+{"version": "0.4.2", "model": "nemotron-3-ultra", "task": "files", "rounds": 4, "accepted": true, "solved": true, "problems": [["expect_failed"], ["SYNTAX"], ["SYNTAX"], []], "seconds": 42, "tokens": [37292, 5220], "characters": 3852}
+{"version": "0.4.2", "model": "deepseek-flash", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 32, "tokens": [8183, 8571], "characters": 5020}
+{"version": "0.4.2", "model": "kimi-k3.2-flash", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 21, "tokens": [7973, 3188], "characters": 3535}
+{"version": "0.4.2", "model": "kimi-k3.2-flash", "task": "orders", "rounds": 2, "accepted": true, "solved": true, "problems": [["expect_failed"], []], "seconds": 50, "tokens": [17437, 10758], "characters": 4642}
+{"version": "0.4.2", "model": "nemotron-3-ultra", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 14, "tokens": [8117, 2089], "characters": 4824}
+{"version": "0.4.2", "model": "deepseek-flash", "task": "roman", "rounds": 2, "accepted": true, "solved": true, "problems": [["UNUSED_NAME"], []], "seconds": 40, "tokens": [17418, 10633], "characters": 3687}
+{"version": "0.4.2", "model": "nemotron-3-ultra", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 10, "tokens": [8058, 1003], "characters": 1378}
+{"version": "0.4.2", "model": "nemotron-3-ultra", "task": "orders", "rounds": 4, "accepted": true, "solved": true, "problems": [["SYNTAX"], ["expect_failed"], ["expect_failed"], []], "seconds": 61, "tokens": [40036, 6565], "characters": 4175}
+{"version": "0.4.2", "model": "glm-5.3", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 439, "tokens": [7918, 39339], "characters": 11279}
+{"version": "0.4.2", "model": "glm-5.3", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 143, "tokens": [7886, 10277], "characters": 3353}
+{"version": "0.4.2", "model": "glm-5.3", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 218, "tokens": [7862, 17322], "characters": 2958}
+{"version": "0.4.2", "model": "glm-5.3", "task": "roman", "rounds": 2, "accepted": true, "solved": true, "problems": [["UNUSED_NAME"], []], "seconds": 847, "tokens": [17952, 66449], "characters": 6291}
+{"version": "0.4.2", "model": "glm-5.3", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 555, "tokens": [7935, 42153], "characters": 6771}
+{"version": "0.4.2", "model": "glm-5.3", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 707, "tokens": [7864, 55336], "characters": 5089}
+{"version": "0.5.0", "model": "nemotron-3-ultra", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 4, "tokens": [9663, 517], "characters": 1411}
+{"version": "0.5.0", "model": "nemotron-3-ultra", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 8, "tokens": [9687, 551], "characters": 1610}
+{"version": "0.5.0", "model": "nemotron-3-ultra", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 7, "tokens": [9663, 505], "characters": 1345}
+{"version": "0.5.0", "model": "kimi-k3.2-flash", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 11, "tokens": [9447, 2031], "characters": 2343}
+{"version": "0.5.0", "model": "kimi-k3.2-flash", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 20, "tokens": [9502, 3590], "characters": 3644}
+{"version": "0.5.0", "model": "deepseek-flash", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 22, "tokens": [9719, 2683], "characters": 1388}
+{"version": "0.5.0", "model": "kimi-k3.2-flash", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 13, "tokens": [9469, 1979], "characters": 1475}
+{"version": "0.5.0", "model": "nemotron-3-ultra", "task": "ledger", "rounds": 1, "accepted": true, "solved": false, "problems": [[]], "seconds": 14, "tokens": [9722, 1884], "characters": 6609}
+{"version": "0.5.0", "model": "nemotron-3-ultra", "task": "csv", "rounds": 2, "accepted": true, "solved": true, "problems": [["expect_failed"], []], "seconds": 31, "tokens": [20311, 3567], "characters": 3056}
+{"version": "0.5.0", "model": "kimi-k3.2-flash", "task": "roman", "rounds": 1, "accepted": true, "solved": false, "problems": [[]], "seconds": 9, "tokens": [9457, 1525], "characters": 1792}
+{"version": "0.5.0", "model": "kimi-k3.2-flash", "task": "search", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 35, "tokens": [9458, 5358], "characters": 1375}
+{"version": "0.5.0", "model": "nemotron-3-ultra", "task": "ledger", "rounds": 1, "accepted": true, "solved": false, "problems": [[]], "seconds": 13, "tokens": [9722, 1779], "characters": 6129}
+{"version": "0.5.0", "model": "nemotron-3-ultra", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 10, "tokens": [9675, 1483], "characters": 4111}
+{"version": "0.5.0", "model": "nemotron-3-ultra", "task": "search", "rounds": 2, "accepted": true, "solved": true, "problems": [["SYNTAX"], []], "seconds": 35, "tokens": [20057, 2936], "characters": 1697}
+{"version": "0.5.0", "model": "deepseek-flash", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 45, "tokens": [9758, 6903], "characters": 4829}
+{"version": "0.5.0", "model": "nemotron-3-ultra", "task": "search", "rounds": 2, "accepted": true, "solved": true, "problems": [["SYNTAX"], []], "seconds": 15, "tokens": [20345, 2174], "characters": 2136}
+{"version": "0.5.0", "model": "nemotron-3-ultra", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 12, "tokens": [9675, 1698], "characters": 4745}
+{"version": "0.5.0", "model": "nemotron-3-ultra", "task": "files", "rounds": 3, "accepted": true, "solved": true, "problems": [["BAD_TRY", "CAPABILITY_ESCAPE", "IMPURE_CONTRACT"], ["expect_failed"], []], "seconds": 15, "tokens": [30971, 1616], "characters": 1383}
+{"version": "0.5.0", "model": "kimi-k3.2-flash", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 25, "tokens": [9457, 4459], "characters": 2372}
+{"version": "0.5.0", "model": "kimi-k3.2-flash", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 12, "tokens": [9502, 2289], "characters": 2793}
+{"version": "0.5.0", "model": "nemotron-3-ultra", "task": "orders", "rounds": 2, "accepted": true, "solved": true, "problems": [["NO_METHODS"], []], "seconds": 19, "tokens": [20284, 3171], "characters": 2599}
+{"version": "0.5.0", "model": "kimi-k3.2-flash", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 38, "tokens": [9517, 6252], "characters": 3051}
+{"version": "0.5.0", "model": "deepseek-flash", "task": "orders", "rounds": 1, "accepted": true, "solved": false, "problems": [[]], "seconds": 57, "tokens": [9771, 14449], "characters": 4551}
+{"version": "0.5.0", "model": "deepseek-flash", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 35, "tokens": [9771, 8499], "characters": 2816}
+{"version": "0.5.0", "model": "kimi-k3.2-flash", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 12, "tokens": [9469, 1855], "characters": 1556}
+{"version": "0.5.0", "model": "deepseek-flash", "task": "files", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 8, "tokens": [9719, 1969], "characters": 1456}
+{"version": "0.5.0", "model": "kimi-k3.2-flash", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 17, "tokens": [9447, 3104], "characters": 2832}
+{"version": "0.5.0", "model": "nemotron-3-ultra", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 32, "tokens": [9740, 3117], "characters": 3113}
+{"version": "0.5.0", "model": "kimi-k3.2-flash", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 7, "tokens": [9445, 1162], "characters": 1131}
+{"version": "0.5.0", "model": "kimi-k3.2-flash", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 6, "tokens": [9445, 1052], "characters": 1262}
+{"version": "0.5.0", "model": "kimi-k3.2-flash", "task": "search", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 89, "tokens": [9458, 13296], "characters": 1405}
+{"version": "0.5.0", "model": "deepseek-flash", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 23, "tokens": [9704, 5591], "characters": 3011}
+{"version": "0.5.0", "model": "nemotron-3-ultra", "task": "csv", "rounds": 2, "accepted": true, "solved": true, "problems": [["expect_failed"], []], "seconds": 58, "tokens": [20471, 7212], "characters": 3160}
+{"version": "0.5.0", "model": "kimi-k3.2-flash", "task": "orders", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 44, "tokens": [9517, 7073], "characters": 3257}
+{"version": "0.5.0", "model": "deepseek-flash", "task": "ledger", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 39, "tokens": [9758, 9697], "characters": 5046}
+{"version": "0.5.0", "model": "deepseek-flash", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 36, "tokens": [9697, 8269], "characters": 2464}
+{"version": "0.5.0", "model": "deepseek-flash", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 9, "tokens": [9697, 1285], "characters": 1602}
+{"version": "0.5.0", "model": "deepseek-flash", "task": "roman", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 31, "tokens": [9704, 7166], "characters": 2632}
+{"version": "0.5.0", "model": "deepseek-flash", "task": "csv", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 32, "tokens": [9697, 7703], "characters": 2605}
+{"version": "0.5.0", "model": "deepseek-flash", "task": "page", "rounds": 1, "accepted": true, "solved": true, "problems": [[]], "seconds": 9, "tokens": [9697, 2431], "characters": 1906}
+{"version": "0.5.0", "model": "deepseek-flash", "task": "search", "rounds": 3, "accepted": true, "solved": true, "problems": [["NO_CODE"], ["NO_CODE"], []], "seconds": 381, "tokens": [29187, 58253], "characters": 1513, "cut_off": "length"}
+{"version": "0.5.0", "model": "deepseek-flash", "task": "search", "rounds": 3, "accepted": true, "solved": true, "problems": [["NO_CODE"], ["NO_CODE"], []], "seconds": 345, "tokens": [29187, 53956], "characters": 1339, "cut_off": "length"}

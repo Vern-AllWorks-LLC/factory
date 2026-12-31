@@ -63,16 +63,28 @@ The tests were repeated while this was being made, mostly with the model that ha
 
 In between, `search` was solved in only 1 of 5 attempts with Nemotron, which led to the changes in the prover. Of the other two failures, one was in logic, and one came from a model that insisted on fields that the task had told it to ignore.
 
+## Before and after 0.5.0
+
+Version 0.5.0 lets `match` and `if` give a value, since models kept writing it that way, and made code shorter. On 31 December 2026, three models got the six tasks without a proof twice with 0.4.2 and twice with 0.5.0:
+
+| Version | Attempts | Solved | In the first round | Rounds on average | Characters of the last file |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.4.2 | 36 | 35 | 26 | 1.47 | 3,200 |
+| 0.5.0 | 36 | 32 | 28 | 1.14 | 2,600 |
+
+Programs became about a fifth shorter, and fewer rounds were needed. The habits that 0.4.1 answered with a message are now mostly part of the language.
+
+Fewer attempts were solved in the end. The four that were not had been accepted by the tools, and failed the hidden tests for reasons that have nothing to do with the new forms: two of Nemotron 3 Ultra had the mistake with transfers again, one insisted on fields that it was told to ignore, and one was right but so slow that it reached the step limit of `factory test`. With so few attempts, 35 and 32 are not reliably different.
+
 ## What this does not show
 
 - The numbers are small. They tell what models stumble over, and not which model is better or how much better a version is.
 - The tasks are short. Nothing here is about large programs or changes to existing ones.
-- Factory was not compared with other languages in this test.
 - Prices, speed and versions of models change. The names are those that the services used that day. GLM and Nemotron were free versions offered by a third party.
 
 ## Repeat it
 
-The tasks, the hidden tests, solutions and all 121 recorded attempts are in [evals/](../evals). The first command needs no model:
+The tasks, the hidden tests, solutions and all recorded attempts are in [evals/](../evals). The first command needs no model:
 
 ```
 evals/run.py build/factory --check
@@ -81,4 +93,4 @@ MODEL_API_KEY=... evals/run.py build/factory --url https://api.example.com/v1 --
 
 Any service with an OpenAI-compatible `/chat/completions` works, and may charge for it. The key is read from the variable and sent only to that service. Factory itself never calls a model, as [DESIGN.md](DESIGN.md#boundaries-of-the-toolchain) explains.
 
-Each line of `evals/results.jsonl` is one attempt: `accepted` means that the tools were content, `solved` that the hidden tests passed too, and `problems` lists the codes of each round.
+Each line of `evals/results.jsonl` is one attempt, with the version of Factory: `accepted` means that the tools were content, `solved` that the hidden tests passed too, and `problems` lists the codes of each round.

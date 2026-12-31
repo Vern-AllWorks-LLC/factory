@@ -13,11 +13,7 @@ fn spin(n: Int) -> Int {
 
 fn main(console: Console, clock: Clock) -> Int {
     let xs: List<Option<Int>> = parallel within(clock, 400) work(n, clock, console) for n in [
-        1,
-        9,
-        2,
-        8,
-        0,
+        1, 9, 2, 8, 0,
     ];
     console.print(console, json.encode(xs));
     parallel within(clock, 100) {

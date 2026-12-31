@@ -4,12 +4,12 @@ The nine [samples](../samples) were written again in C++, Rust, Go, Java, TypeSc
 
 ## In short
 
-- **Short programs start and end in 3 to 8 ms**, about as fast as in C++ and Go. Rust needs 2 to 3 ms, Python 21 to 46, Java from 100 and TypeScript from 260, because their runtimes take that long to start.
+- **Short programs start and end in 3 to 8 ms**, about as fast as in C++ and Go. Rust needs 2 to 3 ms, Python 18 to 41, Java about 100 to 240 and TypeScript about 250 to 280, because their runtimes take that long to start.
 - **With the network, waiting decides.** Factory, C++, Rust and Go are within 25 ms of each other.
-- **Work on every character is slow in Factory.** Counting the words of 486 KB takes 318 ms: 33 times as long as in Rust, and twice as long as in Python. Making a page from 5,000 lines takes 25 ms, against 6 to 8 in the compiled languages.
-- **A native program is not much faster** than `factory run`, at most by a third here. It uses the same runtime. What it saves is having to install Factory.
-- **Memory is low**: 2 to 10 MB, like C++, and 21 MB for the word count.
-- **Factory code is the longest.** It has more than twice the lines of TypeScript and Python, and a fifth more than Go. Writing it took about 11,100 tokens for all nine, against 7,500 to 9,000 in the compiled languages and Java, and 5,800 to 5,900 in Python and TypeScript.
+- **Work on much text is slower in Factory** than in the compiled languages. Counting the words of 486 KB takes 128 ms: 14 times as long as in Rust, and a little less than in Python. Making a page from 5,000 lines takes 23 ms, against 6 to 8 in the compiled languages.
+- **A native program is not much faster** than `factory run`, at most by a sixth here. It uses the same runtime. What it saves is having to install Factory.
+- **Memory is low**: 2 to 10 MB, like C++.
+- **Factory code is long.** It has about twice the lines of TypeScript and Python, and as many as Go. Writing all nine takes about 10,300 tokens, against 7,500 to 9,000 in the compiled languages and Java, and 5,800 to 5,900 in Python and TypeScript.
 
 ![Run time of each sample in each language](images/run-time.svg)
 
@@ -22,14 +22,14 @@ Milliseconds from start to end:
 <!-- ms -->
 | | 99 bottles | Guess the number | Password generator | To-do list | Notes to a page | Word count | Weather | Headlines | Link checker |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Factory, run | 3.8 | 4.9 | 3.0 | 8.2 | 25 | 318 | 59 | 43 | 158 |
-| Factory, native | 3.6 | 3.9 | 2.5 | 7.6 | 21 | 227 | 59 | 45 | 157 |
-| C++ | 3.6 | 3.9 | 3.2 | 6.8 | 7.4 | 11.9 | 57 | 39 | 159 |
-| Rust | 1.9 | 2.0 | 2.6 | 3.2 | 6.2 | 9.7 | 47 | 30 | 135 |
-| Go | 3.4 | 3.3 | 4.2 | 5.0 | 7.9 | 20 | 51 | 35 | 139 |
-| Java | 103 | 142 | 120 | 261 | 170 | 236 | 1,020 | 949 | 1,092 |
-| TypeScript | 261 | 298 | 269 | 284 | 276 | 322 | 464 | 433 | 633 |
-| Python | 21 | 41 | 39 | 46 | 48 | 161 | 159 | 160 | 268 |
+| Factory, run | 3.0 | 3.8 | 2.7 | 7.5 | 23 | 128 | 57 | 43 | 154 |
+| Factory, native | 3.0 | 3.9 | 2.5 | 6.5 | 19.1 | 115 | 58 | 43 | 158 |
+| C++ | 3.0 | 3.2 | 3.0 | 6.2 | 7.5 | 10.1 | 56 | 39 | 149 |
+| Rust | 1.8 | 2.0 | 1.7 | 2.5 | 6.0 | 9.1 | 46 | 31 | 133 |
+| Go | 2.9 | 3.1 | 3.1 | 4.4 | 5.9 | 18.6 | 49 | 33 | 138 |
+| Java | 100 | 140 | 109 | 242 | 161 | 211 | 984 | 912 | 1,055 |
+| TypeScript | 252 | 283 | 248 | 270 | 282 | 305 | 430 | 412 | 578 |
+| Python | 18.2 | 38 | 35 | 41 | 48 | 155 | 144 | 148 | 265 |
 <!-- end -->
 
 Processor time in milliseconds. It can be more than the run time, since there are two processors:
@@ -37,14 +37,14 @@ Processor time in milliseconds. It can be more than the run time, since there ar
 <!-- cpu -->
 | | 99 bottles | Guess the number | Password generator | To-do list | Notes to a page | Word count | Weather | Headlines | Link checker |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Factory, run | 3.1 | 3.4 | 2.4 | 7.2 | 24 | 312 | 14.5 | 18.7 | 37 |
-| Factory, native | 2.8 | 2.9 | 2.2 | 6.8 | 20 | 224 | 14.5 | 18.2 | 34 |
-| C++ | 2.8 | 2.9 | 2.6 | 6.3 | 6.5 | 12.9 | 13.2 | 13.4 | 26 |
-| Rust | 1.5 | 1.5 | 1.7 | 2.4 | 5.6 | 9.2 | 3.0 | 4.4 | 10.7 |
-| Go | 2.7 | 2.9 | 3.2 | 4.6 | 5.9 | 20.0 | 7.2 | 8.1 | 16.6 |
-| Java | 124 | 175 | 137 | 365 | 228 | 349 | 1,060 | 962 | 1,122 |
-| TypeScript | 262 | 296 | 271 | 287 | 279 | 342 | 414 | 410 | 625 |
-| Python | 19.2 | 38 | 37 | 42 | 46 | 156 | 108 | 148 | 147 |
+| Factory, run | 2.7 | 3.2 | 2.4 | 7.0 | 22 | 128 | 13.2 | 19.6 | 36 |
+| Factory, native | 2.5 | 3.1 | 2.2 | 6.2 | 18.4 | 115 | 14.8 | 19.5 | 35 |
+| C++ | 2.8 | 2.6 | 2.7 | 5.8 | 6.7 | 11.6 | 13.0 | 14.1 | 24 |
+| Rust | 1.5 | 1.7 | 1.4 | 2.2 | 5.4 | 8.6 | 2.8 | 4.5 | 9.9 |
+| Go | 2.7 | 2.9 | 2.9 | 4.2 | 5.7 | 20 | 6.7 | 8.1 | 16.2 |
+| Java | 119 | 171 | 129 | 348 | 225 | 322 | 1,009 | 944 | 1,089 |
+| TypeScript | 255 | 288 | 254 | 278 | 285 | 329 | 394 | 395 | 580 |
+| Python | 17.6 | 36 | 34 | 40 | 46 | 152 | 99 | 136 | 146 |
 <!-- end -->
 
 The answers of the network come from a server on the same machine, and each takes 20 ms. So the weather sample cannot take less than 40 ms, the headlines 20, and the link checker 120.
@@ -56,14 +56,14 @@ Peak in MB:
 <!-- memory -->
 | | 99 bottles | Guess the number | Password generator | To-do list | Notes to a page | Word count | Weather | Headlines | Link checker |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Factory, run | 2.4 | 2.4 | 2.4 | 2.8 | 4.8 | 21 | 9.4 | 9.5 | 9.8 |
-| Factory, native | 2.3 | 2.2 | 2.2 | 2.7 | 4.6 | 21 | 9.2 | 9.3 | 9.6 |
-| C++ | 3.2 | 3.1 | 3.2 | 4.1 | 3.8 | 3.9 | 10.5 | 10.4 | 10.7 |
-| Rust | 2 | 2 | 1.9 | 2.2 | 2.6 | 2.9 | 3.2 | 3.3 | 3.3 |
-| Go | 3.5 | 3.9 | 3.9 | 6.6 | 7.7 | 10 | 11.4 | 13 | 13 |
-| Java | 44 | 46 | 45 | 50 | 52 | 55 | 71 | 69 | 70 |
+| Factory, run | 2.5 | 2.5 | 2.4 | 3.2 | 5.2 | 9.3 | 9.5 | 10 | 9.9 |
+| Factory, native | 2.2 | 2.2 | 2.2 | 2.8 | 4.7 | 8.8 | 9.3 | 9.4 | 9.7 |
+| C++ | 3.3 | 3.2 | 3.2 | 4.1 | 3.8 | 3.9 | 10.5 | 10.4 | 10.8 |
+| Rust | 1.9 | 2 | 2 | 2.2 | 2.6 | 3 | 3.2 | 3.4 | 3.4 |
+| Go | 3.5 | 3.9 | 3.8 | 6.5 | 7.7 | 10 | 11.5 | 13 | 12.9 |
+| Java | 44 | 46 | 45 | 50 | 52 | 54 | 71 | 70 | 70 |
 | TypeScript | 66 | 67 | 66 | 74 | 75 | 82 | 72 | 72 | 92 |
-| Python | 8.6 | 13.7 | 13.6 | 10.9 | 12.3 | 14.1 | 21 | 24 | 23 |
+| Python | 8.7 | 13.6 | 13.6 | 10.9 | 12.2 | 14.1 | 21 | 24 | 23 |
 <!-- end -->
 
 ## Processes, threads and system calls
@@ -92,7 +92,7 @@ Threads, counted over the whole run and including the first:
 | Factory, native | 2 | 3 | 2 | 2 | 2 | 6 | 2 | 5 | 42 |
 | C++ | 1 | 1 | 1 | 1 | 1 | 5 | 1 | 4 | 9 |
 | Rust | 1 | 1 | 1 | 1 | 1 | 5 | 1 | 4 | 9 |
-| Go | 5 | 5 | 5 | 4 | 5 | 5 | 6 | 6 | 6 |
+| Go | 5 | 5 | 5 | 4 | 5 | 5 | 6 | 6 | 5 |
 | Java | 18 | 18 | 18 | 18 | 18 | 22 | 23 | 26 | 34 |
 | TypeScript | 7 | 11 | 7 | 7 | 7 | 11 | 7 | 7 | 7 |
 | Python | 1 | 1 | 1 | 1 | 1 | 5 | 1 | 4 | 9 |
@@ -105,14 +105,14 @@ System calls:
 <!-- calls -->
 | | 99 bottles | Guess the number | Password generator | To-do list | Notes to a page | Word count | Weather | Headlines | Link checker |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Factory, run | 76 | 178 | 80 | 159 | 422 | 4,434 | 488 | 572 | 1,831 |
-| Factory, native | 70 | 166 | 74 | 149 | 419 | 4,432 | 481 | 551 | 1,838 |
-| C++ | 69 | 79 | 67 | 92 | 112 | 220 | 445 | 520 | 1,381 |
-| Rust | 66 | 82 | 70 | 82 | 80 | 202 | 129 | 280 | 1,217 |
-| Go | 225 | 262 | 268 | 349 | 259 | 523 | 454 | 484 | 970 |
-| Java | 1,943 | 2,690 | 2,162 | 4,694 | 2,109 | 2,919 | 8,192 | 7,657 | 8,899 |
-| TypeScript | 1,270 | 1,291 | 1,150 | 2,249 | 1,225 | 1,731 | 1,357 | 1,382 | 2,839 |
-| Python | 407 | 871 | 870 | 842 | 775 | 1,456 | 1,778 | 2,867 | 4,754 |
+| Factory, run | 76 | 160 | 80 | 157 | 422 | 1,305 | 489 | 569 | 1,834 |
+| Factory, native | 70 | 156 | 74 | 149 | 419 | 1,298 | 480 | 561 | 1,838 |
+| C++ | 69 | 79 | 67 | 92 | 112 | 221 | 445 | 524 | 1,381 |
+| Rust | 66 | 82 | 70 | 82 | 80 | 202 | 129 | 286 | 1,214 |
+| Go | 246 | 259 | 245 | 266 | 265 | 495 | 411 | 491 | 963 |
+| Java | 1,960 | 2,775 | 2,259 | 4,547 | 2,077 | 2,714 | 8,263 | 7,187 | 9,185 |
+| TypeScript | 1,270 | 1,271 | 1,191 | 2,227 | 1,235 | 1,713 | 1,365 | 1,384 | 2,770 |
+| Python | 407 | 871 | 870 | 842 | 775 | 1,442 | 1,778 | 2,861 | 4,929 |
 <!-- end -->
 
 ## Size and building
@@ -122,8 +122,8 @@ Lines of code, without blank lines, comments and tests:
 <!-- lines -->
 | | 99 bottles | Guess the number | Password generator | To-do list | Notes to a page | Word count | Weather | Headlines | Link checker |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Factory, run | 49 | 55 | 22 | 73 | 58 | 66 | 211 | 146 | 79 |
-| Factory, native | 49 | 55 | 22 | 73 | 58 | 66 | 211 | 146 | 79 |
+| Factory, run | 43 | 43 | 22 | 57 | 50 | 53 | 183 | 108 | 64 |
+| Factory, native | 43 | 43 | 22 | 57 | 50 | 53 | 183 | 108 | 64 |
 | C++ | 23 | 22 | 17 | 48 | 68 | 55 | 122 | 114 | 101 |
 | Rust | 33 | 29 | 14 | 54 | 58 | 39 | 104 | 96 | 69 |
 | Go | 45 | 41 | 29 | 76 | 57 | 61 | 128 | 103 | 94 |
@@ -132,14 +132,14 @@ Lines of code, without blank lines, comments and tests:
 | Python | 27 | 27 | 15 | 34 | 42 | 27 | 74 | 57 | 52 |
 <!-- end -->
 
-Factory has one layout, which puts every argument on a line of its own when they do not fit on one. Every error is handled where it can happen, and there are no methods to chain. Contracts are part of the code and are counted.
+Every error is handled where it can happen, and there are no methods to chain. Contracts are part of the code and are counted.
 
 Compiled programs in KB, stripped:
 
 <!-- size -->
 | | 99 bottles | Guess the number | Password generator | To-do list | Notes to a page | Word count | Weather | Headlines | Link checker |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Factory, native | 339 | 339 | 339 | 351 | 347 | 351 | 383 | 359 | 351 |
+| Factory, native | 387 | 387 | 387 | 395 | 391 | 395 | 427 | 407 | 395 |
 | C++ | 95 | 19.2 | 15.0 | 156 | 23 | 52 | 200 | 116 | 116 |
 | Rust | 350 | 354 | 350 | 454 | 346 | 406 | 2,626 | 2,526 | 2,490 |
 | Go | 1,496 | 1,844 | 1,824 | 2,544 | 1,616 | 1,620 | 6,620 | 5,952 | 5,952 |
@@ -152,7 +152,7 @@ Seconds to build all nine from nothing, without downloads, on two processors:
 <!-- build -->
 | | Factory, native | C++ | Rust | Go | Java |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Seconds | 4.3 | 36 | 63 | 31 | 2 |
+| Seconds | 4.4 | 35 | 63 | 28 | 1.9 |
 <!-- end -->
 
 Java, C++ and Rust need libraries for JSON, Rust also for random numbers, and C++ and Rust for HTTP. Factory, Go, TypeScript and Python need none.
@@ -164,7 +164,7 @@ All programs were written by Claude Opus 5.6 in one session, whose log has the t
 <!-- writing -->
 | | Tokens | Seconds | Cost | Programs that needed a repair |
 | --- | ---: | ---: | ---: | --- |
-| Factory | 11,100 | 72 | $0.22 | 3 of 9: passwords, todo, weather |
+| Factory | 10,300 | 67 | $0.21 | 3 of 9: passwords, todo, weather |
 | C++ | 9,000 | 57 | $0.18 | 2 of 9: words, page |
 | Rust | 8,900 | 54 | $0.18 | 1 of 9: weather |
 | Go | 7,500 | 46 | $0.15 | 0 of 9 |
@@ -178,7 +178,7 @@ Tokens for each program:
 <!-- tokens -->
 | | 99 bottles | Guess the number | Password generator | To-do list | Notes to a page | Word count | Weather | Headlines | Link checker |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Factory | 570 | 750 | 400 | 1,100 | 890 | 970 | 3,200 | 2,100 | 1,200 |
+| Factory | 550 | 660 | 400 | 980 | 870 | 840 | 3,000 | 1,800 | 1,200 |
 | C++ | 480 | 360 | 360 | 1,000 | 910 | 910 | 1,600 | 1,300 | 1,000 |
 | Rust | 550 | 430 | 320 | 910 | 940 | 720 | 1,800 | 1,800 | 1,400 |
 | Go | 490 | 400 | 300 | 770 | 760 | 670 | 1,700 | 1,200 | 1,100 |
@@ -189,7 +189,8 @@ Tokens for each program:
 
 These are approximations:
 
-- A batch held the programs of one or two languages. Its tokens and seconds are divided among them by length, though languages differ in how many tokens a line takes.
+- A batch held the programs of one or two languages. Its tokens and seconds are divided among them by length, though languages differ in how many tokens a character takes.
+- The Factory samples were made shorter for version 0.5.0. Their numbers are what the present ones would take at the same rate. As they were first written, it was about 11,100 tokens.
 - The Factory samples came first, together with their design. The others had a working program to follow. This counts against Factory.
 - The Factory samples also have tests, which took about 2,100 tokens more and are left out, since the other programs have none.
 - Not included are reading instructions and earlier messages, running the tools, and the repairs. Repairing took about 2,200 tokens for Factory and at most 1,700 for C++.
@@ -201,7 +202,7 @@ How well other models write Factory is described in [MODELS.md](MODELS.md).
 
 <!-- setup -->
 - Machine: AMD EPYC 7543P 32-Core Processor, 2 processors, Linux 6.12.0-295.el10.x86_64, a virtual server.
-- Tools: factory 0.4.2; g++ (GCC) 14.4.1 20260724 (Red Hat 14.4.1-5); rustc 1.100.0 (0ef1bc386 2026-11-09) (Red Hat 1.100.0-1.el10); go version go1.27.4 (Red Hat 1.27.4-3.el10) linux/amd64; openjdk 21.0.12.1 2026-08-18 LTS; Node.js v22.23.5; 3.12.16.
+- Tools: factory 0.5.0; g++ (GCC) 14.4.1 20260724 (Red Hat 14.4.1-5); rustc 1.100.0 (0ef1bc386 2026-11-09) (Red Hat 1.100.0-1.el10); go version go1.27.4 (Red Hat 1.27.4-3.el10) linux/amd64; openjdk 21.0.12.1 2026-08-18 LTS; Node.js v22.23.5; 3.12.16.
 - Each program ran 10 times after one run to warm up, in changing order, with nothing else running. The tables show medians.
 <!-- end -->
 - Before measuring, every program was given 36 inputs, right and wrong, and had to match the Factory sample in output, exit status and written files. The password generator and the game are random, so only the form of their output is checked.
@@ -214,4 +215,4 @@ What this does not show:
 - The programs are written as usual in each language and not tuned. A faster version is possible in every one of them.
 - It was one machine, with Linux and two processors. Differences below a few milliseconds are within the noise.
 
-The first measurement for this page found that counting in a map was slow in Factory, since every step copied the map. That was fixed in 0.4.2, and the word count became 3.5 times as fast. The numbers here are from after the fix.
+This comparison has changed Factory. With 0.4.1 the word count took 1,120 ms. Version 0.4.2 stopped copying a map at every step of counting (318 ms), and 0.5.0 made loops over text faster and brought regular expressions, which the sample now uses (128 ms).
