@@ -185,7 +185,7 @@ The program needs neither Factory nor a compiler to run. Its grants are fixed wh
 
 ## Status
 
-Version 0.4.0. The language may still change. A passing search for counterexamples is evidence, not a guarantee. `factory prove` covers every input and shows that the code finishes, as set out in [docs/DESIGN.md](docs/DESIGN.md#what-a-proof-means). It often answers "unknown". The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
+Version 0.4.1. The language may still change. A passing search for counterexamples is evidence, not a guarantee. `factory prove` covers every input and shows that the code finishes, as set out in [docs/DESIGN.md](docs/DESIGN.md#what-a-proof-means). It often answers "unknown". The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
 
 ## Authors
 
