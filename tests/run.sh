@@ -1,12 +1,28 @@
 #!/bin/sh
-# Factory test suite. Usage: tests/run.sh path/to/factory
+# Factory test suite. Usage: tests/run.sh path/to/factory [PART]
+# The parts are language, effects, tools and native. They share nothing, and
+# without a PART they all run, side by side.
 # Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License.
 set -u
 F=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 HERE=$(cd "$(dirname "$0")" && pwd)
+if [ $# -lt 2 ]; then
+    R=$(mktemp -d) || exit 1
+    trap 'rm -rf "$R"' EXIT
+    for part in language effects tools native; do
+        (sh "$HERE/run.sh" "$F" $part > "$R/$part" 2>&1; echo $? > "$R/$part.status") &
+    done
+    wait
+    cat "$R/language" "$R/effects" "$R/tools" "$R/native"
+    for part in language effects tools native; do [ "$(cat "$R/$part.status")" = 0 ] || exit 1; done
+    exit 0
+fi
+PART=$2
 T=$(mktemp -d) || exit 1
 trap 'rm -rf "$T"' EXIT
 cd "$T" || exit 1
+cp "$HERE"/programs/* .
+mkdir -p box/in; echo inside > box/in/f.txt; echo outside > secret.txt; ln -s ../secret.txt box/link; ln -s .. box/up
 passed=0 failed=0
 
 good() { passed=$((passed + 1)); }
@@ -22,9 +38,15 @@ run() {
 has() { case $out in *"$2"*) good ;; *) bad "$1: no '$2'" "$out" ;; esac; }
 hasnt() { case $out in *"$2"*) bad "$1: has '$2'" "$out" ;; *) good ;; esac; }
 
+if [ "$PART" = language ]; then
+
 # --- the standard library, and every example
 run 0 stdlib-strict "$F" check --strict "$HERE/stdlib.fact"
 run 0 stdlib "$F" test "$HERE/stdlib.fact"
+for n in generics parallel proofs endings bytes; do
+    run 0 "$n-strict" "$F" check --strict "$HERE/$n.fact"
+    run 0 "$n" "$F" test "$HERE/$n.fact"
+done
 for f in "$HERE"/../examples/*.fact "$HERE"/../examples/lib/*.fact; do
     n=$(basename "$f")
     run 0 "check $n" "$F" check --strict "$f"
@@ -61,24 +83,43 @@ for w in lead p in one two three four five six seven eight nine; do has "comment
 run 0 fmt-idempotent "$F" fmt --check c2.fact
 
 # --- contracts and counterexamples
-cat > worst.fact <<'EOF'
-fn biggest(xs: List<Int>) -> Int
-    requires list.length(xs) > 0
-    ensures list.contains(xs, result)
-{
-    var best: Int = 0;
-    for x in xs {
-        set best = int.max(best, x);
-    }
-    return best;
-}
-EOF
 run 1 counterexample "$F" test --json worst.fact
 has smallest '"counterexample":{"xs":"[-1]"}'
 has contract '"kind":"ensures_failed"'
 first=$out
 run 1 repeatable "$F" test --json worst.fact
 [ "$out" = "$first" ] && good || bad "tests are not repeatable"
+
+# --- proofs
+run 0 proofs-proved "$F" prove "$HERE/proofs.fact"
+run 0 parallel-proved "$F" prove "$HERE/parallel.fact" name
+run 1 unproved "$F" prove "$HERE/unproved.fact"
+hasnt unproved 'proved  '
+has unproved '0 proved, 21 unknown'
+has unproved 'relies on `breaks_promise`'
+has unproved 'relies on `Odd`'
+run 1 endings-proved "$F" prove "$HERE/endings.fact"
+has endings-proved '8 proved, 1 unknown'
+run 0 divide-proved "$F" prove "$HERE/../examples/divide.fact" divide
+
+# --- the cache skips what did not change, and only that
+cp "$HERE/proofs.fact" cached.fact
+run 0 cache-fill "$F" test --cache "$T/cache" cached.fact
+hasnt cache-fill unchanged
+run 0 cache-hit "$F" test --cache "$T/cache" cached.fact
+has cache-hit 'pass         sum_to (unchanged)'
+sed 's/value <= 100/value <= 99/' cached.fact > c3.fact
+run 0 cache-miss "$F" test --cache "$T/cache" c3.fact
+has cache-miss 'pass         sum_to (unchanged)'
+hasnt cache-miss 'average is between (unchanged)'
+run 0 cache-prove "$F" prove --cache "$T/cache" cached.fact
+hasnt cache-prove unchanged
+run 0 cache-proved "$F" prove --cache "$T/cache" cached.fact
+has cache-proved 'proved   half (unchanged)'
+sed 's/set best = int.max(best, x)/set best = x/; s/var best: Int = 0/var best: Int = list.at(xs, 0)/' worst.fact > ok.fact
+run 0 cache-pass "$F" test --cache "$T/cache" ok.fact
+run 1 cache-no-failures "$F" test --cache "$T/cache" worst.fact
+run 1 cache-no-failures-again "$F" test --cache "$T/cache" worst.fact
 
 # --- faults
 fault() { # NAME KIND BODY
@@ -100,32 +141,58 @@ fault expect expect_failed 'expect 1 + 1 == 3;'
 has expect '"left":"2","right":"3"'
 fault float float_range 'console.print(console, float.to_text(float.mul(1.0e300, 1.0e300)));'
 
-# a long chain of values is freed without recursion
-cat > chain.fact <<'EOF'
-enum Chain {
-    End,
-    Link(next: Chain),
-}
+fi # language
 
-fn main() -> Int {
-    var c: Chain = Chain.End;
-    for _ in int.range(0, 500000) {
-        set c = Chain.Link(next: c);
-    }
-    return 0;
-}
-EOF
+if [ "$PART" = effects ]; then
+
+# measures are checked when code runs, too
+run 3 measure-call "$F" run measure.fact
+has measure-call 'decreases_failed'
+run 3 measure-loop "$F" run measure.fact -- loop
+has measure-loop 'decreases_failed'
+
+# --- deadlines
+run 0 late "$F" run late.fact --allow-clock --record late.jsonl
+has late '[1,null,2,null,0]'
+has late '[0,null]'
+hasnt late 'start 9'
+recorded=$out
+run 0 late-replay "$F" replay late.fact late.jsonl
+has late-replay "$recorded"
+has late-replay 'same outcome'
+run 3 max-time "$F" run late.fact --allow-clock --max-time 250
+has max-time time_limit
+sed 's/within(clock, 100)/within(clock, 0)/' late.fact > zero.fact
+run 3 zero-deadline "$F" run zero.fact --allow-clock
+echo 'fn w(c: Clock) -> Int { parallel within(c, 5) { let a: Int = int.abs(1); } return a; }' > nooption.fact
+run 1 deadline-needs-option "$F" check nooption.fact
+has deadline-needs-option 'Option<Int>'
+
+# --- parallel tasks: the first failure by position wins, however long it takes
+run 0 par "$F" run par.fact --allow-clock --allow-random --seed 9 --record par.jsonl
+recorded=$out
+has par 'task 0 '
+has par '361]20201'
+run 0 par-again "$F" run par.fact --allow-clock --allow-random --seed 9
+[ "$out" = "$recorded" ] && good || bad "parallel output depends on scheduling"
+run 0 par-replay "$F" replay par.fact par.jsonl
+has par-replay "$recorded"
+has par-replay 'same outcome'
+for _ in 1 2 3; do
+    run 3 par-fault "$F" run --json par.fact --allow-clock --allow-random -- fail
+    has par-fault '"kind":"divide_by_zero"'
+    has par-fault '"n":"3"'
+    has par-fault '"function":"main"'
+done
+run 0 nested "$F" run nest.fact
+has nested 729
+run 3 shared-limit "$F" run nest.fact --max-steps 300000 -- spin
+has shared-limit step_limit
+
+# a long chain of values is freed without recursion
 run 0 chain "$F" run chain.fact
 
 # --- capabilities
-mkdir -p box/in; echo inside > box/in/f.txt; echo outside > secret.txt; ln -s ../secret.txt box/link; ln -s .. box/up
-cat > cap.fact <<'EOF'
-fn main(args: List<Text>, console: Console, files: FileRead) -> Int {
-    let r: Result<Text, Text> = file.read(files, list.at(args, 0));
-    console.print(console, json.encode(r));
-    return 0;
-}
-EOF
 run 2 not-granted "$F" run cap.fact -- in/f.txt
 has not-granted 'allow-read=DIR'
 run 0 granted "$F" run cap.fact --allow-read=box -- in/f.txt
@@ -139,13 +206,6 @@ for p in link up/secret.txt; do
     hasnt "symlink $p" outside
     has "symlink $p" Err
 done
-cat > proc.fact <<'EOF'
-fn main(args: List<Text>, console: Console, process: Process, env: Env) -> Int {
-    let r: Result<ProcessOutput, Text> = process.run(process, args, "in", 1000);
-    console.print(console, json.encode(r) ++ option.or(env.get(env, "SHOWN"), "-"));
-    return 0;
-}
-EOF
 export SHOWN=yes HIDDEN=no
 run 0 process "$F" run proc.fact --allow-run=sh,sleep,nosuch --allow-env=SHOWN -- sh -c 'cat; echo ${SHOWN-unset} ${HIDDEN-unset} >&2; exit 4'
 has process '{"Ok":{"exit_code":4,"stdout":"in","stderr":"yes unset\n"}}yes'
@@ -161,15 +221,53 @@ for e in 'Some(console) == Some(console)' '[console] == [console]' 'console == c
     run 1 "capability in $e" "$F" check hold.fact
 done
 
+# --- HTTP
+run 2 net-not-granted "$F" run net.fact -- GET http://127.0.0.1/ X-A
+for u in http://localhost.evil.test/ http://localhost@evil.test/ 'http://localhost\@evil.test/' http://evil.test#localhost/ http://localhost:1/ https://localhost:80/ ftp://localhost/ //localhost/ 'http://localhost /'; do
+    run 3 "net '$u'" "$F" run --json net.fact --allow-net=localhost -- GET "$u" X-A
+    out=$(printf '%s' "$out" | sed 's/"kind":"invalid_argument"/"kind":"permission_denied"/')
+    has "net '$u'" '"kind":"permission_denied"'
+done
+for h in Host content-length Transfer-Encoding 'a b' 'a:b'; do
+    run 3 "header '$h'" "$F" run net.fact --allow-net=localhost -- GET http://localhost/ "$h"
+    has "header '$h'" invalid_argument
+done
+if command -v python3 > /dev/null && ls /usr/lib*/libcurl.so* /usr/lib/*/libcurl.so* > /dev/null 2>&1; then
+    python3 -I server.py > port 2> /dev/null &
+    server=$!
+    trap 'kill $server 2> /dev/null; rm -rf "$T"' EXIT
+    for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s port ] || sleep 0.2; done
+    at=127.0.0.1:$(cat port)
+    run 0 net-post "$F" run net.fact --allow-net=$at --record net.jsonl -- POST "http://$at/a/../b?q=1" X-A
+    has net-post '200 POST /a/../b?q=1 ping v1 None'
+    has net-post 'one, two'
+    run 0 net-redirect "$F" run net.fact --allow-net=$at -- POST "http://$at/move" X-A
+    has net-redirect '302 POST'
+    run 0 net-timeout "$F" run net.fact --allow-net=$at -- POST "http://$at/slow" X-A
+    has net-timeout 'failed: '
+    run 0 net-not-text "$F" run net.fact --allow-net=$at -- POST "http://$at/bad" X-A
+    has net-not-text '200 /w=='
+    run 0 stream-strict "$F" check stream.fact
+    run 0 stream "$F" run stream.fact --allow-net=$at --record stream.jsonl -- "http://$at/ticks"
+    has stream 'started 200'
+    has stream 'finished after 4'
+    # a small response after the loop: started, four chunks, finished
+    has stream '6'
+    run 7 stream-leave "$F" run stream.fact --allow-net=$at -- "http://$at/ticks" x
+    hasnt stream-leave 'tick 2'
+    run 0 stream-refused "$F" run stream.fact --allow-net=127.0.0.1:1 -- "http://127.0.0.1:1/"
+    has stream-refused 'failed: '
+    run 3 stream-not-granted "$F" run stream.fact --allow-net=localhost -- "http://$at/"
+    has stream-not-granted permission_denied
+    kill $server
+    run 0 net-replay "$F" replay net.fact net.jsonl
+    has net-replay '200 POST /a/../b?q=1 ping v1 None'
+    run 0 stream-replay "$F" replay stream.fact stream.jsonl
+    has stream-replay 'finished after 4'
+    has stream-replay 'same outcome'
+fi
+
 # --- recording and replay
-cat > rec.fact <<'EOF'
-fn main(args: List<Text>, console: Console, clock: Clock, random: Random, files: FileWrite) -> Int {
-    console.print(console, int.to_text(clock.now_ms(clock)) ++ int.to_text(random.int(random, 0, 1000000000)));
-    let w: Result<Unit, Text> = file.write(files, "made.txt", list.at(args, 0));
-    console.print(console, json.encode(w));
-    return 5;
-}
-EOF
 run 5 record "$F" run rec.fact --allow-clock --allow-random --allow-write=box --record j.jsonl -- hey
 recorded=$out
 [ "$(cat box/made.txt)" = hey ] && good || bad "file was not written"
@@ -185,6 +283,10 @@ run 3 diverged "$F" replay --allow-changed rec2.fact j.jsonl
 has diverged replay_diverged
 head -c 300 j.jsonl > cut.jsonl
 run 3 cut-journal "$F" replay rec.fact cut.jsonl
+
+fi # effects
+
+if [ "$PART" = tools ]; then
 
 # --- queries and edits
 cp "$HERE/../examples/sort.fact" e.fact
@@ -233,6 +335,88 @@ if command -v python3 > /dev/null; then
     done
 fi
 
+# --- the MCP server
+mkdir -p served; cp worst.fact served/w.fact; ln -s ../secret.txt served/out.fact
+mcp() { (cd served && printf '%s\n' "$@" | "$F" mcp); }
+out=$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+    '{"jsonrpc":"2.0","id":"two","method":"tools/list"}' \
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"test","arguments":{"file":"w.fact"}}}' \
+    '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"check","arguments":{"file":"out.fact"}}}' \
+    '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"check","arguments":{"file":"../secret.txt"}}}' \
+    '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"edit","arguments":{"file":"w.fact","node":"biggest.body.0.value","action":"with","text":"list.at(xs, 0)"}}}' \
+    '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"test","arguments":{"file":"w.fact"}}}' \
+    '{"jsonrpc":"2.0","id":8,"method":"nope"}' 'garbage')
+[ "$(printf '%s\n' "$out" | wc -l)" = 9 ] && good || bad "mcp: wrong number of replies" "$out"
+has mcp-init '"protocolVersion":"2025-06-18"'
+has mcp-list '"name":"prove"'
+has mcp-test 'ensures_failed'
+[ "$(printf '%s\n' "$out" | grep -c 'inside the served folder')" = 2 ] && good || bad "mcp: a file outside was served"
+has mcp-edit '\"written\":true'
+has mcp-fixed '\"failed\":0'
+has mcp-method '"code":-32601'
+has mcp-parse '"code":-32700'
+if command -v python3 > /dev/null; then
+    printf '%s\n' "$out" | python3 -I -c 'import json,sys; [json.loads(l) for l in sys.stdin]' && good || bad "mcp output is not JSON"
+fi
+
+fi # tools
+
+if [ "$PART" = native ]; then
+
+# --- native programs behave like the interpreter, to the last step
+if command -v cc > /dev/null; then
+    same() { # NAME PROGRAM GRANTS ARGUMENTS
+        run 0 "build $1" "$F" build "$2" --output "native-$1" --json --max-steps 3000000 --max-memory 32 $3
+        interpreted=$("$F" run "$2" --json --max-steps 3000000 --max-memory 32 $3 -- $4 2>&1)
+        native=$("./native-$1" $4 2>&1)
+        [ "$native" = "$interpreted" ] && good || bad "native $1 differs" "$native
+     $interpreted"
+    }
+    n=0
+    for body in 'let x: Int = 9223372036854775807; console.print(console, int.to_text(x + 1));' \
+        'let x: Int = 0; console.print(console, int.to_text(1 / x));' 'let x: Int = -9223372036854775808; console.print(console, int.to_text(-x));' \
+        'console.print(console, list.at(["a"], 1));' 'console.print(console, int.to_text(deep(0)));' 'while true {}' \
+        'var t: Text = "xxxxxxxxxxxxxxxx"; while true { set t = t ++ t; }' 'let x: Int = 0; console.print(console, int.to_text(pos(x)));' \
+        'let x: Int = 0; let p: Pos = Pos(x); console.print(console, int.to_text(p.value));' 'hole "write me";' 'expect 1 + 1 == 3;' \
+        'console.print(console, float.to_text(float.mul(1.0e300, 1.0e300)));' 'var i: Int = 0; while i < 9 invariant i < 4 { set i = i + 1; }' \
+        'var i: Int = 3; while i != 0 decreases i { set i = i - 2; }' 'expect list.reverse([1, 2]) == [1, 2];'; do
+        n=$((n + 1))
+        printf 'fn main(console: Console) -> Int {\n    console.print(console, "begin");\n    %s\n    return 0;\n}\nfn deep(n: Int) -> Int { return 1 + deep(n + 1); }\nfn pos(n: Int) -> Int requires n > 0 ensures result > 1 { return n; }\ntype Pos = Int where value > 0;\n' "$body" > "fault$n.fact"
+        same "fault$n" "fault$n.fact" "" ""
+    done
+    same chain chain.fact "" ""
+    same measure measure.fact "" loop
+    same nested nest.fact "" ""
+    same par par.fact "--allow-clock --allow-random --seed=9" ""
+    same par-fault par.fact "--allow-clock --allow-random --seed=9" fail
+    same report "$HERE/../examples/report.fact" "--allow-read=$HERE/../examples" order.json
+    same report-denied "$HERE/../examples/report.fact" "--allow-read=$HERE/../examples" ../README.md
+    for t in stdlib generics parallel proofs endings bytes; do
+        run 0 "build $t" "$F" build "$HERE/$t.fact" --tests --output "native-$t"
+        [ "$("./native-$t" --json --seed 5)" = "$("$F" test "$HERE/$t.fact" --json --seed 5)" ] && good || bad "native tests of $t differ"
+    done
+    run 0 build-tests-fail "$F" build worst.fact --tests --output native-worst
+    out=$(./native-worst) || true
+    has native-worst '[-1]'
+    run 2 native-not-granted "$F" build cap.fact
+    run 0 native-cap "$F" build cap.fact --output native-cap
+    run 2 native-refused ./native-cap in/f.txt
+    has native-refused 'allow-read'
+    run 2 native-no-more ./native-cap --allow-read=box in/f.txt
+    run 0 emit-c "$F" build nest.fact --emit-c --output nest.c
+    grep -q 'int main' nest.c && good || bad "no C source"
+fi
+
+fi # native
+
+if [ "$PART" = tools ]; then
+
+# --- the language server
+if command -v python3 > /dev/null; then
+    run 0 lsp python3 "$HERE/lsp_test.py" "$F"
+fi
+
 # --- hostile input
 i=0; deep=; while [ $i -lt 5000 ]; do deep="$deep("; i=$((i + 1)); done
 echo "fn f() -> Int { return $deep" > deep.fact
@@ -244,5 +428,7 @@ run 0 empty "$F" check --strict empty.fact
 run 2 usage "$F" nonsense
 run 2 missing-file "$F" check nosuch.fact
 
-printf '%d passed, %d failed\n' "$passed" "$failed"
+fi # tools
+
+printf '%s: %d passed, %d failed\n' "$PART" "$passed" "$failed"
 [ "$failed" = 0 ]

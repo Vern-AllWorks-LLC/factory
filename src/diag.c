@@ -26,6 +26,8 @@ static const struct {
     {"MISSING_FIELD", "Records and variants are built with every field named exactly once."},
     {"TYPE_MISMATCH", "The expression's type is not the type required here. There are no implicit conversions."},
     {"TYPE_UNKNOWN", "The type cannot be determined from context. Bind the expression with a typed `let`."},
+    {"BAD_INSTANCE", "The generic cannot be used with these types, or its uses never stop needing new types."},
+    {"BAD_PARALLEL", "Each task of a `parallel` block is `let name: Type = function(...);`. Tasks cannot see each other's results."},
     {"BAD_TYPE", "The type is not allowed in this position."},
     {"INFINITE_TYPE", "No finite value of this type can exist, because every way to build it needs another one."},
     {"ARGUMENT_COUNT", "The call has the wrong number of arguments."},
@@ -76,6 +78,10 @@ Diag *diag(Module *m, Severity sev, const char *code, int start, int end, const 
     buf_putn(&b, tmp, n);
     d->message = arena_strn(buf_str(&b), b.len);
     buf_free(&b);
+    if (m->prog->mute) {
+        m->prog->muted_errors += sev == SEV_ERROR;
+        return d;
+    }
     d->sev = sev;
     d->code = code;
     d->mod = m;

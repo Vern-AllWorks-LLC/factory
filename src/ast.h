@@ -5,7 +5,7 @@
 
 #include "util.h"
 
-#define FACTORY_VERSION "0.1.0"
+#define FACTORY_VERSION "0.2.0"
 
 typedef struct Decl Decl;
 typedef struct Module Module;
@@ -17,12 +17,13 @@ typedef struct Stmt Stmt;
 /* ---- types ---- */
 
 typedef enum {
-    TY_ERROR, TY_UNIT, TY_BOOL, TY_INT, TY_FLOAT, TY_TEXT,
+    TY_ERROR, TY_UNIT, TY_BOOL, TY_INT, TY_FLOAT, TY_TEXT, TY_BYTES,
     TY_LIST, TY_OPTION, TY_RESULT, TY_MAP, TY_NAMED, TY_CAP, TY_VAR
 } TypeKind;
 
 typedef enum {
     CAP_CONSOLE, CAP_FILE_READ, CAP_FILE_WRITE, CAP_ENV, CAP_CLOCK, CAP_RANDOM, CAP_PROCESS,
+    CAP_NET,
     CAP_COUNT
 } CapKind;
 
@@ -55,7 +56,10 @@ typedef enum {
     E_CALL,      /* user function once `decl` is set, builtin once `builtin` is set */
     E_CONSTRUCT, /* unresolved: record, variant, refinement, Some/None/Ok/Err */
     E_RECORD, E_VARIANT, E_REFINE, E_REFINE_FROM,
-    E_FIELD, E_BINARY, E_UNARY, E_TRY, E_HOLE
+    E_FIELD, E_BINARY, E_UNARY, E_TRY, E_HOLE,
+    E_PARALLEL, /* args[0] is a call, run once for each item of args[1]; `name` is the item;
+                   args[2], if present, is the deadline */
+    E_WITHIN    /* a deadline: args are a Clock and milliseconds */
 } ExprKind;
 
 typedef enum {
@@ -83,6 +87,7 @@ struct Expr {
     bool has_parens; /* source was parenthesised, or a construction had an argument list */
     bool move;       /* last use of this local before it is overwritten */
     int index;       /* slot, field index or variant tag */
+    int number;      /* position in the tables of a compiled program */
     Decl *decl;
     const struct Builtin *builtin;
 };
@@ -111,9 +116,23 @@ typedef struct {
     Block body;
 } Arm;
 
+typedef struct {
+    bool ensures;
+    int start, end;
+    Expr *e;
+} Contract;
+
+typedef VEC(Contract) Contracts;
+
+/* What gets smaller with every round of a loop or recursive call: up to this
+ * many integers, compared from the first. */
+#define MAX_MEASURE 3
+typedef VEC(Expr *) Measure;
+
 typedef enum {
     S_LET, S_VAR, S_SET, S_IF, S_WHILE, S_FOR, S_MATCH, S_RETURN, S_EXPECT, S_EXPR,
-    S_BREAK, S_CONTINUE
+    S_BREAK, S_CONTINUE,
+    S_PARALLEL /* the body holds `let` statements only; `e` is the deadline, if any */
 } StmtKind;
 
 struct Stmt {
@@ -126,7 +145,10 @@ struct Stmt {
     Expr *e;
     Block body, els;
     bool has_else;
+    int number;
     VEC(Arm *) arms;
+    Contracts invariants; /* of a loop */
+    Measure measure;      /* of a while loop */
     int slot;
 };
 
@@ -148,12 +170,6 @@ typedef struct {
     Params fields;
 } Variant;
 
-typedef struct {
-    bool ensures;
-    int start, end;
-    Expr *e;
-} Contract;
-
 typedef enum { D_RECORD, D_ENUM, D_REFINE, D_CONST, D_FN, D_TEST } DeclKind;
 
 struct Decl {
@@ -167,12 +183,28 @@ struct Decl {
     VEC(Variant) variants;
     TypeExpr *te; /* const type, refinement base, or function result */
     Expr *e;      /* const value or refinement predicate */
-    VEC(Contract) contracts;
+    Contracts contracts;
+    Measure measure;
+    int group;       /* functions that can call each other share a group */
+    bool recursive;  /* can reach itself */
+    bool tangled;    /* and does so through the condition of a type */
     Block body;
     int nslots;
     Type *type;
+    /* Generics. A generic declaration is checked once with its parameters
+     * opaque. Each use with concrete types is a separate copy, an instance. */
+    VEC(const char *) tparams;
+    Type **targs;     /* one per parameter: opaque in the original, given in an instance */
+    Decl *generic;    /* the original, in an instance */
+    Decl *pristine;   /* an unchecked copy to instantiate from */
+    Decl *sample;     /* the instance that tests use */
+    bool opaque;      /* an instance whose arguments mention someone's type parameters */
     int min_depth; /* least nesting of a value of this type; 0 = not constructible */
     int mark;
+    int stamp, stamp_index; /* membership in the set being collected */
+    int number;             /* position in the tables of a compiled program */
+    void (*native)(void);   /* the compiled function, a NativeFn */
+    int proof;              /* index of its result while proving */
 };
 
 typedef struct {
@@ -194,6 +226,8 @@ struct Module {
     bool parsed_ok; /* no syntax errors at all */
     bool broken;    /* some declaration was skipped, so checking would only cascade */
     int state; /* 1 = loading, 2 = loaded */
+    Decl **index; /* declarations by name */
+    int index_size;
 };
 
 /* ---- diagnostics ---- */
@@ -235,6 +269,10 @@ struct Program {
     VEC(Diag *) diags;
     VEC(Expr *) static_calls; /* literal calls whose contracts are checked early */
     VEC(Module *) static_mods;
+    VEC(Decl *) instances;
+    int pending;     /* instances before this one are checked */
+    int mute;        /* above zero, diagnostics are only counted */
+    int muted_errors;
     int errors, warnings, holes;
 };
 
@@ -254,9 +292,23 @@ void diag_codes(Buf *out);
 void parse_module(Module *m);
 /* Parse a standalone fragment; returns NULL if it is not exactly one expression. */
 Expr *parse_expr_fragment(const char *src);
+/* Files that are not read from disk: those of a compiled program, or those an
+ * editor has open. Paths are compared as load_program and imports form them. */
+typedef struct {
+    const char *path, *text;
+    size_t len;
+} SourceFile;
+extern const SourceFile *memory_files;
+extern int memory_file_count;
+
 /* Load the root file and its imports. If `override` is set, it replaces the root text. */
 Program *load_program(const char *path, const char *override);
 void check_program(Program *p);
+
+/* A copy of a declaration that has not been checked. */
+Decl *clone_decl(Decl *d);
+/* The declaration as written, for an instance of a generic. */
+Decl *decl_origin(Decl *d);
 
 /* Canonical source text. */
 void fmt_module(Buf *b, Module *m);

@@ -1,0 +1,5 @@
+fn main(args: List<Text>, console: Console, files: FileRead) -> Int {
+    let r: Result<Text, Text> = file.read(files, list.at(args, 0));
+    console.print(console, json.encode(r));
+    return 0;
+}

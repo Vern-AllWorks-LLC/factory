@@ -11,7 +11,7 @@ When an agent is the author, typing is cheap, context is scarce, checking is the
 | Repair cheaply | Diagnostics as JSON with stable codes, node ids and fixes. Holes let an unfinished program check. |
 | Keep generation regular | One form per idea and one canonical layout. |
 | Limit authority | Capabilities are parameters, granted by the user and narrowed by code. Runs have step and memory limits. |
-| Trust results | Contracts in the language, generated tests and small counterexamples. |
+| Trust results | Contracts in the language, generated tests with small counterexamples, and proofs. |
 | Debug after the fact | A journal of effects that can be replayed. |
 | Edit safely | Edits address syntax tree nodes and are checked before the file changes. |
 
@@ -23,35 +23,71 @@ A program could be stored as a typed graph, with text as one view of it. Factory
 
 A separate list of effects would repeat what the parameters already say. Capabilities can be passed only as arguments and never stored or returned, so the parameters are the effect list. That is why the language has no function values: a closure could hide a capability.
 
-## Contracts are tested, not proved
+## What a proof means
 
-Contracts are checked when code runs, and `factory test` looks for inputs that break them. Nothing here is a proof. Calls with literal arguments are the one case decided by `factory check`.
+Contracts are always checked when code runs, whatever else is known about them. `factory test` looks for inputs that break them. `factory prove` tries to show that there are none.
+
+It runs each function on unknown values, one path at a time, and collects what must be true on the path. Each condition that could fail is proved by showing that its opposite contradicts those facts. The solver splits cases and eliminates variables from linear inequalities over the integers. It has a fixed budget per function and answers `unknown` when that runs out.
+
+`proved` means: for every input that meets the preconditions, the function finishes, does not fault, and meets its contract. Every function it depends on is proved too. Two things are left out. Limits on steps, memory, time and call depth are set by whoever runs the program, and can stop anything. And effects wait for the outside world, which may keep them waiting for as long as their timeout.
+
+## Why a proof can be believed
+
+The search for proofs is long and full of heuristics, so it is not trusted. For each condition it must produce a certificate: a list of small steps that ends in a contradiction. `src/verify.c` checks every step with a handful of rules and shares no reasoning with the search. If it turns a certificate down, there is no proof.
+
+What remains to be trusted is that checker and the translation from code to conditions in `src/prove.c`. The first is attacked by `tests/verify_test.c`, which makes problems small enough to settle by trying every value, and offers the checker certificates that are damaged or belong to other problems. The second is checked against reality: every proved function that can be run without capabilities is also run on generated inputs, and if one fails, it is reported as a mistake in the prover and not as proved. The fuzzer does the same with random functions.
+
+This is strong evidence, and not a machine-checked proof of the prover.
+
+## Parallel tasks share nothing
+
+Each task has a heap of its own. Arguments are copied in and results are copied out, so there are no locks in programs and no races to find. The cost is the copying, which suits tasks that wait or compute more than they carry.
+
+Determinism follows from a few rules. Every task gets the same limits, whatever the others have used. Results, output and faults are taken in the order of the tasks. Random numbers and journal entries belong to a task, named by its position in the tree of tasks, so a replay gives each task its own answers in any schedule.
+
+A deadline is the one place where time decides, so it needs a `Clock`, and its outcome is a value that the program must handle. Which tasks were late is written to the journal like any other effect.
+
+## Streams are lists that arrive
+
+`net.stream` returns a `List`, and a `for` loop over it receives each event as it happens, just as a loop over `int.range` builds no list. There is no stream object to hold, close or forget: the exchange belongs to the loop and ends with it.
+
+## Native programs carry their source
+
+`factory build` turns each function into a C function with the same steps in the same order, and links it with the same runtime that the interpreter uses. Limits, faults, contracts, journals and JSON are therefore the same, which the test suite checks by comparing whole outputs. The program contains its own source and checks it again when it starts, which takes milliseconds, because types and locations come from there. The grants are fixed when it is built: its command line belongs to the program. Building needs a C compiler; running does not.
+
+## The language server keeps no state
+
+It holds the text of open files. Each request loads and checks the program afresh in a child process, so an answer cannot be stale and a crash cannot end the session.
+
+## Networking uses libcurl
+
+TLS should come from a library that is maintained for it. Factory loads libcurl when a program makes its first request, so it is not needed to build or for anything else. Factory reads the host from the URL itself, and accepts only forms that no other parser could read differently.
+
+## Checking is not incremental, tests and proofs are
+
+Checking everything takes about 0.6 seconds for 280,000 lines, most of it spent on reading and comparing the layout, so there is little for a cache to save. Tests and proofs take longer. With `--cache DIR` they are skipped when a hash of the declaration, everything it depends on and the settings has passed before. Anyone who can write to that folder can make a test look as if it passed.
 
 ## Boundaries of the toolchain
 
 These are deliberate, and contributions should respect them.
 
 - The toolchain never calls a machine learning model, builds a prompt or ranks generated code. Fixes are computed from the syntax tree and types.
-- Recording happens only at the built-in functions that have effects. Factory does not modify or trace machine code, take snapshots of a process, or step backwards. A replay is a fresh run from the start, on one thread.
+- Recording happens only at the built-in functions that have effects. Factory does not modify or trace machine code, take snapshots of a process, or step backwards. A replay is a fresh run from the start.
+- Parallel tasks have no shared variables, and there are no types or rules for merging changes made by different tasks. The order of memory accesses is never recorded, because it cannot matter.
+- A proof that a loop ends rests on one measure that gets smaller, or a fixed list of them compared from the first. Arguments that combine several unordered measures are not used.
 - There is no coverage display derived from execution traces.
 - There is no decoder that constrains a model's output to the grammar or the types.
 
-The ideas underneath are long established: design by contract (Eiffel), effect systems (FX), capabilities (Dennis and Van Horn), generated tests (QuickCheck), typed holes (Agda), hash-linked content (Merkle trees, Nix, Unison) and compiler fix-its.
-
-## Not built yet
-
-- Concurrency. Evaluation is sequential and deterministic. Structured tasks with budgets and cancellation would have to keep both properties under replay.
-- Static proof of contracts.
-- Network access. `process.run` with a granted program such as `curl` is the current route.
-- User-defined generics.
-- Incremental checking. The whole program is checked each time, which takes milliseconds at current sizes.
-- A language server or MCP server. The command line is the interface.
-- Native code. The evaluator walks the syntax tree.
+The ideas underneath are long established: design by contract (Eiffel), effect systems (FX), capabilities (Dennis and Van Horn), generated tests (QuickCheck), typed holes (Agda), hash-linked content (Merkle trees, Nix, Unison), compiler fix-its, symbolic execution (King), loop invariants (Floyd and Hoare), Fourier-Motzkin elimination, termination by decreasing measures (Turing and Floyd), certificates for untrusted provers (de Bruijn), fork-join parallelism without shared state (Occam, Erlang) and cached test results (Vesta, Bazel).
 
 ## Limits worth knowing
 
-- `rename` and `edit` change one file. Uses in files that import it are not updated.
+- `factory rename` and `factory edit` change one file. Renaming in an editor also changes the files it imports. Files that import it are not found by either.
 - Hashes cover names, so renaming a function changes its hash and those of its dependents.
 - `map.set` is linear in the size of the map when it inserts a new key.
-- A process started by `process.run` is not sandboxed. It gets `PATH`, `HOME`, `LANG` and the granted variables.
-- A journal contains everything the program read. It is created readable by its owner only.
+- A process started by `process.run` is not sandboxed. It gets `PATH`, `HOME`, `LANG` and the granted variables. libcurl follows proxy settings in the environment.
+- `console.read_line` does not notice a deadline while it waits for input.
+- HTTP requests are sent whole, and only responses can be streamed.
+- A native program shows its source to anyone who looks inside it.
+- Generic functions are copied for each set of types they are used with, up to 2,000 copies in a program.
+- A journal contains everything the program read and sent, including credentials in request headers. It is created readable by its owner only.

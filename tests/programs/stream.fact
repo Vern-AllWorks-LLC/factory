@@ -1,0 +1,32 @@
+fn main(args: List<Text>, console: Console, net: Net) -> Int {
+    let request: HttpRequest = HttpRequest(
+        method: "GET",
+        url: list.at(args, 0),
+        headers: map.empty(),
+        body: bytes.from_text(""),
+        timeout_ms: 4000,
+    );
+    var chunks: Int = 0;
+    for event in net.stream(net, request) {
+        match event {
+            HttpEvent.Started(status, _) => {
+                console.print(console, "started " ++ int.to_text(status));
+            }
+            HttpEvent.Data(data) => {
+                console.print(console, option.or(bytes.to_text(data), "?"));
+                set chunks = chunks + 1;
+                if chunks == list.length(args) {
+                    return 7;
+                }
+            }
+            HttpEvent.Finished => {
+                console.print(console, "finished after " ++ int.to_text(chunks));
+            }
+            HttpEvent.Failed(problem) => {
+                console.print(console, "failed: " ++ problem);
+            }
+        }
+    }
+    console.print(console, int.to_text(list.length(net.stream(net, request))));
+    return 0;
+}

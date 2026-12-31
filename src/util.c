@@ -4,11 +4,13 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static NORETURN void out_of_memory(void) {
@@ -113,10 +115,14 @@ typedef struct Chunk {
 } Chunk;
 
 static Chunk *chunks;
+/* Parallel tasks allocate messages and names here. */
+static pthread_mutex_t arena_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t intern_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void *arena(size_t n) {
     const size_t align = sizeof(max_align_t);
     n = (n + align - 1) / align * align;
+    pthread_mutex_lock(&arena_lock);
     if (!chunks || chunks->cap - chunks->used < n) {
         size_t cap = n > 65536 ? n : 65536;
         Chunk *c = xmalloc(sizeof *c + cap);
@@ -127,6 +133,7 @@ void *arena(size_t n) {
     }
     void *p = (char *)chunks->data + chunks->used;
     chunks->used += n;
+    pthread_mutex_unlock(&arena_lock);
     memset(p, 0, n);
     return p;
 }
@@ -161,13 +168,17 @@ const char *intern(const char *s, size_t n) {
     uint32_t h = 2166136261u;
     for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)s[i]) * 16777619u;
     Interned **slot = &interned[h % INTERN_BUCKETS];
-    for (Interned *e = *slot; e; e = e->next)
-        if (e->n == n && memcmp(e->s, s, n) == 0) return e->s;
-    Interned *e = arena(sizeof *e);
-    e->n = n;
-    e->s = arena_strn(s, n);
-    e->next = *slot;
-    *slot = e;
+    pthread_mutex_lock(&intern_lock);
+    Interned *e = *slot;
+    while (e && !(e->n == n && memcmp(e->s, s, n) == 0)) e = e->next;
+    if (!e) {
+        e = arena(sizeof *e);
+        e->n = n;
+        e->s = arena_strn(s, n);
+        e->next = *slot;
+        *slot = e;
+    }
+    pthread_mutex_unlock(&intern_lock);
     return e->s;
 }
 
@@ -278,6 +289,46 @@ int64_t utf8_count(const char *s, size_t n) {
         i += (size_t)k;
     }
     return count;
+}
+
+/* ---- base64 (RFC 4648) ---- */
+
+static const char base64_digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+void base64_encode(Buf *b, const char *s, size_t n) {
+    const unsigned char *p = (const unsigned char *)s;
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+        char out[4] = {base64_digits[v >> 18], base64_digits[v >> 12 & 63], i + 1 < n ? base64_digits[v >> 6 & 63] : '=',
+                       i + 2 < n ? base64_digits[v & 63] : '='};
+        buf_putn(b, out, 4);
+    }
+}
+
+bool base64_decode(Buf *b, const char *s, size_t n) {
+    if (n % 4) return false;
+    for (size_t i = 0; i < n; i += 4) {
+        uint32_t v = 0;
+        int pad = 0;
+        for (int j = 0; j < 4; j++) {
+            char c = s[i + (size_t)j];
+            const char *d = c ? strchr(base64_digits, c) : NULL;
+            if (c == '=' && i + 4 == n && j >= 2) pad++;
+            else if (!d || pad) return false;
+            v = v << 6 | (d ? (uint32_t)(d - base64_digits) : 0);
+        }
+        /* Bits that would be dropped must be zero, so each value has one spelling. */
+        if ((pad == 1 && (v & 0xff)) || (pad == 2 && (v & 0xffff))) return false;
+        char out[3] = {(char)(v >> 16), (char)(v >> 8), (char)v};
+        buf_putn(b, out, (size_t)(3 - pad));
+    }
+    return true;
+}
+
+int64_t monotonic_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
 /* ---- files ---- */

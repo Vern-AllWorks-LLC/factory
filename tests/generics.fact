@@ -1,0 +1,99 @@
+record Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+enum Tree<T> {
+    Leaf,
+    Node(left: Tree<T>, value: T, right: Tree<T>),
+}
+
+type NonEmpty<T> = List<T> where list.length(value) > 0;
+
+fn head<T>(xs: NonEmpty<T>) -> T {
+    return list.at(xs.value, 0);
+}
+
+fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A>
+    ensures result.first == p.second && result.second == p.first
+{
+    return Pair(first: p.second, second: p.first);
+}
+
+fn zip<A, B>(xs: List<A>, ys: List<B>) -> List<Pair<A, B>>
+    ensures list.length(result) == int.min(list.length(xs), list.length(ys))
+{
+    var out: List<Pair<A, B>> = [];
+    for i in int.range(0, int.min(list.length(xs), list.length(ys))) {
+        set out = list.push(out, Pair(first: list.at(xs, i), second: list.at(ys, i)));
+    }
+    return out;
+}
+
+fn size<T>(tree: Tree<T>) -> Int
+    ensures result >= 0
+{
+    match tree {
+        Tree.Leaf => {
+            return 0;
+        }
+        Tree.Node(left, _, right) => {
+            return size(left) + 1 + size(right);
+        }
+    }
+}
+
+fn single<T>(value: T) -> Tree<T> {
+    return Tree.Node(left: Tree.Leaf, value: value, right: Tree.Leaf);
+}
+
+fn repeat<T>(item: T, times: Int) -> List<T>
+    requires times >= 0 && times <= 1000
+    ensures list.length(result) == times
+{
+    var out: List<T> = [];
+    for _ in int.range(0, times)
+        invariant list.length(out) <= times
+    {
+        set out = list.push(out, item);
+    }
+    return out;
+}
+
+fn unwrap<T, E>(r: Result<T, E>, fallback: T) -> T {
+    match r {
+        Ok(value) => {
+            return value;
+        }
+        Err(_) => {
+            return fallback;
+        }
+    }
+}
+
+test "generic functions" {
+    expect head(NonEmpty([7, 8])) == 7;
+    expect head(NonEmpty(["x"])) == "x";
+    let p: Pair<Text, Int> = swap(Pair(first: 1, second: "a"));
+    expect p == Pair(first: "a", second: 1);
+    expect list.length(zip([1, 2, 3], ["a", "b"])) == 2;
+    expect list.at(zip([1, 2, 3], ["a", "b"]), 1).second == "b";
+    expect repeat(true, 3) == [true, true, true];
+    let r: Result<Int, Text> = Err("no");
+    expect unwrap(r, 4) == 4;
+}
+
+test "generic types" {
+    let empty: Tree<Text> = Tree.Leaf;
+    expect size(empty) == 0;
+    expect size(Tree.Node(left: single(1), value: 2, right: Tree.Leaf)) == 2;
+    let none: Option<NonEmpty<Int>> = NonEmpty.from([]);
+    expect none == None;
+}
+
+test "generic values survive JSON" (tree: Tree<Pair<Int, Text>>, some: NonEmpty<Bool>) {
+    let a: Result<Tree<Pair<Int, Text>>, Text> = json.decode(json.encode(tree));
+    expect a == Ok(tree);
+    let b: Result<NonEmpty<Bool>, Text> = json.decode(json.encode(some));
+    expect b == Ok(some);
+}

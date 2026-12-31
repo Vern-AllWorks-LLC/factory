@@ -3,15 +3,22 @@
 #ifndef FACTORY_HOST_H
 #define FACTORY_HOST_H
 
+#include <pthread.h>
 #include <stdio.h>
 
 #include "interp.h"
+
+typedef struct {
+    const char *text, *task;
+    size_t len, task_len;
+} JournalLine;
 
 struct Host {
     bool granted[CAP_COUNT];
     int read_fd, write_fd; /* granted folders, or -1 */
     VEC(const char *) env_names;
     VEC(const char *) programs;
+    VEC(const char *) hosts; /* name, or name:port */
     bool seeded;
     uint64_t seed;
 
@@ -19,10 +26,11 @@ struct Host {
     Buf out, err;
 
     FILE *journal; /* recording */
+    pthread_mutex_t lock; /* guards the journal and standard input */
     bool replaying;
-    Buf recorded;  /* the journal being replayed */
-    size_t pos;
-    uint64_t seq;
+    Buf recorded;         /* the journal being replayed */
+    VEC(JournalLine) lines;
+    atomic_ullong effects;
 };
 
 void host_init(Host *h);
@@ -31,8 +39,25 @@ void host_free(Host *h);
 /* Perform, record or replay one effect. Borrows the arguments. */
 Value host_effect(Interp *in, Expr *e, Value *args);
 
-/* Next line of the journal being replayed, or false at the end. */
-bool journal_line(Host *h, const char **line, size_t *n);
+/* The events of an HTTP exchange, one at a time. An open stream is closed by
+ * stream_close, or by interp_protect if a fault passes the loop. */
+Stream *stream_open(Interp *in, Expr *e, Value *args);
+bool stream_next(Interp *in, Stream *s, Value *event);
+void stream_close(Interp *in, Stream *s);
+void stream_abandon(Interp *in);
+/* All events at once. Borrows the arguments. */
+Value collect_stream(Interp *in, Expr *e, Value *args);
+
+/* Which tasks of a group missed its deadline. Recording returns an error
+ * message or NULL. Recalling returns false when this is not a replay. */
+const char *record_late(Interp *in, int64_t within, int64_t n, const bool *late);
+bool recall_late(Interp *in, int64_t within, int64_t n, bool *late);
+
+/* Split the recorded text into lines. */
+void index_journal(Host *h);
+
+/* Move the console output of a finished task to the one that started it. */
+void pass_output(Interp *to, Interp *from);
 
 /* splitmix64 step. */
 uint64_t next_random(uint64_t *state);

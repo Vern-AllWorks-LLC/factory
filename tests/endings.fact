@@ -1,0 +1,120 @@
+enum Tree {
+    Leaf,
+    Node(left: Tree, value: Int, right: Tree),
+}
+
+record Rose {
+    value: Int,
+    children: List<Rose>,
+}
+
+fn depth(tree: Tree) -> Int
+    ensures result >= 0
+{
+    match tree {
+        Tree.Leaf => {
+            return 0;
+        }
+        Tree.Node(left, _, right) => {
+            return int.min(int.max(depth(left), depth(right)), 1000) + 1;
+        }
+    }
+}
+
+fn nodes(rose: Rose) -> Int
+    ensures result >= 0 && result <= 1000000
+{
+    var sum: Int = 0;
+    for child in rose.children
+        invariant sum >= 0 && sum <= 1000000
+    {
+        set sum = int.min(sum + nodes(child), 1000000);
+    }
+    return sum;
+}
+
+fn gcd(a: Int, b: Int) -> Int
+    requires a >= 0 && b >= 0
+{
+    if b == 0 {
+        return a;
+    }
+    return gcd(b, a % b);
+}
+
+// Neither argument alone gets smaller, but the gap between them does.
+fn search(xs: List<Int>, wanted: Int, low: Int, high: Int) -> Bool
+    requires low >= 0 && low <= high && high <= list.length(xs)
+{
+    if low == high {
+        return false;
+    }
+    let middle: Int = low + (high - low) / 2;
+    let found: Int = list.at(xs, middle);
+    if found == wanted {
+        return true;
+    }
+    if found < wanted {
+        return search(xs, wanted, middle + 1, high);
+    }
+    return search(xs, wanted, low, middle);
+}
+
+fn is_even(n: Int) -> Bool
+    requires n >= 0
+    decreases n
+{
+    if n == 0 {
+        return true;
+    }
+    return is_odd(n - 1);
+}
+
+fn is_odd(n: Int) -> Bool
+    requires n >= 0
+    decreases n
+{
+    if n == 0 {
+        return false;
+    }
+    return is_even(n - 1);
+}
+
+fn ackermann(m: Int, n: Int) -> Int
+    requires m >= 0 && m <= 2 && n >= 0 && n <= 100
+    ensures result >= 0 && result <= 100
+    decreases m, n
+{
+    if m == 0 {
+        return int.min(n + 1, 100);
+    }
+    if n == 0 {
+        return ackermann(m - 1, 1);
+    }
+    return ackermann(m - 1, ackermann(m, n - 1));
+}
+
+fn drain(from: Int) -> Int
+    requires from >= 0 && from <= 1000
+    ensures result >= 0
+{
+    var left: Int = from;
+    var turns: Int = 0;
+    while left != 0
+        invariant left >= 0 && left <= 1000
+        invariant turns >= 0 && turns <= 1000 - left
+        decreases left
+    {
+        set left = int.max(left - 3, 0);
+        set turns = int.min(turns + 1, 1000 - left);
+    }
+    return turns;
+}
+
+test "endings" {
+    expect gcd(12, 18) == 6;
+    expect search([1, 4, 9], 9, 0, 3) && !search([1, 4, 9], 5, 0, 3);
+    expect is_even(10) && !is_odd(4);
+    expect ackermann(2, 3) == 9;
+    expect drain(10) == 4;
+}

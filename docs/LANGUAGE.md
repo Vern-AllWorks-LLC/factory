@@ -1,6 +1,6 @@
 # The Factory language
 
-This is a complete description of Factory 0.1. Files end in `.fact` and are UTF-8.
+This is a complete description of Factory 0.2. Files end in `.fact` and are UTF-8.
 
 ## A file
 
@@ -48,6 +48,7 @@ Types and variants are `UpperCamelCase`. Everything else is `lower_snake_case`. 
 | --- | --- |
 | `Int` | 64-bit signed. Overflow and division by zero are faults. `/` rounds toward zero. |
 | `Float` | 64-bit, always finite. Literals need a decimal point. Use `float.add` and the like; operators are for `Int`. |
+| `Bytes` | Any bytes. No literal: use `bytes.from_text`, `bytes.from_list` or `bytes.from_base64`. JSON holds them as base64. |
 | `Bool`, `Text`, `Unit` | `true` `false`, Unicode text, `unit` |
 | `List<T>`, `Map<K, V>` | `[1, 2]`, `map.empty()`. Map keys are `Int` or `Text`, and iterate in order. |
 | `Option<T>`, `Result<T, E>` | `Some(x)` `None`, `Ok(x)` `Err(e)` |
@@ -55,7 +56,7 @@ Types and variants are `UpperCamelCase`. Everything else is `lower_snake_case`. 
 | `enum` | `State.Idle`, `State.Busy(since: 1, server: s)`. Read with `match`. |
 | `type T = Base where condition` | `T(x)` faults if the condition is false. `T.from(x)` gives `Option<T>`. `t.value` is the base value. |
 
-All values are immutable. There are no implicit conversions, no null and no user-defined generics.
+All values are immutable. There are no implicit conversions and no null.
 
 ## Functions and contracts
 
@@ -73,6 +74,34 @@ Arguments are positional. Every parameter and result type is written. A function
 
 `requires` must hold on entry and `ensures` on return, where `result` is the returned value. Both are checked on every call, and a broken one is a fault. A call whose arguments are all literals is checked by `factory check`.
 
+## Generics
+
+Functions, records, enums and `where` types can have up to four type parameters.
+
+```factory
+record Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+type NonEmpty<T> = List<T> where list.length(value) > 0;
+
+fn head<T>(xs: NonEmpty<T>) -> T {
+    return list.at(xs.value, 0);
+}
+
+fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {
+    return Pair(first: p.second, second: p.first);
+}
+
+test "pairs" {
+    let p: Pair<Text, Int> = swap(Pair(first: 1, second: "a"));
+    expect p.first == "a" && head(NonEmpty([4, 5])) == 4;
+}
+```
+
+Type arguments are written in types and never in calls, where they follow from the arguments and the expected type. A generic is checked once, for every type it could be used with: inside it, a `T` can be stored, passed and compared with `==`, but not converted to JSON. A type parameter cannot stand for a capability.
+
 ## Statements
 
 | Form | Notes |
@@ -81,11 +110,54 @@ Arguments are positional. Every parameter and result type is written. A function
 | `var x: T = e;` then `set x = e;` | The only mutation. It is local to the function. |
 | `if c { } else if d { } else { }` | A statement, not an expression |
 | `while c { }`, `for x in list { }` | `break;` and `continue;` work in both. `for i in int.range(0, n)` builds no list. |
+| `while c invariant i { }` | `invariant` clauses follow the condition of `while` or `for`. They must hold before every round and when the loop ends by itself. They let `factory prove` reason about the loop. |
+| `while c invariant i decreases m { }` | `decreases` gives up to three `Int` measures that show why the loop ends. See [Proofs](#proofs). |
+| `parallel { let a: A = f(x); let b: B = g(y); }` | Run the calls at the same time. The names are available after the block. |
+| `let ys: List<B> = parallel f(x) for x in xs;` | Run the call for every item at the same time. The results keep the order of the list. |
 | `match e { Some(x) => { } None => { } }` | `Option`, `Result` and enums. One arm per variant and no catch-all. `_` ignores a field. |
 | `return e;` | |
 | `expect c;` | A fault if `c` is false |
 | `f(x);` | Only for calls that return `Unit` |
 | `let x: T = try e;` | If `e` is `Err`, return it from this function; otherwise unwrap `Ok`. Also works with `var`, `set`, or as a statement. |
+
+## Parallel tasks
+
+```factory
+fn load(files: FileRead, name: Text) -> Result<Text, Text> {
+    return file.read(files, name);
+}
+
+fn total_length(files: FileRead, names: List<Text>) -> Int {
+    let texts: List<Result<Text, Text>> = parallel load(files, name) for name in names;
+    var total: Int = 0;
+    for t in texts {
+        set total = total + text.length(result.or(t, ""));
+    }
+    return total;
+}
+```
+
+A task is one function call. Its arguments are evaluated before any task starts. Tasks share nothing they could change, and all of them end before the statement does. At most 8 tasks of a statement run at once.
+
+The outcome does not depend on scheduling. Console output appears in the order of the tasks. If tasks fault, the first by position is reported and the later ones are cancelled. With `--seed`, each task has its own random numbers. What tasks do to the same file is up to you.
+
+A statement can have a deadline in milliseconds. Its results are then options, and `None` is a task that was too late:
+
+```factory
+fn sizes(files: FileRead, clock: Clock, names: List<Text>) -> List<Option<Int>> {
+    let found: List<Option<Int>> = parallel within(clock, 2000) size(files, name) for name in names;
+    parallel within(clock, 500) {
+        let first: Option<Int> = size(files, "first.txt");
+    }
+    return list.push(found, first);
+}
+
+fn size(files: FileRead, name: Text) -> Int {
+    return text.length(result.or(file.read(files, name), ""));
+}
+```
+
+A task that is too late is stopped, and its console output is dropped. What it did to the outside world before that is not undone. A replay takes the late tasks from the journal, not from the clock.
 
 ## Expressions
 
@@ -111,12 +183,13 @@ The outside world is reached only through capabilities. They are parameters of `
 | Capability | Grant | Functions |
 | --- | --- | --- |
 | `Console` | always | `console.print`, `console.error`, `console.read_line` |
-| `FileRead` | `--allow-read=DIR` | `file.read`, `file.list` |
-| `FileWrite` | `--allow-write=DIR` | `file.write`, `file.remove` |
+| `FileRead` | `--allow-read=DIR` | `file.read`, `file.read_bytes`, `file.list` |
+| `FileWrite` | `--allow-write=DIR` | `file.write`, `file.write_bytes`, `file.remove` |
 | `Env` | `--allow-env=NAME,...` | `env.get` |
 | `Clock` | `--allow-clock` | `clock.now_ms`, `clock.sleep_ms` |
 | `Random` | `--allow-random` | `random.int` |
 | `Process` | `--allow-run=PROGRAM,...` | `process.run` |
+| `Net` | `--allow-net=HOST,...` | `net.request`, `net.stream` |
 
 ```factory
 fn main(args: List<Text>, console: Console, files: FileRead) -> Int {
@@ -141,13 +214,64 @@ fn newest(logs: FileRead) -> Result<Text, Text> {
 
 `main` takes an optional `args: List<Text>`, then capabilities, and returns an exit status from 0 to 255. A capability can be a parameter or a `let`. It cannot be stored in another value, returned, or used in a contract, a constant or a test. Paths are relative to the granted folder, may not contain `.` or `..` parts, and do not follow symbolic links.
 
+`net.request` takes an `HttpRequest` and returns an `HttpResponse`, both built-in records:
+
+```factory
+fn ask(net: Net, question: Text) -> Result<Text, Text> {
+    let request: HttpRequest = HttpRequest(
+        method: "POST",
+        url: "https://api.example.com/ask",
+        headers: map.set(map.empty(), "content-type", "text/plain"),
+        body: bytes.from_text(question),
+        timeout_ms: 5000,
+    );
+    let reply: HttpResponse = try net.request(net, request);
+    if reply.status != 200 {
+        return Err("status " ++ int.to_text(reply.status));
+    }
+    return Ok(option.or(bytes.to_text(reply.body), "not text"));
+}
+```
+
+A grant names a host exactly, with the port if it is not 80 for `http` or 443 for `https`: `--allow-net=api.example.com,localhost:8080`. Certificates are always verified. Redirects are returned, not followed. Response header names are in lower case. A status such as 404 is an `Ok`; an `Err` means that no response arrived.
+
+`net.stream` takes the same request and gives the response as it arrives. In a `for` loop each event is delivered when it happens, and leaving the loop ends the exchange:
+
+```factory
+fn follow(net: Net, console: Console, request: HttpRequest) -> Int {
+    var size: Int = 0;
+    for event in net.stream(net, request) {
+        match event {
+            HttpEvent.Started(status, _) => {
+                console.print(console, "status " ++ int.to_text(status));
+            }
+            HttpEvent.Data(data) => {
+                set size = size + bytes.length(data);
+                if size > 1000000 {
+                    break;
+                }
+            }
+            HttpEvent.Finished => {
+                console.print(console, "done");
+            }
+            HttpEvent.Failed(problem) => {
+                console.error(console, problem);
+            }
+        }
+    }
+    return size;
+}
+```
+
+The last event is `Finished` or `Failed`. A character can be split between two `Data` events, so join bytes before turning them into text. `timeout_ms` covers the whole exchange.
+
 Ordinary failures, such as a missing file, are `Err` values. Reaching outside the grant is a fault.
 
 ## Faults
 
 A fault ends the run. A program cannot catch it. It has a kind, a location, the arguments of the calls in progress and, for a broken contract, the contract. The kinds are:
 
-`overflow` `divide_by_zero` `float_range` `index_out_of_range` `invalid_argument` `requires_failed` `ensures_failed` `refinement_failed` `expect_failed` `hole_reached` `permission_denied` `invalid_input` `step_limit` `memory_limit` `call_depth` `output_limit` `replay_diverged` `journal_failed` `internal`
+`overflow` `divide_by_zero` `float_range` `index_out_of_range` `invalid_argument` `requires_failed` `ensures_failed` `refinement_failed` `invariant_failed` `decreases_failed` `expect_failed` `hole_reached` `permission_denied` `invalid_input` `step_limit` `memory_limit` `time_limit` `call_depth` `output_limit` `replay_diverged` `journal_failed` `internal`
 
 ## Tests
 
@@ -173,6 +297,40 @@ test "is stable" (n: Int, low: Int, high: Int)
 
 A test with parameters is a property, run on generated inputs that satisfy its `requires`. `factory test` also generates inputs for every function that has an `ensures` and takes no capability. Inputs include the extremes of `Int`, so arithmetic that can overflow will be caught doing so: narrow the inputs with `requires` or a `where` type. A result is `inconclusive`, and the command fails, when no generated input satisfied the conditions. Runs are repeatable, and `--seed N` changes the inputs.
 
+A generic function is tested with `Int` for every type parameter.
+
+## Proofs
+
+`factory prove FILE` tries to show that functions and tests finish, and meet every condition, for every input: postconditions, `expect`, the preconditions of the functions they call, `where` types, invariants, and the absence of overflow, division by zero and bad indexes. It answers `proved` or `unknown`, and lists the conditions it could not settle. A function is proved only if everything it calls is, in any module. `unknown` does not mean wrong: `factory test` looks for actual counterexamples.
+
+It is good at arithmetic with `+`, `-`, comparisons and constants, at lengths of lists and text, and at variants. It knows little about the contents of lists, maps and text, products of variables, `Float`, and results from outside. To help it, bound inputs with `requires` or `where` types, state `ensures` on helper functions, and give loops an `invariant`: after a loop, only its invariants and its ended condition are known about the variables it changes.
+
+To finish, a `while` loop or a recursive function needs a measure: integers that never go below zero and get smaller each time. Often it is found without help: a parameter, the length of a list, the gap between two numbers, or a part of an enum or record passed on in place of the whole. When it is not, write it after the contracts or invariants. Functions that call each other all need one:
+
+```factory
+fn is_even(n: Int) -> Bool
+    requires n >= 0
+    decreases n
+{
+    if n == 0 {
+        return true;
+    }
+    return is_odd(n - 1);
+}
+
+fn is_odd(n: Int) -> Bool
+    requires n >= 0
+    decreases n
+{
+    if n == 0 {
+        return false;
+    }
+    return is_even(n - 1);
+}
+```
+
+With several measures, as in `decreases a, b`, a later one may grow when an earlier one gets smaller. A written measure is also checked when code runs.
+
 ## JSON
 
 `json.encode(value)` and `json.decode(text)` convert any type without capabilities. The expected type drives decoding, which rejects unknown, missing and repeated fields and values that break a `where` condition. The error names the JSON path.
@@ -185,7 +343,7 @@ A test with parameters is a property, run on generated inputs that satisfy its `
 | `Ok(x)`, `Err(e)` | `{"Ok": x}`, `{"Err": e}` |
 | `Map` | object |
 
-An `Option` of an `Option` or of `Unit` has no JSON form. Nesting is limited to 200 levels when decoding.
+`Bytes` are a base64 string. An `Option` of an `Option` or of `Unit` has no JSON form. Nesting is limited to 200 levels when decoding.
 
 ## Imports
 

@@ -22,6 +22,7 @@ static const char *unsupported_fields(Params *ps, Decl **seen, int *nseen) {
 static const char *unsupported_in(Type *t, Decl **seen, int *nseen) {
     switch (t->kind) {
     case TY_CAP: return "capabilities cannot be stored";
+    case TY_VAR: return "the type is not known inside a generic; convert it where the type is known";
     case TY_OPTION: {
         /* None is null, so the content must never be null itself. */
         Type *u = t->a;
@@ -82,6 +83,11 @@ void json_encode(Interp *in, Buf *b, Value v, Type *t) {
     case TY_INT: buf_printf(b, "%lld", (long long)v.u.i); break;
     case TY_FLOAT: format_float(b, v.u.f); break;
     case TY_TEXT: json_str(b, v.u.o->u.s, (size_t)v.u.o->n); break;
+    case TY_BYTES:
+        buf_putc(b, '"');
+        base64_encode(b, v.u.o->u.s, (size_t)v.u.o->n);
+        buf_putc(b, '"');
+        break;
     case TY_LIST:
         buf_putc(b, '[');
         for (int64_t i = 0; i < v.u.o->n; i++) {
@@ -317,6 +323,30 @@ bool json_member(const char *src, size_t n, const char *key, const char **val, s
     return false;
 }
 
+bool json_item(const char *src, size_t n, int index, const char **val, size_t *vn) {
+    Scan s = {.s = src, .n = n};
+    if (!eat(&s, '[') || eat(&s, ']')) return false;
+    for (int i = 0;; i++) {
+        space(&s);
+        size_t from = s.i;
+        if (!skip_value(&s)) return false;
+        if (i == index) return *val = src + from, *vn = s.i - from, true;
+        if (!eat(&s, ',')) return false;
+    }
+}
+
+bool json_text(const char *src, size_t n, Buf *out) {
+    Scan s = {.s = src, .n = n};
+    return scan_string(&s, out);
+}
+
+bool json_valid(const char *src, size_t n) {
+    Scan s = {.s = src, .n = n};
+    if (!skip_value(&s)) return false;
+    space(&s);
+    return s.i == n;
+}
+
 /* ---- decoding ---- */
 
 static bool decode(Scan *s, Type *t, Value *out);
@@ -463,6 +493,15 @@ static bool decode_inner(Scan *s, Type *t, Value *out) {
         return *out = v_float(d), true;
     }
     case TY_TEXT: return decode_text(s, out);
+    case TY_BYTES: {
+        Buf text = {0}, data = {0};
+        bool ok = scan_string(s, &text);
+        if (ok && !base64_decode(&data, buf_str(&text), text.len)) ok = fail(s, "expected padded base64");
+        if (ok) *out = new_bytes(in, buf_str(&data), data.len);
+        buf_free(&text);
+        buf_free(&data);
+        return ok;
+    }
     case TY_LIST: {
         if (!eat(s, '[')) return fail(s, "expected an array");
         *out = new_list(in, 0);
@@ -553,7 +592,7 @@ static void schema(Buf *b, Type *t, Decls *defs);
 static const char *def_name(Decls *defs, Decl *d) {
     int same = 0;
     for (int i = 0; i < defs->n && defs->v[i] != d; i++) same += defs->v[i]->name == d->name;
-    return same ? arena_printf("%s_%d", d->name, same + 1) : d->name;
+    return same ? arena_printf("%s_%d", d->name, same + 1) : d->name; /* so do instances of a generic */
 }
 
 static void put_comments(Buf *b, Comments *c) {
@@ -612,6 +651,7 @@ static void schema(Buf *b, Type *t, Decls *defs) {
     case TY_INT: buf_puts(b, "{\"type\":\"integer\"}"); break;
     case TY_FLOAT: buf_puts(b, "{\"type\":\"number\"}"); break;
     case TY_TEXT: buf_puts(b, "{\"type\":\"string\"}"); break;
+    case TY_BYTES: buf_puts(b, "{\"type\":\"string\",\"contentEncoding\":\"base64\"}"); break;
     case TY_LIST:
         buf_puts(b, "{\"type\":\"array\",\"items\":");
         schema(b, t->a, defs);

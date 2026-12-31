@@ -15,6 +15,12 @@ bool json_decode(Interp *in, const char *s, size_t n, Type *t, Value *out, Buf *
 /* The raw text of one member of a JSON object, or false. */
 bool json_member(const char *s, size_t n, const char *key, const char **val, size_t *vn);
 
+/* Element i of a JSON array. */
+bool json_item(const char *s, size_t n, int i, const char **val, size_t *vn);
+/* Decode a JSON string. */
+bool json_text(const char *s, size_t n, Buf *out);
+bool json_valid(const char *s, size_t n);
+
 /* JSON Schema for the parameters of a function, or for one type. */
 void json_schema_params(Buf *b, Params *ps);
 void json_schema_type(Buf *b, Type *t);

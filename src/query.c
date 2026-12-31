@@ -41,7 +41,8 @@ static const char *expr_kind(ExprKind k) {
         [E_LIST] = "list", [E_NAME] = "name", [E_LOCAL] = "local", [E_CONST] = "const", [E_CALL] = "call",
         [E_CONSTRUCT] = "construct", [E_RECORD] = "record", [E_VARIANT] = "variant", [E_REFINE] = "refine",
         [E_REFINE_FROM] = "refine_from", [E_FIELD] = "field", [E_BINARY] = "binary", [E_UNARY] = "unary",
-        [E_TRY] = "try", [E_HOLE] = "hole"};
+        [E_TRY] = "try", [E_HOLE] = "hole", [E_PARALLEL] = "parallel",
+        [E_WITHIN] = "within"};
     return names[k];
 }
 
@@ -51,6 +52,8 @@ static void walk_expr(Walk *w, Expr *e, const char *part, int index) {
     for (int i = 0; i < e->nargs; i++) {
         if (e->kind == E_BINARY) walk_expr(w, e->args[i], i ? "right" : "left", -1);
         else if (e->kind == E_UNARY || e->kind == E_TRY) walk_expr(w, e->args[i], "operand", -1);
+        else if (e->kind == E_PARALLEL) walk_expr(w, e->args[i], i == 0 ? "call" : i == 1 ? "list" : "limit", -1);
+        else if (e->kind == E_WITHIN) walk_expr(w, e->args[i], i ? "milliseconds" : "clock", -1);
         else if (e->kind == E_FIELD) walk_expr(w, e->args[i], "object", -1);
         else if (e->kind == E_LIST) walk_expr(w, e->args[i], "items", i);
         else if (e->labels && e->labels[i]) walk_expr(w, e->args[i], e->labels[i], -1);
@@ -63,11 +66,13 @@ static void walk_block(Walk *w, Block *b, const char *part);
 
 static void walk_stmt(Walk *w, Stmt *s, const char *part, int index) {
     static const char *const names[] = {"let", "var", "set", "if", "while", "for", "match",
-                                        "return", "expect", "do", "break", "continue"};
+                                        "return", "expect", "do", "break", "continue", "parallel"};
     size_t mark = descend(w, part, index);
     report(w, names[s->kind], s->start, s->end, NULL, s, NULL);
-    if (s->e) walk_expr(w, s->e, s->kind == S_IF || s->kind == S_WHILE ? "condition" : "value", -1);
-    if (s->kind == S_IF || s->kind == S_WHILE || s->kind == S_FOR)
+    if (s->e) walk_expr(w, s->e, s->kind == S_IF || s->kind == S_WHILE ? "condition" : s->kind == S_PARALLEL ? "limit" : "value", -1);
+    for (int i = 0; i < s->invariants.n; i++) walk_expr(w, s->invariants.v[i].e, "invariant", i);
+    for (int i = 0; i < s->measure.n; i++) walk_expr(w, s->measure.v[i], "decreases", i);
+    if (s->kind == S_IF || s->kind == S_WHILE || s->kind == S_FOR || s->kind == S_PARALLEL)
         walk_block(w, &s->body, s->kind == S_IF ? "then" : "body");
     if (s->has_else) walk_block(w, &s->els, "else");
     for (int i = 0; i < s->arms.n; i++) {
@@ -99,29 +104,36 @@ static const char *decl_kind(Decl *d) {
     return names[d->kind];
 }
 
+static void walk_decl(Walk *w, Decl *d) {
+    size_t mark = descend(w, decl_id(d), -1);
+    report(w, decl_kind(d), d->start, d->end, NULL, NULL, d);
+    walk_params(w, &d->params, d->kind == D_RECORD ? "fields" : "params", d->kind == D_RECORD ? "field_type" : "param");
+    for (int j = 0; j < d->variants.n; j++) {
+        size_t a = descend(w, "variants", -1), b = descend(w, d->variants.v[j].name, -1);
+        report(w, "variant_type", d->variants.v[j].start, d->variants.v[j].end, NULL, NULL, NULL);
+        ascend(w, b);
+        ascend(w, a);
+    }
+    int req = 0, ens = 0;
+    for (int j = 0; j < d->contracts.n; j++) {
+        Contract *c = &d->contracts.v[j];
+        walk_expr(w, c->e, c->ensures ? "ensures" : "requires", c->ensures ? ens++ : req++);
+    }
+    for (int j = 0; j < d->measure.n; j++) walk_expr(w, d->measure.v[j], "decreases", j);
+    if (d->e) walk_expr(w, d->e, d->kind == D_REFINE ? "where" : "value", -1);
+    walk_block(w, &d->body, "body");
+    ascend(w, mark);
+}
+
 void visit_nodes(Module *m, void (*fn)(void *, Node *), void *ctx) {
     Walk w = {.fn = fn, .ctx = ctx};
-    for (int i = 0; i < m->decls.n; i++) {
-        Decl *d = m->decls.v[i];
-        size_t mark = descend(&w, decl_id(d), -1);
-        report(&w, decl_kind(d), d->start, d->end, NULL, NULL, d);
-        walk_params(&w, &d->params, d->kind == D_RECORD ? "fields" : "params",
-                    d->kind == D_RECORD ? "field_type" : "param");
-        for (int j = 0; j < d->variants.n; j++) {
-            size_t a = descend(&w, "variants", -1), b = descend(&w, d->variants.v[j].name, -1);
-            report(&w, "variant_type", d->variants.v[j].start, d->variants.v[j].end, NULL, NULL, NULL);
-            ascend(&w, b);
-            ascend(&w, a);
-        }
-        int req = 0, ens = 0;
-        for (int j = 0; j < d->contracts.n; j++) {
-            Contract *c = &d->contracts.v[j];
-            walk_expr(&w, c->e, c->ensures ? "ensures" : "requires", c->ensures ? ens++ : req++);
-        }
-        if (d->e) walk_expr(&w, d->e, d->kind == D_REFINE ? "where" : "value", -1);
-        walk_block(&w, &d->body, "body");
-        ascend(&w, mark);
-    }
+    for (int i = 0; i < m->decls.n; i++) walk_decl(&w, m->decls.v[i]);
+    buf_free(&w.path);
+}
+
+void visit_decl_nodes(Decl *d, void (*fn)(void *, Node *), void *ctx) {
+    Walk w = {.fn = fn, .ctx = ctx};
+    walk_decl(&w, d);
     buf_free(&w.path);
 }
 
@@ -183,12 +195,12 @@ typedef struct {
 
 static void refs_type(Refs *r, TypeExpr *t) {
     if (!t) return;
-    if (t->type && t->type->kind == TY_NAMED) r->fn(r->ctx, t->type->decl, t->name_start, t->name_end);
+    if (t->type && t->type->kind == TY_NAMED) r->fn(r->ctx, decl_origin(t->type->decl), t->name_start, t->name_end);
     for (int i = 0; i < t->nargs; i++) refs_type(r, t->args[i]);
 }
 
 static void refs_expr(Refs *r, Expr *e) {
-    if (e->decl) r->fn(r->ctx, e->decl, e->name_start, e->name_end);
+    if (e->decl) r->fn(r->ctx, decl_origin(e->decl), e->name_start, e->name_end);
     for (int i = 0; i < e->nargs; i++) refs_expr(r, e->args[i]);
 }
 
@@ -197,6 +209,8 @@ static void refs_block(Refs *r, Block *b) {
         Stmt *s = b->v[i];
         refs_type(r, s->te);
         if (s->e) refs_expr(r, s->e);
+        for (int j = 0; j < s->invariants.n; j++) refs_expr(r, s->invariants.v[j].e);
+        for (int j = 0; j < s->measure.n; j++) refs_expr(r, s->measure.v[j]);
         refs_block(r, &s->body);
         refs_block(r, &s->els);
         for (int j = 0; j < s->arms.n; j++) {
@@ -215,7 +229,73 @@ void visit_refs(Decl *d, void (*fn)(void *, Decl *, int, int), void *ctx) {
     refs_type(&r, d->te);
     if (d->e) refs_expr(&r, d->e);
     for (int i = 0; i < d->contracts.n; i++) refs_expr(&r, d->contracts.v[i].e);
+    for (int i = 0; i < d->measure.n; i++) refs_expr(&r, d->measure.v[i]);
     refs_block(&r, &d->body);
+}
+
+typedef VEC(Decl *) DeclSet;
+
+/* ---- groups of functions that can call each other (Tarjan's algorithm) ---- */
+
+typedef struct {
+    DeclSet stack;
+    int next, groups;
+} Groups;
+
+typedef struct {
+    Groups *g;
+    Decl *from;
+} Edge;
+
+static void group_from(Groups *g, Decl *d);
+
+/* stamp is the order of discovery, stamp_index the earliest decl reachable,
+ * and mark tells whether the decl is still on the stack. */
+static void group_edge(void *ctx, Decl *t, int start, int end) {
+    Edge *e = ctx;
+    (void)start, (void)end;
+    if (t == e->from) t->recursive = true;
+    if (!t->group && !t->stamp) {
+        group_from(e->g, t);
+        if (t->stamp_index < e->from->stamp_index) e->from->stamp_index = t->stamp_index;
+    } else if (!t->group && t->stamp < e->from->stamp_index) {
+        e->from->stamp_index = t->stamp;
+    }
+}
+
+static void group_from(Groups *g, Decl *d) {
+    d->stamp = d->stamp_index = ++g->next;
+    vec_push(g->stack, d);
+    Edge e = {g, d};
+    visit_refs(d, group_edge, &e);
+    if (d->stamp_index != d->stamp) return;
+    g->groups++;
+    int first = g->stack.n;
+    bool tangled = false;
+    do tangled |= g->stack.v[--first]->kind <= D_REFINE;
+    while (g->stack.v[first] != d);
+    bool alone = first == g->stack.n - 1;
+    for (int i = first; i < g->stack.n; i++) {
+        Decl *t = g->stack.v[i];
+        t->group = g->groups;
+        t->recursive |= !alone;
+        t->tangled = tangled && !alone;
+    }
+    g->stack.n = first;
+}
+
+void find_groups(Program *p) {
+    Groups g = {0};
+    if (p->root->decls.n && p->root->decls.v[0]->group) return;
+    for (int i = 0; i < p->mods.n; i++)
+        for (int j = 0; j < p->mods.v[i]->decls.n; j++) p->mods.v[i]->decls.v[j]->stamp = 0;
+    for (int i = 0; i < p->mods.n; i++)
+        for (int j = 0; j < p->mods.v[i]->decls.n; j++)
+            if (!p->mods.v[i]->decls.v[j]->group) group_from(&g, p->mods.v[i]->decls.v[j]);
+    free(g.stack.v);
+    /* closure() numbers its sets from one. */
+    for (int i = 0; i < p->mods.n; i++)
+        for (int j = 0; j < p->mods.v[i]->decls.n; j++) p->mods.v[i]->decls.v[j]->stamp = 0;
 }
 
 /* ---- hashes ---- */
@@ -227,8 +307,6 @@ void decl_hash(Decl *d, char out[65]) {
     buf_free(&b);
 }
 
-typedef VEC(Decl *) DeclSet;
-
 static void collect(void *ctx, Decl *t, int start, int end) {
     DeclSet *s = ctx;
     (void)start, (void)end;
@@ -237,19 +315,50 @@ static void collect(void *ctx, Decl *t, int start, int end) {
     vec_push(*s, t);
 }
 
-static int by_text(const void *a, const void *b) { return memcmp(a, b, 64); }
+typedef struct {
+    DeclSet set;
+    int stamp;
+} Reach;
 
+static void reach(void *ctx, Decl *t, int start, int end) {
+    Reach *r = ctx;
+    (void)start, (void)end;
+    if (t->stamp == r->stamp) return;
+    t->stamp = r->stamp;
+    t->stamp_index = r->set.n;
+    vec_push(r->set, t);
+}
+
+int closure(Decl *d, Decl ***out) {
+    static int stamps;
+    Reach r = {.stamp = ++stamps};
+    reach(&r, d, 0, 0);
+    for (int i = 0; i < r.set.n; i++) visit_refs(r.set.v[i], reach, &r);
+    *out = r.set.v;
+    return r.set.n;
+}
+
+/* Uses the numbering that closure() just gave. */
+static void put_edge(void *ctx, Decl *t, int start, int end) {
+    (void)start, (void)end;
+    buf_printf(ctx, " %d", t->stamp_index);
+}
+
+/* Hash the graph: each declaration's text, and which one each of its names means. */
 void closure_hash(Decl *d, char out[65]) {
-    DeclSet set = {0};
-    collect(&set, d, 0, 0);
-    for (int i = 0; i < set.n; i++) visit_refs(set.v[i], collect, &set);
-    char(*h)[65] = xmalloc((size_t)set.n * sizeof *h);
-    for (int i = 0; i < set.n; i++) decl_hash(set.v[i], h[i]);
-    /* Its own hash first, then its dependencies in an order that ignores the source. */
-    if (set.n > 2) qsort(h + 1, (size_t)set.n - 1, sizeof *h, by_text);
-    sha256_hex(h, (size_t)set.n * sizeof *h, out);
-    free(h);
-    free(set.v);
+    Buf b = {0};
+    Decl **v;
+    int n = closure(d, &v);
+    for (int i = 0; i < n; i++) {
+        char h[65];
+        decl_hash(v[i], h);
+        buf_puts(&b, h);
+        visit_refs(v[i], put_edge, &b);
+        buf_putc(&b, '\n');
+    }
+    sha256_hex(buf_str(&b), b.len, out);
+    buf_free(&b);
+    free(v);
 }
 
 void program_hash(Program *p, char out[65]) {

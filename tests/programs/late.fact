@@ -1,0 +1,25 @@
+fn work(n: Int, clock: Clock, console: Console) -> Int {
+    console.print(console, "start " ++ int.to_text(n));
+    clock.sleep_ms(clock, n * 100);
+    console.print(console, "end " ++ int.to_text(n));
+    return n;
+}
+
+fn spin(n: Int) -> Int {
+    var i: Int = n;
+    while i >= 0 {
+        set i = i + 1 - 1;
+    }
+    return i;
+}
+
+fn main(console: Console, clock: Clock) -> Int {
+    let xs: List<Option<Int>> = parallel within(clock, 400) work(n, clock, console) for n in [1, 9, 2, 8, 0];
+    console.print(console, json.encode(xs));
+    parallel within(clock, 100) {
+        let a: Option<Int> = work(0, clock, console);
+        let b: Option<Int> = spin(1);
+    }
+    console.print(console, json.encode([a, b]));
+    return 0;
+}

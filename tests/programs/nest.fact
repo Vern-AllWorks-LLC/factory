@@ -1,0 +1,21 @@
+fn tree(depth: Int) -> Int {
+    if depth == 0 {
+        return 1;
+    }
+    let below: List<Int> = parallel tree(d) for d in [depth - 1, depth - 1, depth - 1];
+    return list.at(below, 0) + list.at(below, 1) + list.at(below, 2);
+}
+
+fn spin(n: Int) -> Int {
+    while n >= 0 {}
+    return n;
+}
+
+fn main(args: List<Text>, console: Console) -> Int {
+    if list.length(args) > 0 {
+        let xs: List<Int> = parallel spin(n) for n in int.range(0, 4);
+        return list.length(xs);
+    }
+    console.print(console, int.to_text(tree(6)));
+    return 0;
+}
