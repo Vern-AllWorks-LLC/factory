@@ -3,6 +3,9 @@
  * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
 #include "../src/os.h"
 #include "../src/net.h"
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 static const char *fake_send(HttpCall *c, HttpReply *r);
 static const char *fake_library(void);
@@ -94,6 +97,9 @@ static Diag *find(Program *p, const char *code) {
 
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
+#ifndef _WIN32
+    umask(0); /* as careless as a system can be */
+#endif
     static const struct {
         const char *a, *b;
         int order;
@@ -122,6 +128,10 @@ int main(int argc, char **argv) {
     ok(strstr(buf_str(&j), "CVE-2000-0001") && strstr(buf_str(&j), "CVE-2000-0003") && strstr(buf_str(&j), "CVE-2000-0004") && strstr(buf_str(&j), "CVE-2000-0007"), "they are listed");
     ok(!strstr(buf_str(&j), "CVE-2000-0002") && !strstr(buf_str(&j), "0005") && !strstr(buf_str(&j), "0006") && !strstr(buf_str(&j), "0008") && !strstr(buf_str(&j), "0009"), "the others are not");
     ok(asked == 3 && strstr(buf_str(&j), "\"complete\":true") && !find(p, "SCAN_INCOMPLETE"), "it is complete");
+#ifndef _WIN32
+    struct stat st;
+    ok(stat(cache_path("3|libcurl|8.0.0"), &st) == 0 && (st.st_mode & 0777) == 0600, "what is kept is private");
+#endif
     /* The same again, from what was kept. */
     asked = 0, mode = "offline", j.len = 0;
     p = load_program(arena_printf("%s/p.fact", argv[1]), NULL);
