@@ -102,7 +102,7 @@ The ideas underneath are long established: design by contract (Eiffel), effect s
 
 - `factory rename` and `factory edit` change one file. Renaming in an editor also changes the files it imports. Files that import it are not found by either.
 - Hashes cover names, so renaming a function changes its hash and those of its dependents.
-- `map.set` is linear in the size of the map when it inserts a new key.
+- `map.set` is linear in the size of the map when it inserts a new key. Changing a map or list copies it, unless the statement replaces the variable that holds it, as `set m = map.set(m, k, v);` does, and nothing else holds it.
 - A process started by `process.run` is not sandboxed. It gets the granted variables and the few that programs need to run, such as `PATH`. Requests follow proxy settings of the system.
 - An upload is streamed from a file. A body made on the way has to be written to a file first.
 - On Windows, `.` and `..` in the path of a URL are resolved before it is sent. Names that the system treats specially, such as `CON` or `a:b`, are refused. Batch files cannot be run, because the command interpreter reads their arguments by its own rules.

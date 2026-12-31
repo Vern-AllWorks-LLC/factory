@@ -220,7 +220,8 @@ static const char *gen_call(Gen *g, Expr *e) {
         if (quick) return quick;
     }
     const char **a = arena(((size_t)e->nargs + 1) * sizeof *a);
-    for (int i = 0; i < e->nargs; i++) a[i] = gen(g, e->args[i]);
+    for (int i = e->first_last; i < e->nargs; i++) a[i] = gen(g, e->args[i]);
+    if (e->first_last) a[0] = gen(g, e->args[0]);
     Buf args = {0};
     const char *r;
     if (e->decl && !e->decl->foreign) {

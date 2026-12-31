@@ -1,0 +1,52 @@
+record Step {
+    value: Int,
+    sign: Text,
+}
+
+const steps: List<Step> = [
+    Step(value: 1000, sign: "M"),
+    Step(value: 900, sign: "CM"),
+    Step(value: 500, sign: "D"),
+    Step(value: 400, sign: "CD"),
+    Step(value: 100, sign: "C"),
+    Step(value: 90, sign: "XC"),
+    Step(value: 50, sign: "L"),
+    Step(value: 40, sign: "XL"),
+    Step(value: 10, sign: "X"),
+    Step(value: 9, sign: "IX"),
+    Step(value: 5, sign: "V"),
+    Step(value: 4, sign: "IV"),
+    Step(value: 1, sign: "I"),
+];
+
+fn to_roman(n: Int) -> Text
+    requires n >= 1 && n <= 3999
+{
+    var left: Int = n;
+    var out: Text = "";
+    for s in steps {
+        while left >= s.value {
+            set out = out ++ s.sign;
+            set left = left - s.value;
+        }
+    }
+    return out;
+}
+
+fn from_roman(t: Text) -> Option<Int> {
+    var rest: Text = t;
+    var sum: Int = 0;
+    for s in steps {
+        while text.starts_with(rest, s.sign) {
+            set rest = text.slice(rest, text.length(s.sign), text.length(rest));
+            set sum = sum + s.value;
+        }
+    }
+    if rest != "" || sum < 1 || sum > 3999 {
+        return None;
+    }
+    if to_roman(sum) != t {
+        return None;
+    }
+    return Some(sum);
+}

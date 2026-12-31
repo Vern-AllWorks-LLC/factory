@@ -5,7 +5,7 @@
 
 #include "util.h"
 
-#define FACTORY_VERSION "0.4.1"
+#define FACTORY_VERSION "0.4.2"
 
 typedef struct Decl Decl;
 typedef struct Module Module;
@@ -86,6 +86,7 @@ struct Expr {
     int nargs;
     bool has_parens; /* source was parenthesised, or a construction had an argument list */
     bool move;       /* last use of this local before it is overwritten */
+    bool first_last; /* a call that evaluates its first argument, a local, after the others */
     int index;       /* slot, field index or variant tag */
     int number;      /* position in the tables of a compiled program */
     Decl *decl;

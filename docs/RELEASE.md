@@ -4,18 +4,24 @@ Factory is a small language for code that AI agents write and people audit.
 
 | System | File |
 | --- | --- |
-| Linux, glibc 2.28 or later | `factory-0.4.1-linux-x86_64.tar.gz`, `-arm64` |
-| macOS 11 or later | `factory-0.4.1-macos-arm64.tar.gz`, `-x86_64` |
-| Windows 10 1903 or later | `factory-0.4.1-windows-x86_64.zip`, `-arm64` |
-| Android 7 or later | `factory-0.4.1-android.tar.gz` for adb and Termux, `factory-0.4.1.aar` for apps (Android 8 or later) |
-| iOS 13 or later | `factory-0.4.1-ios.xcframework.zip` for apps |
-| Python 3.8 or later | `factory_lang-0.4.1-*.whl` |
-| Java 11 or later | `factory-java-0.4.1.jar` |
-| Node.js 18 or later | `factory-lang-0.4.1.tgz`, for `npm install` |
+| Linux, glibc 2.28 or later | `factory-0.4.2-linux-x86_64.tar.gz`, `-arm64` |
+| macOS 11 or later | `factory-0.4.2-macos-arm64.tar.gz`, `-x86_64` |
+| Windows 10 1903 or later | `factory-0.4.2-windows-x86_64.zip`, `-arm64` |
+| Android 7 or later | `factory-0.4.2-android.tar.gz` for adb and Termux, `factory-0.4.2.aar` for apps (Android 8 or later) |
+| iOS 13 or later | `factory-0.4.2-ios.xcframework.zip` for apps |
+| Python 3.8 or later | `factory_lang-0.4.2-*.whl` |
+| Java 11 or later | `factory-java-0.4.2.jar` |
+| Node.js 18 or later | `factory-lang-0.4.2.tgz`, for `npm install` |
 
 The archives have the `factory` program, the C library with headers, documentation, samples, and the interfaces for Bash, PowerShell and PHP. `SHA256SUMS` lists the checksums.
 
 The programs are not signed by Apple or Microsoft. On macOS, clear the download mark with `xattr -d com.apple.quarantine factory`. On Windows, choose "More info" and "Run anyway", or build from source.
+
+## New in 0.4.2
+
+- Counting in a map is many times faster. `set m = map.set(m, k, option.or(map.get(m, k), 0) + 1)` copied the whole map each time, and now changes it in place. The same holds for `map.remove`, `list.set` and `list.push`.
+- [docs/BENCHMARKS.md](https://github.com/Vern-AllWorks-LLC/factory/blob/main/docs/BENCHMARKS.md) compares the samples with the same programs in C++, Rust, Go, Java, TypeScript and Python. The programs are in `benchmarks/`.
+- [docs/MODELS.md](https://github.com/Vern-AllWorks-LLC/factory/blob/main/docs/MODELS.md) describes how language models were tested with Factory. The test is in `evals/`.
 
 ## New in 0.4.1
 

@@ -1,0 +1,22 @@
+fn position(xs: List<Int>, wanted: Int) -> Option<Int>
+    requires list.length(xs) <= 1000000
+{
+    var low: Int = 0;
+    var high: Int = list.length(xs);
+    while low < high
+        invariant low >= 0 && low <= high && high <= list.length(xs)
+        decreases high - low
+    {
+        let mid: Int = low + (high - low) / 2;
+        let x: Int = list.at(xs, mid);
+        if x == wanted {
+            return Some(mid);
+        }
+        if x < wanted {
+            set low = mid + 1;
+        } else {
+            set high = mid;
+        }
+    }
+    return None;
+}

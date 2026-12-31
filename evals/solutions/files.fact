@@ -1,0 +1,27 @@
+fn main(args: List<Text>, console: Console, files: FileRead) -> Int {
+    let all: List<Result<Int, Text>> = parallel count(files, name) for name in args;
+    var status: Int = 0;
+    for i in int.range(0, list.length(args)) {
+        match list.at(all, i) {
+            Ok(n) => {
+                console.print(console, list.at(args, i) ++ " " ++ int.to_text(n));
+            }
+            Err(_) => {
+                console.print(console, list.at(args, i) ++ " unreadable");
+                set status = 1;
+            }
+        }
+    }
+    return status;
+}
+
+fn count(files: FileRead, name: Text) -> Result<Int, Text> {
+    let t: Text = try file.read(files, name);
+    var n: Int = 0;
+    for l in text.split(t, "\n") {
+        if text.contains(l, "ERROR") {
+            set n = n + 1;
+        }
+    }
+    return Ok(n);
+}

@@ -1,0 +1,12 @@
+fn page(title: Text, comments: List<Text>) -> Text {
+    var items: Text = "";
+    for c in comments {
+        set items = items ++ "<li>" ++ html.escape(c) ++ "</li>\n";
+    }
+    let t: Text = html.escape(title);
+    return "<title>" ++ t ++ "</title><h1>" ++ t ++ "</h1><ul>" ++ items ++ "</ul>";
+}
+
+fn search_link(term: Text) -> Text {
+    return "https://example.com/search?q=" ++ url.encode(term);
+}

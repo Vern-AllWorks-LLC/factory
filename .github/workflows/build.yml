@@ -60,6 +60,24 @@ jobs:
           python3 tests/fuzz.py build/factory 60 $GITHUB_RUN_NUMBER
           python3 tests/json_fuzz.py build/factory-san 30 $GITHUB_RUN_NUMBER
 
+  samples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - name: Tools for the samples in other languages
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy libcurl4-openssl-dev nlohmann-json3-dev
+          curl -sSfLo "$RUNNER_TEMP/gson.jar" https://repo1.maven.org/maven2/com/google/code/gson/gson/2.11.0/gson-2.11.0.jar
+          echo "57928d6e5a6edeb2abd3770a8f95ba44dce45f3b23b7a9dc2b309c581552a78b  $RUNNER_TEMP/gson.jar" | sha256sum -c
+      - run: make -j4
+      - name: They do the same as the samples
+        run: PATH="$JAVA_HOME_21_X64/bin:$PATH" GSON="$RUNNER_TEMP/gson.jar" python3 benchmarks/bench.py build/factory --check
+      - name: The tasks for language models can be solved
+        run: python3 evals/run.py build/factory --check
+
   macos:
     strategy:
       fail-fast: false
@@ -175,7 +193,7 @@ jobs:
         with: { name: dist-ios, path: dist }
 
   jar:
-    needs: [linux, macos, windows]
+    needs: [linux, macos, windows, samples]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

@@ -8,3 +8,5 @@ __pycache__/
 /natives/
 /bindings/python/factory_lang/*.so
 /bindings/python/build/
+/benchmarks/rust/target/
+/benchmarks/typescript/node_modules/

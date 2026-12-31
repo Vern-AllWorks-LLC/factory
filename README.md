@@ -180,12 +180,14 @@ The program needs neither Factory nor a compiler to run. Its grants are fixed wh
 - [docs/LANGUAGE.md](docs/LANGUAGE.md) is the whole language, short enough to put in an agent's context.
 - [docs/EMBEDDING.md](docs/EMBEDDING.md) covers use from other languages.
 - [docs/DESIGN.md](docs/DESIGN.md) explains the decisions, the limits, and what is not built yet.
+- [docs/MODELS.md](docs/MODELS.md) shows how well language models write Factory, and what was changed after testing it with them.
+- [docs/BENCHMARKS.md](docs/BENCHMARKS.md) compares the samples with the same programs in six other languages: time, memory, processes and size.
 - [samples/](samples) has small projects: a weather forecast, news headlines, a to-do list and more.
 - [examples/](examples) has single programs that show a feature each.
 
 ## Status
 
-Version 0.4.1. The language may still change. A passing search for counterexamples is evidence, not a guarantee. `factory prove` covers every input and shows that the code finishes, as set out in [docs/DESIGN.md](docs/DESIGN.md#what-a-proof-means). It often answers "unknown". The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
+Version 0.4.2. The language may still change. A passing search for counterexamples is evidence, not a guarantee. `factory prove` covers every input and shows that the code finishes, as set out in [docs/DESIGN.md](docs/DESIGN.md#what-a-proof-means). It often answers "unknown". The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
 
 ## Authors
 

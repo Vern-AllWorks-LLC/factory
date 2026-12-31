@@ -2,6 +2,8 @@
 
 Small projects that do something useful. Run them from the main folder of the repository or of a download. Each has tests, which need no network: `factory test samples/weather/forecast.fact`.
 
+The same programs in C++, Rust, Go, Java, TypeScript and Python are in [benchmarks/](../benchmarks).
+
 | Sample | What it shows |
 | --- | --- |
 | [99 bottles](bottles) | Loops, contracts |

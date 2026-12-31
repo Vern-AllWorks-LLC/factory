@@ -226,6 +226,27 @@ test "json with empty names" {
     expect c == Ok(map.set(map.empty(), "", 1));
 }
 
+test "values that are used while they are replaced" {
+    var m: Map<Text, Int> = map.set(map.empty(), "a", 1);
+    let before: Map<Text, Int> = m;
+    set m = map.set(m, "a", option.or(map.get(m, "a"), 0) + map.length(m));
+    set m = map.set(m, "b", map.length(m));
+    expect m == map.set(map.set(map.empty(), "a", 2), "b", 1);
+    expect before == map.set(map.empty(), "a", 1);
+    set m = map.remove(m, list.at(map.keys(m), 0));
+    expect map.keys(m) == ["b"];
+    var xs: List<Int> = [1, 2, 3];
+    let old: List<Int> = xs;
+    set xs = list.set(xs, 0, list.at(xs, 2) + list.length(xs));
+    set xs = list.push(xs, list.at(xs, 0) + list.length(xs));
+    expect xs == [6, 2, 3, 9];
+    expect old == [1, 2, 3];
+    var nested: List<List<Int>> = [[1], [2]];
+    set nested = list.push(nested, list.push(list.at(nested, 0), list.length(nested)));
+    set nested = list.set(nested, 0, list.at(nested, 2));
+    expect nested == [[1, 2], [2], [1, 2]];
+}
+
 test "json in parts" {
     let t: Text = " {\"a\": [1, {\"b\": \"x\"}, []], \"\\u0062\": null, \"a\": 2}";
     expect json.field(t, "a") == Ok("[1, {\"b\": \"x\"}, []]");
