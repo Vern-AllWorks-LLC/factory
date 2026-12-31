@@ -12,6 +12,7 @@
 #include "lsp.h"
 #include "mcp.h"
 #include "prove.h"
+#include "project.h"
 #include "query.h"
 #include "secure.h"
 #include "testgen.h"
@@ -33,7 +34,8 @@ static const char usage[] =
     "  factory query FILE symbols | node ID | at LINE:COLUMN | refs NAME | impact NAME\n"
     "  factory edit FILE --node ID (--with TEXT | --delete | --before TEXT | --after TEXT)\n"
     "               [--expect-hash HASH] [--write]\n"
-    "  factory rename FILE OLD NEW [--write]\n"
+    "  factory edit --batch EDITS [--write]       several edits as JSON, in several files: all or none\n"
+    "  factory rename FILE OLD NEW [--write]      in all files of the project\n"
     "  factory ast FILE                           every node with its id and type\n"
     "  factory hash FILE                          content hashes\n"
     "  factory schema FILE [NAME]                 JSON Schema of functions or types\n"
@@ -49,15 +51,20 @@ static const char usage[] =
     "Limits:  --max-steps=N --max-memory=MB --max-time=MS\n"
     "Status:  0 ok, 1 problems found, 2 usage, 3 fault; otherwise what main returned\n"
     "\n"
-    "FILE may be - for standard input, except with --write, edit and rename.\n";
+    "FILE may be - for standard input, except with --write, edit and rename. check, test, prove, fmt and\n"
+    "fix also take a folder. The project is what lies below the folder where factory is started.\n";
+
+static void read_stdin(Buf *b) {
+    char tmp[65536];
+    size_t n;
+    while ((n = fread(tmp, 1, sizeof tmp, stdin)) > 0) buf_putn(b, tmp, n);
+}
 
 static Program *open_program(const char *path) {
     Program *p;
     if (strcmp(path, "-") == 0) {
         Buf src = {0};
-        char tmp[65536];
-        size_t n;
-        while ((n = fread(tmp, 1, sizeof tmp, stdin)) > 0) buf_putn(&src, tmp, n);
+        read_stdin(&src);
         if (memchr(buf_str(&src), 0, src.len)) src.p[0] = 0; /* never valid source */
         p = load_program("stdin.fact", buf_str(&src));
         buf_free(&src);
@@ -82,6 +89,8 @@ static int cmd_check(Options *o, Program *p) {
         buf_puts(&b, "\"diagnostics\":");
         diags_json(p, &b);
         buf_puts(&b, "}\n");
+    } else if (o->folder) {
+        diags_text(p, &b); /* the total comes at the end */
     } else {
         diags_text(p, &b);
         int plain = p->warnings - p->security;
@@ -188,6 +197,46 @@ static int cmd_fix(Options *o, Program *p) {
 
 /* ---- dispatch ---- */
 
+static int one_file(const char *cmd, Options *o, Program *p, int argc, char **argv);
+
+/* check, test, prove, fmt or fix for every file below a folder. */
+static int whole_folder(const char *cmd, Options *o, int argc, char **argv) {
+    Files files = {0};
+    const char *error = project_files(o->pos[0], &files);
+    if (error) return fail_usage("cannot list the files: %s", error);
+    if (!files.n) return fail_usage("there are no .fact files in `%s`", o->pos[0]);
+    if (o->npos > 1) return fail_usage("a name needs a file, not a folder: `%s`", o->pos[1]);
+    if (strcmp(cmd, "fmt") == 0 && !o->write && !o->check) return fail_usage("fmt of a folder needs --write or --check%s", "");
+    if (strcmp(cmd, "fix") == 0 && !o->write) return fail_usage("fix of a folder needs --write%s", "");
+    int worst = EXIT_OK, bad = 0;
+    bool quiet = strcmp(cmd, "check") == 0 || strcmp(cmd, "fmt") == 0;
+    o->folder = true;
+    if (o->json) fputs("[", stdout);
+    for (int i = 0; i < files.n; i++) {
+        Heap *heap = heap_new(NULL), *before = heap_use(heap);
+        if (o->json) {
+            Buf name = {0};
+            json_cstr(&name, files.v[i]);
+            printf("%s{\"file\":%s,\"result\":", i ? "," : "", buf_str(&name));
+            buf_free(&name);
+        } else if (!quiet) {
+            printf("%s\n", files.v[i]);
+        }
+        fflush(stdout);
+        o->pos[0] = (char *)files.v[i];
+        Program *p = open_program(files.v[i]);
+        int r = p ? one_file(cmd, o, p, argc, argv) : EXIT_USAGE;
+        if (o->json) fputs(p ? "}" : "null}", stdout);
+        if (r) bad++;
+        if (r > worst) worst = r;
+        heap_use(before);
+        heap_free(heap);
+    }
+    if (o->json) fputs("]\n", stdout);
+    else printf("%s: %d file%s, %d with problems\n", bad ? "failed" : "ok", files.n, files.n == 1 ? "" : "s", bad);
+    return worst;
+}
+
 static const struct {
     const char *name, *options;
     int min, max; /* positional arguments, including FILE */
@@ -201,7 +250,7 @@ static const struct {
     {"build", RUN_OPTIONS "output tests emit-c ", 1, 1},
     {"replay", " json allow-changed max-steps max-memory ", 2, 2},
     {"query", " ", 2, 3},
-    {"edit", " node with delete before after expect-hash write ", 1, 1},
+    {"edit", " node with delete before after expect-hash batch write ", 0, 1},
     {"rename", " write ", 3, 3},
     {"ast", " ", 1, 1},
     {"hash", " ", 1, 1},
@@ -255,6 +304,17 @@ static int real_main(int argc, char **argv) {
     if (strcmp(cmd, "call") == 0) return cmd_call(path, o.pos[1], o.npos > 2 ? o.pos[2] : NULL, o.npos > 3 ? o.pos[3] : NULL);
     if (strcmp(cmd, "serve") == 0) return cmd_serve(path);
     if (strcmp(cmd, "edit") == 0) {
+        if (o.batch) {
+            Buf edits = {0};
+            if (o.npos || o.node) return fail_usage("--batch names its files itself%s", "");
+            if (strcmp(o.batch, "-") == 0) read_stdin(&edits);
+            else if (!read_file(o.batch, &edits)) return fail_usage("cannot read `%s`", o.batch);
+            r = cmd_batch(buf_str(&edits), edits.len, o.write, &b);
+            buf_free(&edits);
+            emit(&b);
+            return r;
+        }
+        if (!o.npos) return fail_usage("edit needs FILE and --node, or --batch%s", "");
         int modes = (o.with != NULL) + (o.before != NULL) + (o.after != NULL) + o.delete;
         if (!o.node || modes != 1) return fail_usage("edit needs --node and one of --with, --before, --after, --delete%s", "");
         EditKind k = o.with ? EDIT_REPLACE : o.before ? EDIT_BEFORE : o.after ? EDIT_AFTER : EDIT_DELETE;
@@ -268,8 +328,20 @@ static int real_main(int argc, char **argv) {
         return r;
     }
 
+    static const char *const whole[] = {"check", "test", "prove", "fmt", "fix"};
+    for (int i = 0; i < 5; i++)
+        if (strcmp(cmd, whole[i]) == 0 && is_folder(path)) return whole_folder(cmd, &o, argc, argv);
     Program *p = open_program(path);
     if (!p) return EXIT_USAGE;
+    r = one_file(cmd, &o, p, argc, argv);
+    host_free(&o.host);
+    return r;
+}
+
+static int one_file(const char *cmd, Options *options, Program *p, int argc, char **argv) {
+    Options o = *options;
+    Buf b = {0};
+    int r = EXIT_OK;
     if (strcmp(cmd, "check") == 0) return cmd_check(&o, p);
     if (strcmp(cmd, "fmt") == 0) return cmd_fmt(&o, p);
     if (strcmp(cmd, "fix") == 0) return cmd_fix(&o, p);
@@ -317,7 +389,6 @@ static int real_main(int argc, char **argv) {
         else r = cmd_query(p, o.npos - 1, o.pos + 1, &b);
         emit(&b);
     }
-    host_free(&o.host);
     return r;
 }
 

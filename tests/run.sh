@@ -489,7 +489,7 @@ has impact '"name":"sort"'
 run 0 node "$F" query e.fact node sort.body.1.body.0.value
 has node '"type":"List<Int>"'
 hash=$(printf '%s' "$out" | sed 's/.*"hash":"\([0-9a-f]*\)".*/\1/')
-run 0 at "$F" query e.fact at 8:20
+run 0 at "$F" query e.fact at 7:32
 has at 'insert(done, x)'
 run 1 stale-edit "$F" edit e.fact --node sort.body.1.body.0.value --with 'done' --expect-hash 00 --write
 run 1 ill-typed-edit "$F" edit e.fact --node sort.body.1.body.0.value --with 'x' --write
@@ -525,6 +525,59 @@ if command -v python3 > /dev/null; then
     done
 fi
 
+# --- a project of several files
+mkdir -p proj/lib proj/node_modules proj/.hidden; echo 'broken (' > proj/node_modules/x.fact; echo 'broken (' > proj/.hidden/y.fact
+echo 'record Price { cents: Int } fn add(a: Price, b: Price) -> Price { return Price(cents: a.cents + b.cents); }' > proj/lib/money.fact
+echo 'import money from "money.fact"; fn total(xs: List<money.Price>) -> money.Price { var sum: money.Price = money.Price(cents: 0); for x in xs { set sum = money.add(sum, x); } return sum; }' > proj/lib/shop.fact
+echo 'import shop from "lib/shop.fact"; import money from "lib/money.fact"; test "total" { expect shop.total([money.Price(cents: 1), money.add(money.Price(cents: 1), money.Price(cents: 2))]) == money.Price(cents: 4); }' > proj/main.fact
+echo 'fn alone() -> Int { return 1; }' > proj/alone.fact
+inside() { want=$1 name=$2; shift 2; out=$(cd proj && "$F" "$@" 2>&1); got=$?; [ "$got" = "$want" ] && good || bad "$name: status $got, wanted $want" "$out"; }
+inside 0 folder-fmt fmt . --write
+inside 0 folder-check check . --strict
+has folder-check 'ok: 4 files, 0 with problems'
+inside 0 folder-test test .
+has folder-test 'pass         test total'
+inside 0 folder-json check . --json
+has folder-json '{"file":"lib/money.fact","result":{"ok":true'
+inside 2 folder-none check node_modules/none
+inside 0 project-refs query lib/money.fact refs add
+has project-refs '"file":"main.fact"'
+inside 0 project-impact query lib/money.fact impact add
+has project-impact '{"file":"lib/shop.fact","name":"total"},{"file":"main.fact","name":"test:total"}'
+inside 0 rename-dry rename lib/money.fact add plus
+inside 0 rename-dry-kept test .
+inside 0 rename-all rename ./lib/money.fact add plus --write
+hasnt rename-all alone.fact
+inside 0 rename-type rename lib/money.fact Price Money --write
+inside 0 rename-checks check . --strict
+[ "$(cat proj/*.fact proj/lib/*.fact | grep -c 'add(\|Price')" = 0 ] && good || bad "rename: old names are left"
+cp -r proj proj.kept
+inside 1 edit-breaks edit lib/money.fact --node plus --with 'fn plus(a: Money) -> Money { return a; }' --write
+has edit-breaks 'files that import this one would break'
+diff -r proj proj.kept > /dev/null && good || bad "a refused edit changed something"
+cat > edits.json <<'X'
+[{"file": "lib/money.fact", "node": "plus", "with": "fn plus(xs: List<Money>) -> Money { var n: Int = 0; for x in xs { set n = n + x.cents; } return Money(cents: n); }"},
+ {"file": "lib/shop.fact", "node": "total", "with": "fn total(xs: List<money.Money>) -> money.Money { return money.plus(xs); }"},
+ {"file": "lib/new.fact", "source": "fn one() -> Int { return 1; }"},
+ {"file": "main.fact", "source": "import shop from \"lib/shop.fact\"; import money from \"lib/money.fact\"; test \"total\" { expect shop.total([money.Money(cents: 4)]) == money.Money(cents: 4); }"}]
+X
+sed 's/money.plus(xs)/money.pluss(xs)/' edits.json > wrong.json
+inside 1 batch-wrong edit --batch ../wrong.json --write
+has batch-wrong 'no function `pluss`'
+diff -r proj proj.kept > /dev/null && good || bad "a refused batch changed something"
+inside 0 batch-dry edit --batch ../edits.json
+diff -r proj proj.kept > /dev/null && good || bad "a batch without --write changed something"
+inside 0 batch edit --batch ../edits.json --write
+inside 0 batch-checks check . --strict
+has batch-checks 'ok: 5 files'
+inside 0 batch-tests test .
+ln -s ../../secret.txt proj/lib/link.fact; ln -s .. proj/up
+for e in '{"file":"../x.fact","source":""}' '{"file":"lib/link.fact","source":""}' '{"file":"up/x.fact","source":""}' '{"file":"none/x.fact","source":""}' '{"file":"/tmp/x.fact","source":""}' '{"file":"a.txt","source":""}' '{"file":"main.fact"}' '{"file":"main.fact","node":"x","delete":true}' '{"file":"main.fact","node":"test:total","delete":true,"with":""}' '{}' '3'; do
+    printf '[%s]' "$e" > one.json
+    inside 1 "batch $e" edit --batch ../one.json --write
+done
+rm proj/lib/link.fact proj/up; [ ! -e x.fact ] && [ "$(cat secret.txt)" = outside ] && good || bad "a batch wrote outside the project"
+
 # --- the MCP server
 mkdir -p served; cp worst.fact served/w.fact; ln -s ../secret.txt served/out.fact
 mcp() { (cd served && printf '%s\n' "$@" | "$F" mcp); }
@@ -542,10 +595,14 @@ has mcp-init '"protocolVersion":"2025-06-18"'
 has mcp-list '"name":"prove"'
 has mcp-test 'ensures_failed'
 [ "$(printf '%s\n' "$out" | grep -c 'inside the served folder')" = 2 ] && good || bad "mcp: a file outside was served"
+two=$(cp -r proj.kept/lib proj.kept/*.fact served/ && mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"edit_files","arguments":{"edits":[{"file":"alone.fact","source":"fn alone() -> Int { return 2; }"}]}}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"rename","arguments":{"file":"lib/money.fact","old":"plus","new":"sum"}}}' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"check","arguments":{"file":"."}}}')
 has mcp-edit '\"written\":true'
 has mcp-fixed '\"failed\":0'
 has mcp-method '"code":-32601'
 has mcp-parse '"code":-32700'
+out=$two
+[ "$(printf '%s\n' "$out" | grep -c 'written\\":true')" = 2 ] && good || bad "mcp: edits of several files" "$out"
+has mcp-folder 'lib/shop.fact'
 if command -v python3 > /dev/null; then
     printf '%s\n' "$out" | python3 -I -c 'import json,sys; [json.loads(l) for l in sys.stdin]' && good || bad "mcp output is not JSON"
 fi

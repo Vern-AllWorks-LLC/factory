@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "json.h"
+#include "project.h"
 
 /* ---- walking the tree ---- */
 
@@ -609,6 +610,27 @@ static void put_symbols(Program *p, Buf *out) {
     buf_puts(out, "]}\n");
 }
 
+static void refs_elsewhere(void *ctx, Program *user, Decl *target) {
+    RefList *l = ctx;
+    l->want = target;
+    for (int i = 0; i < user->root->decls.n; i++) {
+        l->in = user->root->decls.v[i];
+        visit_refs(l->in, put_ref, l);
+    }
+}
+
+static void impact_elsewhere(void *ctx, Program *user, Decl *target) {
+    Buf *out = ctx, list = {0};
+    Decl **v;
+    int n = dependents(user, target, &v), own = 0;
+    for (int i = 0; i < n; i++)
+        if (v[i]->mod == user->root) v[own++] = v[i];
+    put_decls(&list, v, own);
+    free(v);
+    if (own) buf_printf(out, "%s%.*s", out->p[out->len - 1] == '[' ? "" : ",", (int)list.len - 2, buf_str(&list) + 1);
+    buf_free(&list);
+}
+
 int cmd_query(Program *p, int argc, char **argv, Buf *out) {
     const char *what = argc ? argv[0] : "";
     if (strcmp(what, "symbols") == 0 && argc == 1) return put_symbols(p, out), 0;
@@ -642,6 +664,7 @@ int cmd_query(Program *p, int argc, char **argv, Buf *out) {
                 l.in = p->mods.v[i]->decls.v[j];
                 visit_refs(l.in, put_ref, &l);
             }
+        project_uses(p, d, refs_elsewhere, &l);
         buf_puts(out, "]}\n");
         return 0;
     }
@@ -650,7 +673,9 @@ int cmd_query(Program *p, int argc, char **argv, Buf *out) {
         int n = dependents(p, d, &v);
         buf_puts(out, "{\"impact\":");
         put_decls(out, v, n);
-        buf_puts(out, "}\n");
+        out->len--; /* the list goes on */
+        project_uses(p, d, impact_elsewhere, out);
+        buf_puts(out, "]}\n");
         free(v);
         return 0;
     }
@@ -669,6 +694,15 @@ static int finish_edit(const char *path, Program *before, const char *text, Decl
     if (after->root->parsed_ok) fmt_module(&src, after->root);
     bool written = false;
     const char *error = NULL;
+    /* Other files may import this one. */
+    Buf others = {0};
+    if (ok) {
+        Changes c = {0};
+        Change own = {before->root->path, arena_strn(buf_str(&src), src.len)};
+        keep_push(c, own);
+        ok = project_change(&c, false, &others);
+        if (!ok) error = "files that import this one would break; see `files`, and use `factory edit --batch` to change them together";
+    }
     if (ok && write) {
         written = write_file_atomic(path, buf_str(&src), src.len);
         if (!written) error = strerror(errno), ok = false;
@@ -701,6 +735,9 @@ static int finish_edit(const char *path, Program *before, const char *text, Decl
         if (strcmp(after->diags.v[i]->code, "NOT_CANONICAL") != 0) after->diags.v[kept++] = after->diags.v[i];
     after->diags.n = kept;
     diags_json(after, out);
+    const char *files = strstr(buf_str(&others), ",\"files\":");
+    if (!ok && error && files) buf_puts(out, files);
+    buf_free(&others);
     if (ok && !write) {
         buf_puts(out, ",\"source\":");
         json_str(out, buf_str(&src), src.len);
@@ -724,85 +761,47 @@ static Program *open_for_edit(const char *path, Buf *out) {
     return p;
 }
 
-int cmd_edit(const char *path, EditKind kind, const char *id, const char *text, const char *expect_hash,
-             bool write, Buf *out) {
-    Program *p = open_for_edit(path, out);
+/* The text of the root file after an edit. Returns an error message, or NULL.
+ * Sets *touched to the declaration that was edited, if there is one. */
+const char *splice(Program *p, EditKind kind, const char *id, const char *text, const char *expect_hash, Buf *b, Decl **touched) {
     Node n;
-    if (!p) return 1;
     Module *m = p->root;
-    if (!find_node(m, id, &n)) return query_error(out, arena_printf("there is no node `%s`", id));
+    if (!find_node(m, id, &n)) return arena_printf("there is no node `%s`", id);
     if (expect_hash) {
         char h[65];
         sha256_hex(m->src + n.start, (size_t)(n.end - n.start), h);
-        if (strcmp(h, expect_hash) != 0)
-            return query_error(out, arena_printf("the node has changed: its hash is now %s", h));
+        if (strcmp(h, expect_hash) != 0) return arena_printf("the node has changed: its hash is now %s", h);
     }
-    if (kind != EDIT_REPLACE && !n.s && !n.d)
-        return query_error(out, "only statements and declarations can be deleted or inserted next to");
-    Buf b = {0};
+    if (kind != EDIT_REPLACE && !n.s && !n.d) return "only statements and declarations can be deleted or inserted next to";
+    if (n.s && n.s->as_value && n.s->kind != S_IF && n.s->kind != S_MATCH) return "this is the value of a branch; edit the node `value` in it";
     int from = kind == EDIT_AFTER ? n.end : n.start, to = kind == EDIT_BEFORE ? n.start : n.end;
-    buf_putn(&b, m->src, (size_t)from);
+    buf_putn(b, m->src, (size_t)from);
     if (n.e) {
         Expr *e = parse_expr_fragment(text);
-        if (!e) return buf_free(&b), query_error(out, "the replacement is not a single valid expression");
+        if (!e) return "the replacement is not a single valid expression";
         /* Parentheses keep the replacement one node; the formatter drops needless ones. */
         bool bare = e->kind == E_TRY;
-        buf_printf(&b, bare ? "%s" : "(%s)", text);
+        buf_printf(b, bare ? "%s" : "(%s)", text);
     } else if (kind != EDIT_DELETE) {
-        buf_printf(&b, kind == EDIT_REPLACE ? "%s" : "\n%s\n", text);
+        buf_printf(b, kind == EDIT_REPLACE ? "%s" : "\n%s\n", text);
     }
-    buf_puts(&b, m->src + to);
-    Decl *touched = NULL;
+    buf_puts(b, m->src + to);
+    if (!touched) return NULL;
+    *touched = NULL;
     for (int i = 0; i < m->decls.n; i++)
-        if (m->decls.v[i]->start <= n.start && n.end <= m->decls.v[i]->end) touched = m->decls.v[i];
-    if (n.d && kind != EDIT_REPLACE && kind != EDIT_DELETE) touched = NULL;
-    int r = finish_edit(path, p, buf_str(&b), touched, write, out);
-    buf_free(&b);
-    return r;
+        if (m->decls.v[i]->start <= n.start && n.end <= m->decls.v[i]->end) *touched = m->decls.v[i];
+    if (n.d && kind != EDIT_REPLACE && kind != EDIT_DELETE) *touched = NULL;
+    return NULL;
 }
 
-typedef struct {
-    int start, end;
-} Range;
-
-typedef struct {
-    Decl *want;
-    VEC(Range) v;
-} Ranges;
-
-static void gather(void *ctx, Decl *t, int start, int end) {
-    Ranges *r = ctx;
-    Range x = {start, end};
-    if (t == r->want) vec_push(r->v, x);
-}
-
-static int by_start(const void *a, const void *b) { return ((const Range *)a)->start - ((const Range *)b)->start; }
-
-int cmd_rename(const char *path, const char *from, const char *to, bool write, Buf *out) {
+int cmd_edit(const char *path, EditKind kind, const char *id, const char *text, const char *expect_hash,
+             bool write, Buf *out) {
     Program *p = open_for_edit(path, out);
     if (!p) return 1;
-    if (p->errors) return query_error(out, "the file has errors; run `factory check` and repair them first");
-    Decl *d = find_symbol(p->root, from);
-    if (!d || d->kind == D_TEST) return query_error(out, arena_printf("there is no declaration `%s`", from));
-    for (const char *c = to; *c || c == to; c++)
-        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || *c == '_' || (c > to && *c >= '0' && *c <= '9')))
-            return query_error(out, arena_printf("`%s` is not a name", to));
-    Ranges r = {.want = d};
-    Range own = {d->name_start, d->name_end};
-    vec_push(r.v, own);
-    for (int i = 0; i < p->root->decls.n; i++) visit_refs(p->root->decls.v[i], gather, &r);
-    qsort(r.v.v, (size_t)r.v.n, sizeof *r.v.v, by_start);
     Buf b = {0};
-    int pos = 0;
-    for (int i = 0; i < r.v.n; i++) {
-        if (r.v.v[i].start < pos) continue;
-        buf_putn(&b, p->root->src + pos, (size_t)(r.v.v[i].start - pos));
-        buf_puts(&b, to);
-        pos = r.v.v[i].end;
-    }
-    buf_puts(&b, p->root->src + pos);
-    int status = finish_edit(path, p, buf_str(&b), NULL, write, out);
+    Decl *touched = NULL;
+    const char *error = splice(p, kind, id, text, expect_hash, &b, &touched);
+    int r = error ? query_error(out, error) : finish_edit(path, p, buf_str(&b), touched, write, out);
     buf_free(&b);
-    free(r.v.v);
-    return status;
+    return r;
 }
