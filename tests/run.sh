@@ -158,7 +158,7 @@ fn g(o: Option<Int>) -> Int { let x: Int = match o { }; return x; }' 'option.or(
 has habit-match-after 'declare a `var` before it'
 cp "$HERE/programs/promise.fact" promise.fact
 run 1 prove-or "$F" prove promise.fact
-[ "$(printf '%s\n' "$out" | sed -n 's/^\(proved\|unknown\) *\([a-z_]*\) .*/\1 \2/p' | sort | tr '\n' ' ')" = 'proved inside proved kept proved nested proved within unknown helped unknown wrong unknown wrong_result ' ] && good || bad "prove-or: other answers" "$out"
+[ "$(printf '%s\n' "$out" | awk '/^(proved|unknown) /{print $1, $2}' | sort | tr '\n' ' ')" = 'proved inside proved kept proved nested proved within unknown helped unknown wrong unknown wrong_result ' ] && good || bad "prove-or: other answers" "$out"
 has prove-helper 'nothing is known here about the answer of `within`'
 run 1 prove-helper-json "$F" prove promise.fact --json
 has prove-helper-json '"hint":"nothing is known'
