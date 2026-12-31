@@ -22,6 +22,7 @@ static const char *unsupported_fields(Params *ps, Decl **seen, int *nseen) {
 static const char *unsupported_in(Type *t, Decl **seen, int *nseen) {
     switch (t->kind) {
     case TY_CAP: return "capabilities cannot be stored";
+    case TY_VAR: return "the type is not known inside a generic; convert it where the type is known";
     case TY_OPTION: {
         /* None is null, so the content must never be null itself. */
         Type *u = t->a;
@@ -317,6 +318,30 @@ bool json_member(const char *src, size_t n, const char *key, const char **val, s
     return false;
 }
 
+bool json_item(const char *src, size_t n, int index, const char **val, size_t *vn) {
+    Scan s = {.s = src, .n = n};
+    if (!eat(&s, '[') || eat(&s, ']')) return false;
+    for (int i = 0;; i++) {
+        space(&s);
+        size_t from = s.i;
+        if (!skip_value(&s)) return false;
+        if (i == index) return *val = src + from, *vn = s.i - from, true;
+        if (!eat(&s, ',')) return false;
+    }
+}
+
+bool json_text(const char *src, size_t n, Buf *out) {
+    Scan s = {.s = src, .n = n};
+    return scan_string(&s, out);
+}
+
+bool json_valid(const char *src, size_t n) {
+    Scan s = {.s = src, .n = n};
+    if (!skip_value(&s)) return false;
+    space(&s);
+    return s.i == n;
+}
+
 /* ---- decoding ---- */
 
 static bool decode(Scan *s, Type *t, Value *out);
@@ -553,7 +578,7 @@ static void schema(Buf *b, Type *t, Decls *defs);
 static const char *def_name(Decls *defs, Decl *d) {
     int same = 0;
     for (int i = 0; i < defs->n && defs->v[i] != d; i++) same += defs->v[i]->name == d->name;
-    return same ? arena_printf("%s_%d", d->name, same + 1) : d->name;
+    return same ? arena_printf("%s_%d", d->name, same + 1) : d->name; /* so do instances of a generic */
 }
 
 static void put_comments(Buf *b, Comments *c) {

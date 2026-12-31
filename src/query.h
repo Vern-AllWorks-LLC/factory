@@ -16,6 +16,7 @@ typedef struct {
 } Node;
 
 void visit_nodes(Module *m, void (*fn)(void *ctx, Node *n), void *ctx);
+void visit_decl_nodes(Decl *d, void (*fn)(void *ctx, Node *n), void *ctx);
 /* Id of the smallest node containing the span, or NULL. */
 const char *node_at(Module *m, int start, int end);
 bool find_node(Module *m, const char *id, Node *out);
@@ -25,6 +26,8 @@ void visit_refs(Decl *d, void (*fn)(void *ctx, Decl *target, int start, int end)
 
 /* Hash of a declaration's canonical text, without comments. */
 void decl_hash(Decl *d, char out[65]);
+/* d and everything it depends on, in the order the text mentions them. The caller frees the array. */
+int closure(Decl *d, Decl ***out);
 /* Hash of a declaration together with everything it depends on. */
 void closure_hash(Decl *d, char out[65]);
 void program_hash(Program *p, char out[65]);

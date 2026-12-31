@@ -25,6 +25,10 @@ hasnt() { case $out in *"$2"*) bad "$1: has '$2'" "$out" ;; *) good ;; esac; }
 # --- the standard library, and every example
 run 0 stdlib-strict "$F" check --strict "$HERE/stdlib.fact"
 run 0 stdlib "$F" test "$HERE/stdlib.fact"
+for n in generics parallel proofs; do
+    run 0 "$n-strict" "$F" check --strict "$HERE/$n.fact"
+    run 0 "$n" "$F" test "$HERE/$n.fact"
+done
 for f in "$HERE"/../examples/*.fact "$HERE"/../examples/lib/*.fact; do
     n=$(basename "$f")
     run 0 "check $n" "$F" check --strict "$f"
@@ -80,6 +84,35 @@ first=$out
 run 1 repeatable "$F" test --json worst.fact
 [ "$out" = "$first" ] && good || bad "tests are not repeatable"
 
+# --- proofs
+run 0 proofs-proved "$F" prove "$HERE/proofs.fact"
+run 0 parallel-proved "$F" prove "$HERE/parallel.fact" name
+run 1 unproved "$F" prove "$HERE/unproved.fact"
+hasnt unproved 'proved  '
+has unproved '0 proved, 14 unknown'
+has unproved 'relies on `breaks_promise`'
+has unproved 'relies on `Odd`'
+run 0 divide-proved "$F" prove "$HERE/../examples/divide.fact" divide
+
+# --- the cache skips what did not change, and only that
+cp "$HERE/proofs.fact" cached.fact
+run 0 cache-fill "$F" test --cache "$T/cache" cached.fact
+hasnt cache-fill unchanged
+run 0 cache-hit "$F" test --cache "$T/cache" cached.fact
+has cache-hit 'pass         sum_to (unchanged)'
+sed 's/value <= 100/value <= 99/' cached.fact > c3.fact
+run 0 cache-miss "$F" test --cache "$T/cache" c3.fact
+has cache-miss 'pass         sum_to (unchanged)'
+hasnt cache-miss 'average is between (unchanged)'
+run 0 cache-prove "$F" prove --cache "$T/cache" cached.fact
+hasnt cache-prove unchanged
+run 0 cache-proved "$F" prove --cache "$T/cache" cached.fact
+has cache-proved 'proved   half (unchanged)'
+sed 's/set best = int.max(best, x)/set best = x/; s/var best: Int = 0/var best: Int = list.at(xs, 0)/' worst.fact > ok.fact
+run 0 cache-pass "$F" test --cache "$T/cache" ok.fact
+run 1 cache-no-failures "$F" test --cache "$T/cache" worst.fact
+run 1 cache-no-failures-again "$F" test --cache "$T/cache" worst.fact
+
 # --- faults
 fault() { # NAME KIND BODY
     printf 'fn main(console: Console) -> Int {\n    %s\n    return list.length(int.range(0, 0));\n}\nfn deep(n: Int) -> Int { return 1 + deep(n + 1); }\nfn pos(n: Int) -> Int requires n > 0 { return n; }\ntype Pos = Int where value > 0;\n' "$3" > fault.fact
@@ -99,6 +132,82 @@ fault hole hole_reached 'hole "write me";'
 fault expect expect_failed 'expect 1 + 1 == 3;'
 has expect '"left":"2","right":"3"'
 fault float float_range 'console.print(console, float.to_text(float.mul(1.0e300, 1.0e300)));'
+
+# --- parallel tasks: the first failure by position wins, however long it takes
+cat > par.fact <<'EOF'
+fn work(n: Int, clock: Clock, random: Random, console: Console) -> Int {
+    clock.sleep_ms(clock, (8 - n % 8) * 3);
+    console.print(console, "task " ++ int.to_text(n) ++ " " ++ int.to_text(random.int(random, 0, 1000000)));
+    return n * n;
+}
+
+fn slow_failure(n: Int, clock: Clock) -> Int {
+    if n == 3 {
+        clock.sleep_ms(clock, 60);
+        return 10 / (n - 3);
+    }
+    if n > 3 {
+        return list.at([1], n);
+    }
+    return n;
+}
+
+fn main(args: List<Text>, console: Console, clock: Clock, random: Random) -> Int {
+    if list.length(args) > 0 {
+        let ys: List<Int> = parallel slow_failure(n, clock) for n in int.range(0, 20);
+        return list.length(ys);
+    }
+    let xs: List<Int> = parallel work(n, clock, random, console) for n in int.range(0, 20);
+    parallel {
+        let a: Int = work(100, clock, random, console);
+        let b: Int = work(101, clock, random, console);
+    }
+    console.print(console, json.encode(xs) ++ int.to_text(a + b));
+    return 0;
+}
+EOF
+run 0 par "$F" run par.fact --allow-clock --allow-random --seed 9 --record par.jsonl
+recorded=$out
+has par 'task 0 '
+has par '361]20201'
+run 0 par-again "$F" run par.fact --allow-clock --allow-random --seed 9
+[ "$out" = "$recorded" ] && good || bad "parallel output depends on scheduling"
+run 0 par-replay "$F" replay par.fact par.jsonl
+has par-replay "$recorded"
+has par-replay 'same outcome'
+for _ in 1 2 3; do
+    run 3 par-fault "$F" run --json par.fact --allow-clock --allow-random -- fail
+    has par-fault '"kind":"divide_by_zero"'
+    has par-fault '"n":"3"'
+    has par-fault '"function":"main"'
+done
+cat > nest.fact <<'EOF'
+fn tree(depth: Int) -> Int {
+    if depth == 0 {
+        return 1;
+    }
+    let below: List<Int> = parallel tree(d) for d in [depth - 1, depth - 1, depth - 1];
+    return list.at(below, 0) + list.at(below, 1) + list.at(below, 2);
+}
+
+fn spin(n: Int) -> Int {
+    while n >= 0 {}
+    return n;
+}
+
+fn main(args: List<Text>, console: Console) -> Int {
+    if list.length(args) > 0 {
+        let xs: List<Int> = parallel spin(n) for n in int.range(0, 4);
+        return list.length(xs);
+    }
+    console.print(console, int.to_text(tree(6)));
+    return 0;
+}
+EOF
+run 0 nested "$F" run nest.fact
+has nested 729
+run 3 shared-limit "$F" run nest.fact --max-steps 300000 -- spin
+has shared-limit step_limit
 
 # a long chain of values is freed without recursion
 cat > chain.fact <<'EOF'
@@ -160,6 +269,81 @@ for e in 'Some(console) == Some(console)' '[console] == [console]' 'console == c
     echo "fn main(console: Console) -> Int { expect $e; return 0; }" > hold.fact
     run 1 "capability in $e" "$F" check hold.fact
 done
+
+# --- HTTP
+cat > net.fact <<'EOF'
+fn main(args: List<Text>, console: Console, net: Net) -> Int {
+    var headers: Map<Text, Text> = map.empty();
+    set headers = map.set(headers, list.at(args, 2), "v1");
+    let request: HttpRequest = HttpRequest(
+        method: list.at(args, 0),
+        url: list.at(args, 1),
+        headers: headers,
+        body: "ping",
+        timeout_ms: 1500,
+    );
+    match net.request(net, request) {
+        Ok(reply) => {
+            console.print(console, int.to_text(reply.status) ++ " " ++ reply.body);
+            console.print(console, option.or(map.get(reply.headers, "x-many"), "-"));
+        }
+        Err(problem) => {
+            console.print(console, "failed: " ++ problem);
+        }
+    }
+    return 0;
+}
+EOF
+run 2 net-not-granted "$F" run net.fact -- GET http://127.0.0.1/ X-A
+for u in http://localhost.evil.test/ http://localhost@evil.test/ 'http://localhost\@evil.test/' http://evil.test#localhost/ http://localhost:1/ https://localhost:80/ ftp://localhost/ //localhost/ 'http://localhost /'; do
+    run 3 "net '$u'" "$F" run --json net.fact --allow-net=localhost -- GET "$u" X-A
+    out=$(printf '%s' "$out" | sed 's/"kind":"invalid_argument"/"kind":"permission_denied"/')
+    has "net '$u'" '"kind":"permission_denied"'
+done
+for h in Host content-length Transfer-Encoding 'a b' 'a:b'; do
+    run 3 "header '$h'" "$F" run net.fact --allow-net=localhost -- GET http://localhost/ "$h"
+    has "header '$h'" invalid_argument
+done
+if command -v python3 > /dev/null && ls /usr/lib*/libcurl.so* /usr/lib/*/libcurl.so* > /dev/null 2>&1; then
+    cat > server.py <<'EOF'
+import http.server, time
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+        if self.path == "/slow":
+            time.sleep(3)
+        self.send_response(302 if self.path == "/move" else 200)
+        self.send_header("Location", "http://localhost:1/")
+        self.send_header("X-Many", "one")
+        self.send_header("X-Many", "two")
+        self.end_headers()
+        text = f"{self.command} {self.path} {body} {self.headers.get('X-A')} {self.headers.get('Content-Type')}"
+        self.wfile.write(b"\xff" if self.path == "/bad" else text.encode())
+    do_GET = do_POST
+    def log_message(self, *a): pass
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+s.daemon_threads = True
+print(s.server_port, flush=True)
+s.serve_forever()
+EOF
+    python3 -I server.py > port 2> /dev/null &
+    server=$!
+    trap 'kill $server 2> /dev/null; rm -rf "$T"' EXIT
+    for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s port ] || sleep 0.2; done
+    at=127.0.0.1:$(cat port)
+    run 0 net-post "$F" run net.fact --allow-net=$at --record net.jsonl -- POST "http://$at/a/../b?q=1" X-A
+    has net-post '200 POST /a/../b?q=1 ping v1 None'
+    has net-post 'one, two'
+    run 0 net-redirect "$F" run net.fact --allow-net=$at -- POST "http://$at/move" X-A
+    has net-redirect '302 POST'
+    run 0 net-timeout "$F" run net.fact --allow-net=$at -- POST "http://$at/slow" X-A
+    has net-timeout 'failed: '
+    run 0 net-not-text "$F" run net.fact --allow-net=$at -- POST "http://$at/bad" X-A
+    has net-not-text 'not valid UTF-8'
+    kill $server
+    run 0 net-replay "$F" replay net.fact net.jsonl
+    has net-replay '200 POST /a/../b?q=1 ping v1 None'
+fi
 
 # --- recording and replay
 cat > rec.fact <<'EOF'
@@ -231,6 +415,31 @@ if command -v python3 > /dev/null; then
     for c in "ast e.fact" "hash e.fact" "query e.fact symbols" "check --json worst.fact" "test --json worst.fact"; do
         "$F" $c | python3 -I -c 'import json,sys; json.load(sys.stdin)' && good || bad "$c is not JSON"
     done
+fi
+
+# --- the MCP server
+mkdir -p served; cp worst.fact served/w.fact; ln -s ../secret.txt served/out.fact
+mcp() { (cd served && printf '%s\n' "$@" | "$F" mcp); }
+out=$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+    '{"jsonrpc":"2.0","id":"two","method":"tools/list"}' \
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"test","arguments":{"file":"w.fact"}}}' \
+    '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"check","arguments":{"file":"out.fact"}}}' \
+    '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"check","arguments":{"file":"../secret.txt"}}}' \
+    '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"edit","arguments":{"file":"w.fact","node":"biggest.body.0.value","action":"with","text":"list.at(xs, 0)"}}}' \
+    '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"test","arguments":{"file":"w.fact"}}}' \
+    '{"jsonrpc":"2.0","id":8,"method":"nope"}' 'garbage')
+[ "$(printf '%s\n' "$out" | wc -l)" = 9 ] && good || bad "mcp: wrong number of replies" "$out"
+has mcp-init '"protocolVersion":"2025-06-18"'
+has mcp-list '"name":"prove"'
+has mcp-test 'ensures_failed'
+[ "$(printf '%s\n' "$out" | grep -c 'inside the served folder')" = 2 ] && good || bad "mcp: a file outside was served"
+has mcp-edit '\"written\":true'
+has mcp-fixed '\"failed\":0'
+has mcp-method '"code":-32601'
+has mcp-parse '"code":-32700'
+if command -v python3 > /dev/null; then
+    printf '%s\n' "$out" | python3 -I -c 'import json,sys; [json.loads(l) for l in sys.stdin]' && good || bad "mcp output is not JSON"
 fi
 
 # --- hostile input

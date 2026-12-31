@@ -1,6 +1,7 @@
 /* Factory: module loading, name resolution and type, effect and flow checking.
  * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,9 +13,12 @@
 /* ---- types ---- */
 
 const char *const cap_names[CAP_COUNT] = {"Console", "FileRead", "FileWrite", "Env",
-                                          "Clock", "Random", "Process"};
+                                          "Clock", "Random", "Process", "Net"};
 
 static Type *all_types[1024];
+
+/* Tasks may make types at run time, when replaying. */
+static pthread_mutex_t type_lock = PTHREAD_MUTEX_INITIALIZER;
 
 Type *type_make(TypeKind k, Type *a, Type *b, Decl *d, int cap, const char *name) {
     uintptr_t h = (uintptr_t)k * 31 + (uintptr_t)cap;
@@ -22,12 +26,17 @@ Type *type_make(TypeKind k, Type *a, Type *b, Decl *d, int cap, const char *name
     h = h * 1000003u + ((uintptr_t)b >> 4);
     h = h * 1000003u + ((uintptr_t)d >> 4) + ((uintptr_t)name >> 4);
     Type **slot = &all_types[h % 1024];
-    for (Type *t = *slot; t; t = t->next)
-        if (t->kind == k && t->a == a && t->b == b && t->decl == d && t->cap == cap && t->name == name)
-            return t;
-    Type *t = arena(sizeof *t);
-    *t = (Type){.kind = k, .a = a, .b = b, .decl = d, .cap = cap, .name = name, .next = *slot};
-    return *slot = t;
+    pthread_mutex_lock(&type_lock);
+    Type *t = *slot;
+    while (t && !(t->kind == k && t->a == a && t->b == b && t->decl == d && t->cap == cap && t->name == name))
+        t = t->next;
+    if (!t) {
+        t = arena(sizeof *t);
+        *t = (Type){.kind = k, .a = a, .b = b, .decl = d, .cap = cap, .name = name, .next = *slot};
+        *slot = t;
+    }
+    pthread_mutex_unlock(&type_lock);
+    return t;
 }
 
 static Type *simple(TypeKind k) { return type_make(k, NULL, NULL, NULL, 0, NULL); }
@@ -52,7 +61,13 @@ const char *type_name(Type *t) {
     case TY_OPTION: return arena_printf("Option<%s>", type_name(t->a));
     case TY_RESULT: return arena_printf("Result<%s, %s>", type_name(t->a), type_name(t->b));
     case TY_MAP: return arena_printf("Map<%s, %s>", type_name(t->a), type_name(t->b));
-    case TY_NAMED: return t->decl->name;
+    case TY_NAMED: {
+        Decl *d = t->decl;
+        if (!d->tparams.n) return d->name;
+        const char *s = arena_printf("%s<%s", d->name, type_name(d->targs[0]));
+        for (int i = 1; i < d->tparams.n; i++) s = arena_printf("%s, %s", s, type_name(d->targs[i]));
+        return arena_printf("%s>", s);
+    }
     case TY_CAP: return cap_names[t->cap];
     case TY_VAR: return t->name;
     }
@@ -109,22 +124,23 @@ static const char *sig_word(const char **s) {
     return intern(p, (size_t)(q - p));
 }
 
-static Type *sig_type(Decl *process_output, const char **s) {
+static Type *sig_type(Module *prelude, const char **s) {
     const char *name = sig_word(s);
     TypeKind k;
     int nargs, cap;
-    if (strcmp(name, "ProcessOutput") == 0) return process_output->type;
+    for (int i = 0; i < prelude->decls.n; i++)
+        if (prelude->decls.v[i]->name == name) return prelude->decls.v[i]->type;
     if (!builtin_type(name, &k, &nargs, &cap)) return type_make(TY_VAR, NULL, NULL, NULL, 0, name);
     Type *args[2] = {0};
     for (int i = 0; i < nargs; i++) {
         (*s)++; /* `<` or `,` */
-        args[i] = sig_type(process_output, s);
+        args[i] = sig_type(prelude, s);
     }
     if (nargs) (*s)++; /* `>` */
     return type_make(k, args[0], args[1], NULL, cap, NULL);
 }
 
-static void init_builtins(Decl *process_output) {
+static void init_builtins(Module *prelude) {
     for (int i = 0; i < B_COUNT; i++) {
         Builtin *b = &builtins[i];
         const char *s = b->sig;
@@ -137,10 +153,10 @@ static void init_builtins(Decl *process_output) {
             if (*s == ',') s++;
             b->param_names[b->nparams] = sig_word(&s);
             s++; /* `:` */
-            b->params[b->nparams++] = sig_type(process_output, &s);
+            b->params[b->nparams++] = sig_type(prelude, &s);
         }
         s += 4; /* `) ->` */
-        b->result = sig_type(process_output, &s);
+        b->result = sig_type(prelude, &s);
     }
 }
 
@@ -255,9 +271,11 @@ Program *load_program(const char *path, const char *override) {
     vec_push(p->mods, p->prelude);
     vec_push(p->order, p->prelude);
     parse_module(p->prelude);
-    Decl *po = p->prelude->decls.v[0];
-    po->type = type_make(TY_NAMED, NULL, NULL, po, 0, NULL);
-    init_builtins(po);
+    for (int i = 0; i < p->prelude->decls.n; i++) {
+        Decl *d = p->prelude->decls.v[i];
+        d->type = type_make(TY_NAMED, NULL, NULL, d, 0, NULL);
+    }
+    init_builtins(p->prelude);
     while (strncmp(path, "./", 2) == 0) path += 2;
     p->root = new_module(p, arena_strn(path, strlen(path)), buf_str(&src), src.len);
     p->root_dir = dir_of(p->root->path);
@@ -287,6 +305,7 @@ typedef struct {
     int loops;
     bool saw_break;
     const char *pure; /* set inside contracts, constants and refinements */
+    Decl *env;        /* the declaration whose type parameters are in scope */
     bool in_const;
     Type *ret;
 } Checker;
@@ -295,7 +314,33 @@ static Diag *err(Checker *c, const char *code, int start, int end, const char *m
     return diag(c->m, SEV_ERROR, code, start, end, "%s", msg);
 }
 
+Decl *decl_origin(Decl *d) { return d->generic ? d->generic : d; }
+
+/* 0 = value, 1 = type, 2 = test: separate name spaces. */
+static int decl_space(Decl *d) { return d->kind == D_TEST ? 2 : d->kind <= D_REFINE; }
+
+static Decl **index_slot(Module *m, const char *name, int space) {
+    size_t i = ((uintptr_t)name >> 4) * 31 + (size_t)space;
+    for (;; i++) {
+        Decl **s = &m->index[i % (size_t)m->index_size];
+        if (!*s || ((*s)->name == name && decl_space(*s) == space)) return s;
+    }
+}
+
+static void build_index(Module *m) {
+    m->index_size = m->decls.n * 2 + 1;
+    m->index = arena((size_t)m->index_size * sizeof *m->index);
+    for (int i = 0; i < m->decls.n; i++) {
+        Decl *d = m->decls.v[i], **s = index_slot(m, d->name, decl_space(d));
+        if (*s)
+            diag(m, SEV_ERROR, "DUPLICATE_NAME", d->name_start, d->name_end, "`%s` is already declared", d->name);
+        else
+            *s = d;
+    }
+}
+
 static Decl *find_decl(Module *m, const char *name, bool types) {
+    if (m->index) return *index_slot(m, name, types);
     for (int i = 0; i < m->decls.n; i++) {
         Decl *d = m->decls.v[i];
         if (d->name != name || d->kind == D_TEST) continue;
@@ -372,15 +417,83 @@ static Decl *resolve_type_decl(Checker *c, const char *mod, const char *name, in
     return NULL;
 }
 
+/* ---- generics ---- */
+
+#define MAX_INSTANCES 2000
+
+static void check_signature(Checker *c, Decl *d);
+
+static bool type_open(Type *t) {
+    if (!t) return false;
+    if (t->kind == TY_VAR) return true;
+    if (t->kind == TY_NAMED) {
+        for (int i = 0; i < t->decl->tparams.n; i++)
+            if (type_open(t->decl->targs[i])) return true;
+        return false;
+    }
+    return type_open(t->a) || type_open(t->b);
+}
+
+/* The copy of a generic declaration for these type arguments; NULL if there
+ * are too many. Its signature is resolved here, its body is checked later. */
+static Decl *instantiate(Checker *c, Decl *g, Type **targs, int start, int end) {
+    Program *p = c->p;
+    int n = g->tparams.n;
+    for (int i = 0; i < p->instances.n; i++) {
+        Decl *d = p->instances.v[i];
+        if (d->generic == g && memcmp(d->targs, targs, (size_t)n * sizeof *targs) == 0) return d;
+    }
+    if (p->instances.n >= MAX_INSTANCES) {
+        diag(c->m, SEV_ERROR, "BAD_INSTANCE", start, end, "using `%s` here needs more than %d instances of generics",
+             g->name, MAX_INSTANCES);
+        return NULL;
+    }
+    Decl *d = clone_decl(g->pristine);
+    d->generic = g;
+    d->targs = arena((size_t)n * sizeof *targs);
+    memcpy(d->targs, targs, (size_t)n * sizeof *targs);
+    for (int i = 0; i < n; i++) d->opaque |= type_open(targs[i]);
+    if (d->kind <= D_REFINE) d->type = type_make(TY_NAMED, NULL, NULL, d, 0, NULL);
+    vec_push(p->instances, d);
+    Checker inner = {.p = p, .m = g->mod, .env = d};
+    /* Problems in the generic itself are reported where it is declared. */
+    p->mute++;
+    check_signature(&inner, d);
+    p->mute--;
+    return d;
+}
+
+static Type *instance_type(Checker *c, Decl *g, Type **targs, int start, int end) {
+    if (!g->tparams.n) return g->type;
+    Decl *d = instantiate(c, g, targs, start, end);
+    return d ? d->type : T_ERR_;
+}
+
 static Type *resolve_type(Checker *c, TypeExpr *t, bool allow_cap) {
     TypeKind k;
     int nargs, cap;
     if (t->type) return t->type;
+    if (!t->mod && c->env)
+        for (int i = 0; i < c->env->tparams.n; i++)
+            if (c->env->tparams.v[i] == t->name) {
+                if (t->nargs)
+                    diag(c->m, SEV_ERROR, "BAD_TYPE", t->start, t->end, "`%s` takes no type arguments", t->name);
+                return t->type = c->env->targs[i];
+            }
     if (t->mod || !builtin_type(t->name, &k, &nargs, &cap)) {
         Decl *d = resolve_type_decl(c, t->mod, t->name, t->start, t->name_start, t->name_end);
-        if (d && t->nargs)
-            diag(c->m, SEV_ERROR, "BAD_TYPE", t->start, t->end, "`%s` takes no type arguments", t->name);
-        return t->type = d ? type_make(TY_NAMED, NULL, NULL, d, 0, NULL) : T_ERR_;
+        if (!d) return t->type = T_ERR_;
+        if (t->nargs != d->tparams.n) {
+            diag(c->m, SEV_ERROR, "BAD_TYPE", t->start, t->end, "`%s` takes %d type argument%s, found %d", t->name,
+                 d->tparams.n, d->tparams.n == 1 ? "" : "s", t->nargs);
+            return t->type = T_ERR_;
+        }
+        Type *targs[4];
+        for (int i = 0; i < t->nargs; i++) {
+            targs[i] = resolve_type(c, t->args[i], false);
+            if (targs[i]->kind == TY_ERROR) return t->type = T_ERR_;
+        }
+        return t->type = instance_type(c, d, targs, t->start, t->end);
     }
     if (t->nargs != nargs) {
         diag(c->m, SEV_ERROR, "BAD_TYPE", t->start, t->end, "`%s` takes %d type argument%s, found %d",
@@ -483,18 +596,59 @@ static Type *mismatch(Checker *c, Expr *e, Type *want, Type *got) {
     return T_ERR_;
 }
 
+/* The type a construction names, without reporting anything. */
+static Decl *peek_type_decl(Checker *c, Expr *e) {
+    Module *m = c->m;
+    if (e->mod) {
+        m = NULL;
+        for (int i = 0; i < c->m->imports.n; i++)
+            if (c->m->imports.v[i].alias == e->mod) m = c->m->imports.v[i].mod;
+        if (!m) return NULL;
+    }
+    return find_decl(m, e->name, true);
+}
+
+static bool mentions(Type *t, Type *var) {
+    if (!t) return false;
+    if (t == var) return true;
+    if (t->kind == TY_NAMED) {
+        for (int i = 0; i < t->decl->tparams.n; i++)
+            if (mentions(t->decl->targs[i], var)) return true;
+        return false;
+    }
+    return mentions(t->a, var) || mentions(t->b, var);
+}
+
 /* Expressions whose type depends on where they appear. */
-static bool needs_context(Expr *e) {
+static bool needs_context(Checker *c, Expr *e) {
+    if (e->type) return false;
     switch (e->kind) {
     case E_HOLE: return true;
     case E_LIST:
         for (int i = 0; i < e->nargs; i++)
-            if (!needs_context(e->args[i])) return false;
+            if (!needs_context(c, e->args[i])) return false;
         return true;
-    case E_CONSTRUCT:
-        if (e->mod || e->variant) return false;
-        if (strcmp(e->name, "Some") == 0) return e->nargs == 1 && needs_context(e->args[0]);
-        return strcmp(e->name, "None") == 0 || strcmp(e->name, "Ok") == 0 || strcmp(e->name, "Err") == 0;
+    case E_CONSTRUCT: {
+        if (!e->mod && !e->variant) {
+            if (strcmp(e->name, "Some") == 0) return e->nargs == 1 && needs_context(c, e->args[0]);
+            if (strcmp(e->name, "None") == 0 || strcmp(e->name, "Ok") == 0 || strcmp(e->name, "Err") == 0) return true;
+        }
+        Decl *d = peek_type_decl(c, e);
+        if (!d || !d->tparams.n) return false;
+        /* A generic value states its own type if its fields fix every parameter. */
+        Params *ps = &d->params;
+        for (int i = 0; e->variant && i < d->variants.n; i++)
+            if (d->variants.v[i].name == e->variant) ps = &d->variants.v[i].fields;
+        for (int i = 0; i < d->tparams.n; i++) {
+            bool fixed = d->kind == D_REFINE && e->nargs == 1 && !needs_context(c, e->args[0]);
+            for (int j = 0; !fixed && j < e->nargs; j++) {
+                int f = e->labels[j] ? decl_find_field(ps, e->labels[j]) : -1;
+                fixed = f >= 0 && mentions(ps->v[f].te->type, d->targs[i]) && !needs_context(c, e->args[j]);
+            }
+            if (!fixed) return true;
+        }
+        return false;
+    }
     case E_CALL:
         return e->mod && ((strcmp(e->mod, "map") == 0 && strcmp(e->name, "empty") == 0) ||
                           (strcmp(e->mod, "json") == 0 && strcmp(e->name, "decode") == 0));
@@ -510,7 +664,7 @@ static Type *unknown_type(Checker *c, Expr *e) {
 
 static void check_all(Checker *c, Expr *e) {
     for (int i = 0; i < e->nargs; i++)
-        if (!needs_context(e->args[i])) check_expr(c, e->args[i], NULL);
+        if (!needs_context(c, e->args[i])) check_expr(c, e->args[i], NULL);
 }
 
 static bool bad_count(Checker *c, Expr *e, const char *what, int want) {
@@ -540,6 +694,7 @@ static bool is_literal(Expr *e) {
 }
 
 static void note_static(Checker *c, Expr *e) {
+    if (e->decl->opaque || c->p->mute) return;
     for (int i = 0; i < e->nargs; i++)
         if (!is_literal(e->args[i])) return;
     vec_push(c->p->static_calls, e);
@@ -548,97 +703,135 @@ static void note_static(Checker *c, Expr *e) {
 
 /* ---- generic builtins ---- */
 
+/* Type variables of the callee, and what they stand for in this call. */
 typedef struct {
-    const char *name;
-    Type *type;
+    Type *var, *type;
 } Bind;
 typedef struct {
-    Bind v[2];
+    Bind v[4];
     int n;
+    Decl *owner; /* whose variables are being solved; NULL for a builtin */
 } Binds;
 
-static Type *subst(Type *t, Binds *b, bool *complete) {
+static bool solvable(Type *t, Binds *b) { return t->kind == TY_VAR && t->decl == b->owner; }
+
+static Type *subst(Checker *c, Type *t, Binds *b, bool *complete) {
     if (!t) return NULL;
-    if (t->kind == TY_VAR) {
+    if (solvable(t, b)) {
         for (int i = 0; i < b->n; i++)
-            if (b->v[i].name == t->name) return b->v[i].type;
+            if (b->v[i].var == t) return b->v[i].type;
         *complete = false;
         return t;
     }
+    if (t->kind == TY_NAMED && t->decl->tparams.n) {
+        Type *targs[4];
+        bool changed = false;
+        for (int i = 0; i < t->decl->tparams.n; i++) {
+            targs[i] = subst(c, t->decl->targs[i], b, complete);
+            changed |= targs[i] != t->decl->targs[i];
+        }
+        return changed ? instance_type(c, decl_origin(t->decl), targs, 0, 0) : t;
+    }
     if (!t->a) return t;
-    Type *a = subst(t->a, b, complete), *d = subst(t->b, b, complete);
-    return wrap(t->kind, a, d);
+    Type *x = subst(c, t->a, b, complete), *y = subst(c, t->b, b, complete);
+    return wrap(t->kind, x, y);
 }
 
 static bool unify(Type *pattern, Type *t, Binds *b) {
     if (t->kind == TY_ERROR) return true;
-    if (pattern->kind == TY_VAR) {
+    if (solvable(pattern, b)) {
         for (int i = 0; i < b->n; i++)
-            if (b->v[i].name == pattern->name) return b->v[i].type == t;
-        b->v[b->n++] = (Bind){pattern->name, t};
+            if (b->v[i].var == pattern) return b->v[i].type == t;
+        b->v[b->n++] = (Bind){pattern, t};
         return true;
     }
-    if (pattern == t) return true;
-    if (pattern->kind != t->kind || !pattern->a) return false;
+    if (pattern->kind != t->kind) return false;
+    if (t->kind == TY_NAMED && pattern != t) {
+        if (!pattern->decl->tparams.n || decl_origin(pattern->decl) != decl_origin(t->decl)) return false;
+        for (int i = 0; i < t->decl->tparams.n; i++)
+            if (!unify(pattern->decl->targs[i], t->decl->targs[i], b)) return false;
+        return true;
+    }
+    if (t->kind == TY_NAMED) {
+        for (int i = 0; i < t->decl->tparams.n; i++)
+            if (!unify(pattern->decl->targs[i], t->decl->targs[i], b)) return false;
+        return true;
+    }
+    if (!pattern->a) return pattern == t;
     return unify(pattern->a, t->a, b) && (!pattern->b || unify(pattern->b, t->b, b));
 }
 
-static Type *check_builtin(Checker *c, Expr *e, Builtin *b, Type *want) {
-    e->builtin = b;
-    const char *full = arena_printf("%s.%s", b->ns, b->name);
-    if (bad_count(c, e, full, b->nparams)) {
-        bool complete = true;
-        Binds none = {0};
-        Type *r = subst(b->result, &none, &complete);
-        return complete ? r : T_ERR_;
-    }
-    Binds binds = {0};
+static bool holds_cap(Checker *c, Expr *e, Binds *b, const char *what) {
+    for (int i = 0; i < b->n; i++)
+        if (b->v[i].type->kind == TY_CAP) {
+            diag(c->m, SEV_ERROR, "CAPABILITY_ESCAPE", e->start, e->end, "%s cannot hold a capability", what);
+            return true;
+        }
+    return false;
+}
+
+/* Check the arguments of a generic call and solve for its type variables.
+ * Returns the result type, or the error type. */
+static Type *infer_call(Checker *c, Expr *e, const char *full, const char *const *names, Type *const *params,
+                        Type *result, Type *want, Binds *binds) {
     if (want && want->kind != TY_ERROR) {
-        Binds trial = {0};
-        if (unify(b->result, want, &trial)) binds = trial;
+        Binds trial = {.owner = binds->owner};
+        if (unify(result, want, &trial)) *binds = trial;
     }
     bool failed = false;
     /* Arguments that state their own type go first and fix the type variables. */
+    bool late[16] = {0};
+    for (int i = 0; i < e->nargs && i < 16; i++) late[i] = needs_context(c, e->args[i]);
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 0; i < e->nargs; i++) {
-            if (needs_context(e->args[i]) != (pass == 1)) continue;
+            if ((i < 16 && late[i]) != (pass == 1)) continue;
             bool complete = true;
-            Type *p = subst(b->params[i], &binds, &complete);
+            Type *p = subst(c, params[i], binds, &complete);
             if (complete) {
                 failed |= check_expr(c, e->args[i], p)->kind == TY_ERROR;
                 continue;
             }
             Type *got = check_expr(c, e->args[i], NULL);
             failed |= got->kind == TY_ERROR;
-            if (!unify(p, got, &binds)) {
-                Type *shape = p;
+            if (!unify(params[i], got, binds)) {
                 diag(c->m, SEV_ERROR, "TYPE_MISMATCH", e->args[i]->start, e->args[i]->end,
-                     "argument `%s` of %s must be %s, found %s", b->param_names[i], full, type_name(shape),
-                     type_name(got))
-                    ->expected = type_name(shape);
+                     "argument `%s` of %s must be %s, found %s", names[i], full, type_name(p), type_name(got))
+                    ->expected = type_name(p);
                 failed = true;
             }
         }
     }
+    if (holds_cap(c, e, binds, full)) return T_ERR_;
     bool complete = true;
-    Type *r = subst(b->result, &binds, &complete);
+    Type *r = subst(c, result, binds, &complete);
     if (failed) return complete ? r : T_ERR_;
-    for (int i = 0; i < binds.n; i++)
-        if (binds.v[i].type->kind == TY_CAP) {
-            diag(c->m, SEV_ERROR, "CAPABILITY_ESCAPE", e->start, e->end, "%s cannot hold a capability", full);
-            return T_ERR_;
-        }
-    if (!complete) return unknown_type(c, e);
-    if (b->id == B_JSON_ENCODE || b->id == B_JSON_DECODE) {
+    return complete ? r : unknown_type(c, e);
+}
+
+static Type *check_builtin(Checker *c, Expr *e, Builtin *b, Type *want) {
+    e->builtin = b;
+    const char *full = arena_printf("%s.%s", b->ns, b->name);
+    Binds binds = {0};
+    if (bad_count(c, e, full, b->nparams)) return type_open(b->result) ? T_ERR_ : b->result;
+    Type *r = infer_call(c, e, full, b->param_names, b->params, b->result, want, &binds);
+    if (r->kind != TY_ERROR && (b->id == B_JSON_ENCODE || b->id == B_JSON_DECODE)) {
         Type *t = b->id == B_JSON_ENCODE ? e->args[0]->type : r->a;
-        const char *why = json_unsupported(t);
-        if (why) {
-            diag(c->m, SEV_ERROR, "NOT_SERIALIZABLE", e->start, e->end, "%s has no JSON form: %s",
-                 type_name(t), why);
-            return r;
-        }
+        const char *why = t->kind == TY_ERROR ? NULL : json_unsupported(t);
+        if (why)
+            diag(c->m, SEV_ERROR, "NOT_SERIALIZABLE", e->start, e->end, "%s has no JSON form: %s", type_name(t), why);
     }
     return r;
+}
+
+/* The solved type arguments, in declaration order; false if one is missing. */
+static bool solved(Decl *g, Binds *b, Type **targs) {
+    for (int i = 0; i < g->tparams.n; i++) {
+        targs[i] = NULL;
+        for (int j = 0; j < b->n; j++)
+            if (b->v[j].var == g->targs[i]) targs[i] = b->v[j].type;
+        if (!targs[i]) return false;
+    }
+    return true;
 }
 
 /* ---- calls and constructions ---- */
@@ -715,6 +908,24 @@ static Type *check_call(Checker *c, Expr *e, Type *want) {
         diag(c->m, SEV_ERROR, "BAD_CONST", e->start, e->end, "constants cannot call `%s`", e->name);
     if (bad_count(c, e, arena_printf("`%s`", e->name), d->params.n)) return d->te->type;
     bool ok = true, has_requires = false;
+    if (d->tparams.n) {
+        const char **names = arena(((size_t)d->params.n + 1) * sizeof *names);
+        Type **types = arena(((size_t)d->params.n + 1) * sizeof *types), *targs[4];
+        for (int i = 0; i < d->params.n; i++) names[i] = d->params.v[i].name, types[i] = d->params.v[i].te->type;
+        Binds binds = {.owner = d};
+        Type *t = infer_call(c, e, arena_printf("`%s`", d->name), names, types, d->te->type, want, &binds);
+        if (t->kind == TY_ERROR) return t;
+        if (!solved(d, &binds, targs)) {
+            diag(c->m, SEV_ERROR, "TYPE_UNKNOWN", e->start, e->end,
+                 "the arguments and the expected type do not fix every type parameter of `%s`", d->name);
+            return t;
+        }
+        Decl *inst = instantiate(c, d, targs, e->start, e->end);
+        if (!inst) return T_ERR_;
+        e->decl = inst;
+        if (d->contracts.n) note_static(c, e);
+        return t;
+    }
     for (int i = 0; i < e->nargs; i++)
         ok &= check_expr(c, e->args[i], d->params.v[i].te->type)->kind != TY_ERROR;
     for (int i = 0; i < d->contracts.n; i++) has_requires |= !d->contracts.v[i].ensures;
@@ -750,7 +961,7 @@ static void check_fields(Checker *c, Expr *e, Params *fields, const char *what) 
                 diag_fix(d, FIX_SUGGESTION, a->start, a->start, arena_printf("%s: ", fields->v[i].name),
                          arena_printf("label it `%s`", fields->v[i].name));
         }
-        if (!needs_context(a)) check_expr(c, a, NULL);
+        if (!needs_context(c, a)) check_expr(c, a, NULL);
     }
     if (bad_label) return;
     Buf missing = {0}, text = {0};
@@ -769,6 +980,39 @@ static void check_fields(Checker *c, Expr *e, Params *fields, const char *what) 
     }
     buf_free(&missing);
     buf_free(&text);
+}
+
+/* Find the instance of a generic type that a construction builds. */
+static Decl *solve_construct(Checker *c, Expr *e, Decl *g, Type *want) {
+    Binds binds = {.owner = g};
+    if (want && want->kind == TY_NAMED && decl_origin(want->decl) == g) return want->decl;
+    Params *ps = &g->params;
+    for (int i = 0; e->variant && i < g->variants.n; i++)
+        if (g->variants.v[i].name == e->variant) ps = &g->variants.v[i].fields;
+    for (int i = 0; i < e->nargs; i++) {
+        Type *pattern = NULL;
+        if (g->kind == D_REFINE) {
+            pattern = g->te->type;
+        } else {
+            int f = e->labels[i] ? decl_find_field(ps, e->labels[i]) : -1;
+            if (f >= 0) pattern = ps->v[f].te->type;
+        }
+        if (!pattern || !type_open(pattern) || needs_context(c, e->args[i])) continue;
+        bool complete = true;
+        Type *p = subst(c, pattern, &binds, &complete), *got = check_expr(c, e->args[i], complete ? p : NULL);
+        if (got->kind == TY_ERROR) return NULL;
+        if (!unify(pattern, got, &binds)) {
+            mismatch(c, e->args[i], p, got);
+            return NULL;
+        }
+    }
+    if (holds_cap(c, e, &binds, arena_printf("`%s`", g->name))) return NULL;
+    Type *targs[4];
+    if (!solved(g, &binds, targs)) {
+        unknown_type(c, e);
+        return NULL;
+    }
+    return instantiate(c, g, targs, e->start, e->end);
 }
 
 static Type *check_construct(Checker *c, Expr *e, Type *want) {
@@ -811,6 +1055,11 @@ static Type *check_construct(Checker *c, Expr *e, Type *want) {
         return T_ERR_;
     }
     e->decl = d;
+    if (d->tparams.n) {
+        d = solve_construct(c, e, d, want);
+        if (!d) return T_ERR_;
+        e->decl = d;
+    }
     if (e->variant) {
         e->kind = E_VARIANT;
         for (int i = 0; d->kind == D_ENUM && i < d->variants.n; i++)
@@ -933,7 +1182,7 @@ static Type *check_binary(Checker *c, Expr *e) {
         return T_TEXT_;
     }
     if (e->op == OP_EQ || e->op == OP_NE) {
-        if (needs_context(a)) {
+        if (needs_context(c, a)) {
             Type *t = check_expr(c, b, NULL);
             check_expr(c, a, t);
         } else {
@@ -946,10 +1195,10 @@ static Type *check_binary(Checker *c, Expr *e) {
     }
     bool compare = e->op >= OP_LT && e->op <= OP_GE;
     Type *result = compare ? T_BOOL_ : T_INT_;
-    if (!needs_context(a)) {
+    if (!needs_context(c, a)) {
         Type *t = check_expr(c, a, NULL);
         if (t->kind == TY_TEXT || t->kind == TY_FLOAT) {
-            Type *u = check_expr(c, b, needs_context(b) ? t : NULL);
+            Type *u = check_expr(c, b, needs_context(c, b) ? t : NULL);
             const char *use = t->kind == TY_TEXT
                                   ? (compare ? "text.compare(a, b)" : e->op == OP_ADD ? "`++`" : "a text function")
                                   : (compare ? "float.less(a, b)" : "float.add, float.sub, float.mul or float.div");
@@ -969,6 +1218,15 @@ static Type *check_binary(Checker *c, Expr *e) {
     return result;
 }
 
+/* The call that a task runs. Its arguments are evaluated before it starts. */
+static Type *check_task(Checker *c, Expr *e, Type *want) {
+    if (e->kind != E_CALL) {
+        err(c, "BAD_PARALLEL", e->start, e->end, "a task must be a single function call");
+        return T_ERR_;
+    }
+    return check_expr(c, e, want);
+}
+
 static Type *infer(Checker *c, Expr *e, Type *want) {
     switch (e->kind) {
     case E_INT: return T_INT_;
@@ -982,7 +1240,7 @@ static Type *infer(Checker *c, Expr *e, Type *want) {
             return want;
         }
         int first = 0;
-        while (first < e->nargs && needs_context(e->args[first])) first++;
+        while (first < e->nargs && needs_context(c, e->args[first])) first++;
         if (first == e->nargs) return want ? (check_all(c, e), T_ERR_) : unknown_type(c, e);
         Type *t = check_expr(c, e->args[first], NULL);
         for (int i = 0; i < e->nargs; i++)
@@ -1005,6 +1263,10 @@ static Type *infer(Checker *c, Expr *e, Type *want) {
                 diag(c->m, SEV_ERROR, "BAD_TYPE", e->start, e->end,
                      "`from` is only for types declared with `where`");
             return T_ERR_;
+        }
+        if (d->tparams.n) {
+            d = solve_construct(c, e, d, want && want->kind == TY_OPTION ? want->a : NULL);
+            if (!d) return T_ERR_;
         }
         e->decl = d;
         if (!bad_count(c, e, arena_printf("`%s.from`", d->name), 1)) check_expr(c, e->args[0], d->te->type);
@@ -1034,6 +1296,18 @@ static Type *infer(Checker *c, Expr *e, Type *want) {
         }
         return t->a;
     }
+    case E_PARALLEL: {
+        Expr *call = e->args[0], *list = e->args[1];
+        Type *xs = check_expr(c, list, NULL);
+        if (xs->kind != TY_LIST && xs->kind != TY_ERROR)
+            diag(c->m, SEV_ERROR, "BAD_TYPE", list->start, list->end, "`parallel` needs a List, not %s", type_name(xs));
+        int mark = c->locals.n;
+        e->index = add_local(c, e->name, xs->kind == TY_LIST ? xs->a : T_ERR_, e->name_start, e->name_end);
+        Type *t = check_task(c, call, want && want->kind == TY_LIST ? want->a : NULL);
+        pop_locals(c, mark);
+        if (t->kind == TY_ERROR || xs->kind == TY_ERROR) return T_ERR_;
+        return wrap(TY_LIST, t, NULL);
+    }
     case E_HOLE: {
         if (!want) return unknown_type(c, e);
         if (want->kind == TY_ERROR) return want;
@@ -1052,7 +1326,8 @@ static Type *infer(Checker *c, Expr *e, Type *want) {
 }
 
 static Type *check_expr(Checker *c, Expr *e, Type *want) {
-    Type *t = infer(c, e, want);
+    /* An argument may be checked once to learn its type, and again against it. */
+    Type *t = e->type ? e->type : infer(c, e, want);
     if (want && t != want) t = mismatch(c, e, want, t);
     return e->type = t;
 }
@@ -1065,7 +1340,8 @@ static int count_uses(Expr *e, int slot, Expr **last) {
     if (e->kind == E_LOCAL && e->index == slot) return *last = e, 1;
     int n = 0;
     for (int i = 0; i < e->nargs; i++) n += count_uses(e->args[i], slot, last);
-    return n;
+    /* The call of a parallel expression is evaluated many times. */
+    return e->kind == E_PARALLEL && n ? 2 : n;
 }
 
 static const char *arm_text(Type *t, int tag) {
@@ -1090,7 +1366,7 @@ static bool check_arm(Checker *c, Arm *a, Type *t) {
             if (d->variants.v[i].name == a->variant) a->tag = i;
         bool named = a->type_name != NULL;
         Decl *q = named ? resolve_type_decl(c, a->mod, a->type_name, a->start, a->name_start, a->name_end) : NULL;
-        if (a->tag < 0 || (named && q && q != d)) {
+        if (a->tag < 0 || (named && q && q != decl_origin(d))) {
             diag(c->m, SEV_ERROR, "UNKNOWN_NAME", a->start, a->end, "this is not a variant of `%s`", d->name);
             a->tag = -1;
         } else if (!named) {
@@ -1098,7 +1374,7 @@ static bool check_arm(Checker *c, Arm *a, Type *t) {
                            d->name, a->variant);
             const char *mod = "";
             for (int i = 0; i < c->m->imports.n; i++)
-                if (c->m->imports.v[i].mod == d->mod) mod = arena_printf("%s.", c->m->imports.v[i].alias);
+                if (c->m->imports.v[i].mod == d->mod && d->mod != c->m) mod = arena_printf("%s.", c->m->imports.v[i].alias);
             diag_fix(x, FIX_MACHINE, a->start, a->start, arena_printf("%s%s.", mod, d->name), "qualify it");
         } else {
             a->decl = q;
@@ -1173,6 +1449,31 @@ static bool check_match(Checker *c, Stmt *s) {
     return falls;
 }
 
+static void check_invariants(Checker *c, Stmt *s) {
+    const char *outer = c->pure;
+    c->pure = "an invariant";
+    for (int i = 0; i < s->invariants.n; i++) check_expr(c, s->invariants.v[i].e, T_BOOL_);
+    c->pure = outer;
+}
+
+/* Tasks cannot name each other, because their names appear only after the block. */
+static void check_parallel(Checker *c, Stmt *s) {
+    for (int i = 0; i < s->body.n; i++) {
+        Stmt *t = s->body.v[i];
+        if (t->kind != S_LET || !t->te) {
+            err(c, "BAD_PARALLEL", t->start, t->end, "a `parallel` block holds only `let name: Type = function(...);`");
+            continue;
+        }
+        check_task(c, t->e, resolve_type(c, t->te, false));
+    }
+    for (int i = 0; i < s->body.n; i++) {
+        Stmt *t = s->body.v[i];
+        if (t->kind != S_LET || !t->te) continue;
+        t->slot = add_local(c, t->name, t->te->type, t->name_start, t->name_end);
+        if (t->slot >= 0) c->locals.v[c->locals.n - 1].stmt_start = t->start;
+    }
+}
+
 /* Returns whether control can continue after the statement. */
 static bool check_stmt(Checker *c, Stmt *s) {
     switch (s->kind) {
@@ -1183,7 +1484,7 @@ static bool check_stmt(Checker *c, Stmt *s) {
             t = resolve_type(c, s->te, s->kind == S_LET);
             check_expr(c, s->e, t);
         } else {
-            t = needs_context(s->e) ? T_ERR_ : check_expr(c, s->e, NULL);
+            t = needs_context(c, s->e) ? T_ERR_ : check_expr(c, s->e, NULL);
             Diag *d = diag(c->m, SEV_ERROR, "MISSING_TYPE", s->name_start, s->name_end,
                            "`%s` needs a type: `%s %s: %s = ...`", s->name, s->kind == S_LET ? "let" : "var",
                            s->name, t->kind == TY_ERROR ? "Type" : type_name(t));
@@ -1220,7 +1521,7 @@ static bool check_stmt(Checker *c, Stmt *s) {
             want = l->type;
             s->slot = l->slot;
         }
-        if (want || !needs_context(s->e)) check_expr(c, s->e, want);
+        if (want || !needs_context(c, s->e)) check_expr(c, s->e, want);
         Expr *use = NULL;
         if (l && count_uses(s->e, s->slot, &use) == 1) use->move = true;
         return true;
@@ -1234,6 +1535,7 @@ static bool check_stmt(Checker *c, Stmt *s) {
     case S_WHILE: {
         check_expr(c, s->e, T_BOOL_);
         bool outer = c->saw_break;
+        check_invariants(c, s);
         c->saw_break = false;
         c->loops++;
         check_block(c, &s->body);
@@ -1250,6 +1552,7 @@ static bool check_stmt(Checker *c, Stmt *s) {
                  t->kind == TY_MAP ? "; use map.keys(m)" : t->kind == TY_TEXT ? "; use text.chars(t)"
                  : t->kind == TY_INT ? "; use int.range(0, n)" : "");
         int mark = c->locals.n;
+        check_invariants(c, s);
         s->slot = add_local(c, s->name, t->kind == TY_LIST ? t->a : T_ERR_, s->name_start, s->name_end);
         bool outer = c->saw_break;
         c->loops++;
@@ -1259,11 +1562,12 @@ static bool check_stmt(Checker *c, Stmt *s) {
         pop_locals(c, mark);
         return true;
     }
+    case S_PARALLEL: check_parallel(c, s); return true;
     case S_MATCH: return check_match(c, s);
     case S_RETURN:
         if (!c->ret) {
             err(c, "UNREACHABLE", s->start, s->end, "tests do not return a value");
-            if (!needs_context(s->e)) check_expr(c, s->e, NULL);
+            if (!needs_context(c, s->e)) check_expr(c, s->e, NULL);
         } else {
             check_expr(c, s->e, c->ret);
         }
@@ -1273,7 +1577,7 @@ static bool check_stmt(Checker *c, Stmt *s) {
         Expr *x = s->e->kind == E_TRY ? s->e->args[0] : s->e;
         if (x->kind != E_CALL && x->kind != E_HOLE) {
             err(c, "UNUSED_RESULT", s->start, s->end, "only a call or a hole can be a statement");
-            if (!needs_context(s->e)) check_expr(c, s->e, NULL);
+            if (!needs_context(c, s->e)) check_expr(c, s->e, NULL);
             return true;
         }
         Type *t = x->kind == E_HOLE || s->e->kind == E_TRY ? check_expr(c, s->e, T_UNIT_)
@@ -1316,7 +1620,8 @@ static bool check_block(Checker *c, Block *b) {
 /* ---- declarations ---- */
 
 static void check_main(Checker *c, Decl *d) {
-    bool ok = d->te->type->kind == TY_INT || d->te->type->kind == TY_ERROR;
+    bool ok = !d->tparams.n;
+    ok &= d->te->type->kind == TY_INT || d->te->type->kind == TY_ERROR;
     bool seen[CAP_COUNT] = {0};
     for (int i = 0; i < d->params.n; i++) {
         Type *t = d->params.v[i].te->type;
@@ -1330,7 +1635,7 @@ static void check_main(Checker *c, Decl *d) {
 }
 
 static void check_body(Checker *c, Decl *d) {
-    c->d = d;
+    c->d = c->env = d;
     c->locals.n = c->nslots = c->loops = 0;
     c->ret = NULL;
     c->pure = NULL;
@@ -1386,6 +1691,7 @@ static void check_body(Checker *c, Decl *d) {
 }
 
 static void check_signature(Checker *c, Decl *d) {
+    c->env = d;
     TypeKind k;
     int nargs, cap;
     if (d->kind <= D_REFINE) {
@@ -1417,6 +1723,23 @@ static void check_signature(Checker *c, Decl *d) {
     if (d->te) resolve_type(c, d->te, false);
 }
 
+/* Give a generic its opaque parameters, before anything refers to it. */
+static void open_generic(Checker *c, Decl *d) {
+    TypeKind k;
+    int nargs, cap, n = d->tparams.n;
+    d->pristine = clone_decl(d);
+    d->targs = arena((size_t)n * sizeof *d->targs);
+    for (int i = 0; i < n; i++) {
+        const char *name = d->tparams.v[i];
+        d->targs[i] = type_make(TY_VAR, NULL, NULL, d, 0, name);
+        bool taken = builtin_type(name, &k, &nargs, &cap) || find_decl(c->m, name, true);
+        for (int j = 0; j < i; j++) taken |= d->tparams.v[j] == name;
+        if (taken)
+            diag(c->m, SEV_ERROR, "DUPLICATE_NAME", d->name_start, d->name_end,
+                 "the type parameter `%s` has the name of another type", name);
+    }
+}
+
 /* Least nesting depth of any value, or 0 while unknown. */
 static int type_depth(Type *t) {
     if (t->kind == TY_NAMED) return t->decl->min_depth ? t->decl->min_depth + 1 : 0;
@@ -1437,26 +1760,32 @@ int fields_depth(Params *ps) {
     return max;
 }
 
+static bool update_depth(Decl *d) {
+    if (d->kind > D_REFINE || (d->tparams.n && !d->generic)) return false;
+    int best = d->kind == D_RECORD ? fields_depth(&d->params) : 0;
+    if (d->kind == D_REFINE) best = type_depth(d->te->type);
+    for (int k = 0; k < d->variants.n; k++) {
+        int v = fields_depth(&d->variants.v[k].fields);
+        if (v && (!best || v < best)) best = v;
+    }
+    if (!best || (d->min_depth && best >= d->min_depth)) return false;
+    d->min_depth = best;
+    return true;
+}
+
 static void check_constructible(Program *p) {
     for (bool changed = true; changed;) {
         changed = false;
         for (int i = 0; i < p->mods.n; i++)
-            for (int j = 0; j < p->mods.v[i]->decls.n; j++) {
-                Decl *d = p->mods.v[i]->decls.v[j];
-                if (d->kind > D_REFINE) continue;
-                int best = d->kind == D_RECORD ? fields_depth(&d->params) : 0;
-                if (d->kind == D_REFINE) best = type_depth(d->te->type);
-                for (int k = 0; k < d->variants.n; k++) {
-                    int v = fields_depth(&d->variants.v[k].fields);
-                    if (v && (!best || v < best)) best = v;
-                }
-                if (best && (!d->min_depth || best < d->min_depth)) d->min_depth = best, changed = true;
-            }
+            for (int j = 0; j < p->mods.v[i]->decls.n; j++) changed |= update_depth(p->mods.v[i]->decls.v[j]);
+        for (int i = 0; i < p->instances.n; i++) changed |= update_depth(p->instances.v[i]);
     }
     for (int i = 0; i < p->mods.n; i++)
         for (int j = 0; j < p->mods.v[i]->decls.n; j++) {
             Decl *d = p->mods.v[i]->decls.v[j];
-            if (d->kind <= D_REFINE && !d->min_depth)
+            /* A generic type is judged by the instance over its own parameters. */
+            Decl *judge = d->tparams.n && d->kind <= D_REFINE && d->type->kind == TY_NAMED ? d->type->decl : d;
+            if (d->kind <= D_REFINE && !judge->min_depth)
                 diag(p->mods.v[i], SEV_ERROR, "INFINITE_TYPE", d->name_start, d->name_end,
                      "no value of `%s` can ever be built", d->name);
         }
@@ -1471,6 +1800,24 @@ static bool refine_cycle(Decl *d) {
         if (x == d) return true;
     }
     return true;
+}
+
+/* Bodies of instances. They can only repeat what the generic already reported,
+ * so their diagnostics are dropped, but a surprise must not pass silently. */
+static void check_instances(Checker *c) {
+    Program *p = c->p;
+    for (; p->pending < p->instances.n; p->pending++) {
+        Decl *d = p->instances.v[p->pending];
+        if (d->opaque) continue;
+        c->m = d->mod;
+        int errors = p->errors, before = p->muted_errors;
+        p->mute++;
+        check_body(c, d);
+        p->mute--;
+        if (p->muted_errors > before && errors == 0)
+            diag(d->mod, SEV_ERROR, "BAD_INSTANCE", d->name_start, d->name_end, "`%s` cannot be used with <%s>",
+                 d->name, type_name(d->targs[0]));
+    }
 }
 
 static void check_canonical(Module *m) {
@@ -1488,35 +1835,39 @@ void check_program(Program *p) {
     for (int i = 0; i < p->mods.n; i++)
         if (p->mods.v[i]->broken) return;
     Checker c = {.p = p};
+    for (int i = 0; i < p->mods.n; i++) build_index(p->mods.v[i]);
     for (int i = 0; i < p->mods.n; i++) {
-        Module *m = p->mods.v[i];
-        for (int j = 0; j < m->decls.n; j++) {
-            Decl *d = m->decls.v[j];
-            if (d->kind <= D_REFINE) d->type = type_make(TY_NAMED, NULL, NULL, d, 0, NULL);
-            for (int k = 0; k < j; k++) {
-                Decl *o = m->decls.v[k];
-                if (o->name == d->name && (o->kind == D_TEST) == (d->kind == D_TEST)) {
-                    diag(m, SEV_ERROR, "DUPLICATE_NAME", d->name_start, d->name_end,
-                         "`%s` is already declared", d->name);
-                    break;
-                }
-            }
+        c.m = p->mods.v[i];
+        for (int j = 0; j < c.m->decls.n; j++) {
+            Decl *d = c.m->decls.v[j];
+            if (d->tparams.n) open_generic(&c, d);
+            else if (d->kind <= D_REFINE) d->type = type_make(TY_NAMED, NULL, NULL, d, 0, NULL);
         }
     }
     for (int i = 0; i < p->mods.n; i++) {
         c.m = p->mods.v[i];
-        for (int j = 0; j < c.m->decls.n; j++) check_signature(&c, c.m->decls.v[j]);
+        for (int j = 0; j < c.m->decls.n; j++) {
+            Decl *d = c.m->decls.v[j];
+            check_signature(&c, d);
+            if (d->tparams.n && d->kind <= D_REFINE)
+                d->type = instance_type(&c, d, d->targs, d->name_start, d->name_end);
+        }
     }
+    bool cyclic = false;
     for (int i = 0; i < p->mods.n; i++)
         for (int j = 0; j < p->mods.v[i]->decls.n; j++) {
             Decl *d = p->mods.v[i]->decls.v[j];
-            if (d->kind == D_REFINE && refine_cycle(d)) {
-                diag(p->mods.v[i], SEV_ERROR, "INFINITE_TYPE", d->name_start, d->name_end,
-                     "`%s` is defined in terms of itself", d->name);
-                d->min_depth = -1;
-            }
+            if (d->kind != D_REFINE) continue;
+            Decl *judge = d->tparams.n && d->type->kind == TY_NAMED ? d->type->decl : d;
+            if (!refine_cycle(judge)) continue;
+            diag(p->mods.v[i], SEV_ERROR, "INFINITE_TYPE", d->name_start, d->name_end,
+                 "`%s` is defined in terms of itself", d->name);
+            cyclic = true;
         }
-    check_constructible(p);
+    if (cyclic) {
+        free(c.locals.v);
+        return; /* values of such a type have no representation to reason about */
+    }
     /* Constants first, dependencies before dependents, so that `mark` means "already checked". */
     for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < p->order.n; i++) {
@@ -1524,6 +1875,16 @@ void check_program(Program *p) {
             for (int j = 0; j < c.m->decls.n; j++)
                 if ((c.m->decls.v[j]->kind == D_CONST) == (pass == 0)) check_body(&c, c.m->decls.v[j]);
         }
+    /* Tests exercise a generic contract with every parameter as Int. */
+    for (int i = 0; i < p->root->decls.n; i++) {
+        Decl *d = p->root->decls.v[i];
+        if (d->kind != D_FN || !d->tparams.n) continue;
+        Type *ints[4] = {T_INT_, T_INT_, T_INT_, T_INT_};
+        c.m = p->root;
+        d->sample = instantiate(&c, d, ints, d->name_start, d->name_end);
+    }
+    check_instances(&c);
+    check_constructible(p);
     for (int i = 0; i < p->mods.n; i++) {
         Module *m = p->mods.v[i];
         for (int j = 0; j < m->imports.n; j++)

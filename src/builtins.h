@@ -78,7 +78,8 @@
     EFFECT(CLOCK_NOW_MS, "clock.now_ms(clock: Clock) -> Int", "Milliseconds since 1970-01-01 UTC.") \
     EFFECT(CLOCK_SLEEP_MS, "clock.sleep_ms(clock: Clock, duration: Int) -> Unit", "Pause; requires duration >= 0.") \
     EFFECT(RANDOM_INT, "random.int(random: Random, from: Int, to: Int) -> Int", "Uniform, from inclusive to exclusive; requires from < to.") \
-    EFFECT(PROCESS_RUN, "process.run(process: Process, command: List<Text>, input: Text, timeout_ms: Int) -> Result<ProcessOutput, Text>", "Run a granted program directly, without a shell.")
+    EFFECT(PROCESS_RUN, "process.run(process: Process, command: List<Text>, input: Text, timeout_ms: Int) -> Result<ProcessOutput, Text>", "Run a granted program directly, without a shell.") \
+    EFFECT(NET_REQUEST, "net.request(net: Net, request: HttpRequest) -> Result<HttpResponse, Text>", "Send an HTTP or HTTPS request to a granted host. Redirects are returned, not followed.")
 
 #define AS_ID(id, sig, doc) B_##id,
 typedef enum { BUILTINS(AS_ID, AS_ID) B_COUNT } BuiltinId;
@@ -103,6 +104,20 @@ extern Builtin builtins[B_COUNT];
     "    exit_code: Int,\n"               \
     "    stdout: Text,\n"                 \
     "    stderr: Text,\n"                 \
+    "}\n"                              \
+    "\n"                               \
+    "record HttpRequest {\n"           \
+    "    method: Text,\n"              \
+    "    url: Text,\n"                 \
+    "    headers: Map<Text, Text>,\n"  \
+    "    body: Text,\n"                \
+    "    timeout_ms: Int,\n"           \
+    "}\n"                              \
+    "\n"                               \
+    "record HttpResponse {\n"          \
+    "    status: Int,\n"               \
+    "    headers: Map<Text, Text>,\n"  \
+    "    body: Text,\n"                \
     "}\n"
 
 #endif

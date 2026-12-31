@@ -19,7 +19,7 @@
 typedef struct {
     Interp *in;
     uint64_t rng;
-    /* Literals of the module make good inputs: they sit near its boundaries. */
+    /* Literals of the code under test make good inputs: they sit near its boundaries. */
     VEC(int64_t) ints;
     VEC(Expr *) texts;
     int size;
@@ -317,6 +317,7 @@ static bool attempt(Interp *in, Case *c) {
 
 static void reduce(Interp *in, Case *c, Fault *f) {
     int budget = 3000;
+    uint64_t steps = 20 * (uint64_t)CASE_STEPS; /* a counterexample soon beats a smaller one late */
     for (bool progress = true; progress && budget > 0;) {
         progress = false;
         for (int p = 0; p < c->d->params.n && budget > 0; p++) {
@@ -325,7 +326,10 @@ static void reduce(Interp *in, Case *c, Fault *f) {
             Value old = c->args[p];
             for (int i = 0; i < cand.n && budget-- > 0; i++) {
                 c->args[p] = cand.v[i];
-                if (!attempt(in, c) && strcmp(in->fault.kind, f->kind) == 0) {
+                bool passed = attempt(in, c);
+                steps -= in->steps < steps ? in->steps : steps;
+                if (!steps) budget = 0;
+                if (!passed && strcmp(in->fault.kind, f->kind) == 0) {
                     *f = in->fault;
                     progress = true;
                     break;
@@ -401,6 +405,7 @@ static Outcome run_one(Interp *in, Gen *g, Decl *d, int cases, uint64_t seed) {
 
 static bool testable(Decl *d) {
     if (d->kind == D_TEST) return d->params.n <= MAX_PARAMS;
+    if (d->tparams.n && !d->sample) return false;
     if (d->kind != D_FN || d->params.n == 0 || d->params.n > MAX_PARAMS) return false;
     bool ensures = false;
     for (int i = 0; i < d->contracts.n; i++) ensures |= d->contracts.v[i].ensures;
@@ -409,21 +414,40 @@ static bool testable(Decl *d) {
     return ensures;
 }
 
-int run_tests(Program *p, int cases, uint64_t seed, bool json, Buf *out) {
+int run_tests(Program *p, int cases, uint64_t seed, Cache *cache, bool json, Buf *out) {
     Interp in;
     interp_init(&in, p, NULL);
     in.max_steps = CASE_STEPS;
     in.max_mem = CASE_MEM;
     Gen g = {.in = &in};
-    visit_nodes(p->root, harvest, &g);
     int counts[3] = {0};
     Buf list = {0};
     for (int i = 0; i < p->root->decls.n; i++) {
         Decl *d = p->root->decls.v[i];
         if (!testable(d)) continue;
-        Outcome o = run_one(&in, &g, d, cases, seed);
+        char key[65];
+        cache_key(d, arena_printf("test %d %llu", cases, (unsigned long long)seed), key);
+        if (cache_has(cache, key)) {
+            counts[0]++;
+            if (!json) {
+                buf_printf(out, "%-12s %s (unchanged)\n", "pass", d->name);
+            } else {
+                buf_puts(&list, list.len ? ",{\"name\":" : "{\"name\":");
+                json_cstr(&list, d->name);
+                buf_puts(&list, ",\"status\":\"pass\",\"cached\":true}");
+            }
+            continue;
+        }
+        /* Only what the test depends on may influence it, or the cache would be wrong. */
+        g.ints.n = g.texts.n = 0;
+        Decl **deps;
+        int ndeps = closure(d, &deps);
+        for (int j = 0; j < ndeps; j++) visit_decl_nodes(deps[j], harvest, &g);
+        free(deps);
+        Outcome o = run_one(&in, &g, d->tparams.n ? d->sample : d, cases, seed);
         bool pass = strcmp(o.status, "pass") == 0, fail = strcmp(o.status, "fail") == 0;
         counts[pass ? 0 : fail ? 1 : 2]++;
+        if (pass) cache_add(cache, key);
         if (!json) {
             buf_printf(out, "%-12s %s %s (%d case%s)\n", o.status, o.kind, d->name, o.cases, o.cases == 1 ? "" : "s");
             if (o.counterexample) buf_printf(out, "    counterexample: %s\n", o.counterexample);

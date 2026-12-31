@@ -1,0 +1,56 @@
+fn sum_to(n: Int) -> Int
+    requires n >= 0 && n <= 1000
+    ensures result >= n
+{
+    var i: Int = 0;
+    var sum: Int = 0;
+    while i < n
+        invariant i >= 0 && i <= n
+        invariant sum >= i && sum <= i * 1000
+    {
+        set i = i + 1;
+        set sum = sum + i;
+    }
+    return sum;
+}
+
+fn biggest(xs: List<Int>) -> Int
+    requires list.length(xs) > 0
+    ensures result >= list.at(xs, 0)
+{
+    var best: Int = list.at(xs, 0);
+    for i in int.range(1, list.length(xs))
+        invariant best >= list.at(xs, 0)
+    {
+        set best = int.max(best, list.at(xs, i));
+    }
+    return best;
+}
+
+type Percent = Int where value >= 0 && value <= 100;
+
+fn average(a: Percent, b: Percent) -> Percent {
+    return Percent((a.value + b.value) / 2);
+}
+
+fn half(n: Int) -> Result<Int, Text>
+    ensures result != Ok(1) || n == 2
+{
+    if n % 2 != 0 {
+        return Err("odd");
+    }
+    return Ok(n / 2);
+}
+
+fn quarter(n: Int) -> Result<Int, Text> {
+    let h: Int = try half(n);
+    let q: Int = try half(h);
+    return Ok(q);
+}
+
+test "average is between" (a: Percent, b: Percent)
+    requires a.value <= b.value
+{
+    let m: Int = average(a, b).value;
+    expect m >= a.value && m <= b.value;
+}

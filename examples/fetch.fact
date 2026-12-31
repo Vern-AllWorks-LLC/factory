@@ -1,0 +1,32 @@
+// Fetches several pages at once and prints their sizes, in the order given.
+fn main(args: List<Text>, console: Console, net: Net) -> Int {
+    let sizes: List<Result<Int, Text>> = parallel size(net, url) for url in args;
+    var failures: Int = 0;
+    for i in int.range(0, list.length(args)) {
+        match list.at(sizes, i) {
+            Ok(n) => {
+                console.print(console, list.at(args, i) ++ " " ++ int.to_text(n));
+            }
+            Err(problem) => {
+                console.error(console, problem);
+                set failures = failures + 1;
+            }
+        }
+    }
+    return int.min(failures, 1);
+}
+
+fn size(net: Net, url: Text) -> Result<Int, Text> {
+    let request: HttpRequest = HttpRequest(
+        method: "GET",
+        url: url,
+        headers: map.set(map.empty(), "accept", "text/html"),
+        body: "",
+        timeout_ms: 10000,
+    );
+    let reply: HttpResponse = try net.request(net, request);
+    if reply.status != 200 {
+        return Err(url ++ " answered " ++ int.to_text(reply.status));
+    }
+    return Ok(text.length(reply.body));
+}

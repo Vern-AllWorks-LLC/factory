@@ -11,6 +11,8 @@
 
 #include "host.h"
 #include "json.h"
+#include "mcp.h"
+#include "prove.h"
 #include "query.h"
 #include "testgen.h"
 
@@ -23,7 +25,8 @@ static const char usage[] =
     "  factory check FILE [--json] [--strict]     types, effects, flow, holes\n"
     "  factory fmt FILE [--write | --check]       canonical form\n"
     "  factory fix FILE [--write]                 apply machine-applicable fixes\n"
-    "  factory test FILE [--json] [--cases N] [--seed N]\n"
+    "  factory test FILE [--json] [--cases N] [--seed N] [--cache DIR]\n"
+    "  factory prove FILE [NAME] [--json] [--cache DIR]\n"
     "  factory run FILE [--json] [GRANT...] [LIMIT...] [--record JOURNAL] [-- ARG...]\n"
     "  factory replay FILE JOURNAL [--json] [--allow-changed]\n"
     "  factory query FILE symbols | node ID | at LINE:COLUMN | refs NAME | impact NAME\n"
@@ -34,10 +37,11 @@ static const char usage[] =
     "  factory hash FILE                          content hashes\n"
     "  factory schema FILE [NAME]                 JSON Schema of functions or types\n"
     "  factory builtins                           the standard library\n"
+    "  factory mcp [GRANT...] [LIMIT...]          serve these commands to an agent over stdio\n"
     "  factory explain [CODE]                     what a diagnostic means\n"
     "\n"
     "Grants:  --allow-read=DIR --allow-write=DIR --allow-env=NAME,... --allow-run=PROGRAM,...\n"
-    "         --allow-clock --allow-random\n"
+    "         --allow-net=HOST[:PORT],... --allow-clock --allow-random\n"
     "Limits:  --max-steps=N --max-memory=MB\n"
     "Status:  0 ok, 1 problems found, 2 usage, 3 fault; otherwise what main returned\n"
     "\n"
@@ -54,7 +58,7 @@ static int fail_usage(const char *fmt, const char *arg) {
 typedef struct {
     bool json, strict, write, check, allow_changed, delete;
     const char *node, *with, *before, *after, *expect_hash, *record;
-    const char *allow_read, *allow_write;
+    const char *allow_read, *allow_write, *cache;
     int cases;
     uint64_t seed;
     bool has_seed;
@@ -136,6 +140,8 @@ static int parse_options(Options *o, int argc, char **argv, const char *allowed)
             ok = split_names(val, &o->host.env_names), o->host.granted[CAP_ENV] = true;
         else if (strcmp(name, "--allow-run") == 0)
             ok = split_names(val, &o->host.programs), o->host.granted[CAP_PROCESS] = true;
+        else if (strcmp(name, "--allow-net") == 0) ok = split_names(val, &o->host.hosts), o->host.granted[CAP_NET] = true;
+        else if (strcmp(name, "--cache") == 0) o->cache = val;
         else if (strcmp(name, "--cases") == 0) {
             ok = parse_number(val, 1, 1000000, &num);
             if (ok) o->cases = (int)num;
@@ -356,9 +362,10 @@ static int execute(Options *o, Program *p, Decl *entry, char **argv, int argc) {
         fputs("factory: the journal could not be written\n", stderr);
     bool same = true;
     if (h->replaying) {
-        const char *line;
-        size_t n;
-        same = journal_line(h, &line, &n) && n == end.len && memcmp(line, end.p, n) == 0;
+        JournalLine *last = &h->lines.v[h->lines.n - 1];
+        same = last->len == end.len && memcmp(last->text, end.p, end.len) == 0;
+        /* After a fault, how far cancelled tasks got is a matter of timing. */
+        if (ok) same &= atomic_load(&h->effects) == (unsigned long long)(h->lines.n - 2);
     }
     buf_free(&end);
     if (o->json) {
@@ -370,7 +377,8 @@ static int execute(Options *o, Program *p, Decl *entry, char **argv, int argc) {
         json_str(&b, buf_str(&h->out), h->out.len);
         buf_puts(&b, ",\"stderr\":");
         json_str(&b, buf_str(&h->err), h->err.len);
-        buf_printf(&b, ",\"effects\":%llu,\"steps\":%llu", (unsigned long long)h->seq, (unsigned long long)in.steps);
+        buf_printf(&b, ",\"effects\":%llu,\"steps\":%llu", (unsigned long long)atomic_load(&h->effects),
+                   (unsigned long long)in.steps);
         if (!ok) {
             buf_puts(&b, ",\"fault\":");
             fault_json(&b, &in.fault);
@@ -398,7 +406,7 @@ static Decl *find_main(Program *p) {
 
 static int cmd_run(Options *o, Program *p) {
     static const char *const flag[CAP_COUNT] = {"", "--allow-read=DIR", "--allow-write=DIR", "--allow-env=NAME",
-                                                "--allow-clock", "--allow-random", "--allow-run=PROGRAM"};
+                                                "--allow-clock", "--allow-random", "--allow-run=PROGRAM", "--allow-net=HOST"};
     Host *h = &o->host;
     if (!ready(o, p)) return EXIT_PROBLEMS;
     Decl *entry = find_main(p);
@@ -478,7 +486,10 @@ static int cmd_replay(Options *o, Program *p) {
     const char *line, *v;
     size_t n, vn;
     char hash[65];
-    if (!journal_line(h, &line, &n) || !json_member(line, n, "journal", &v, &vn) || vn != 1 || v[0] != '1' ||
+    index_journal(h);
+    line = h->lines.n ? h->lines.v[0].text : "";
+    n = h->lines.n ? h->lines.v[0].len : 0;
+    if (!json_member(line, n, "journal", &v, &vn) || vn != 1 || v[0] != '1' ||
         !json_member(line, n, "program", &v, &vn) || vn != 66)
         return refuse(o, "bad_journal", "this is not a journal that this version can read");
     program_hash(p, hash);
@@ -508,8 +519,9 @@ static const struct {
     {"check", " json strict ", 1, 1},
     {"fmt", " write check ", 1, 1},
     {"fix", " write ", 1, 1},
-    {"test", " json cases seed ", 1, 1},
-    {"run", " json allow-read allow-write allow-env allow-run allow-clock allow-random max-steps max-memory record seed args ", 1, 1},
+    {"test", " json cases seed cache ", 1, 1},
+    {"prove", " json cache ", 1, 2},
+    {"run", " json allow-read allow-write allow-env allow-run allow-net allow-clock allow-random max-steps max-memory record seed args ", 1, 1},
     {"replay", " json allow-changed max-steps max-memory ", 2, 2},
     {"query", " ", 2, 3},
     {"edit", " node with delete before after expect-hash write ", 1, 1},
@@ -518,6 +530,7 @@ static const struct {
     {"hash", " ", 1, 1},
     {"schema", " ", 1, 2},
     {"builtins", " ", 0, 0},
+    {"mcp", " allow-read allow-write allow-env allow-run allow-net allow-clock allow-random max-steps max-memory ", 0, 0},
     {"explain", " ", 0, 1},
 };
 
@@ -547,6 +560,7 @@ static int real_main(int argc, char **argv) {
         emit(&b);
         return r;
     }
+    if (strcmp(cmd, "mcp") == 0) return serve_mcp(real_main, argv + 2, argc - 2);
     if (strcmp(cmd, "explain") == 0) {
         if (!o.npos) diag_codes(&b);
         else if (!diag_explain(o.pos[0])) return fail_usage("there is no diagnostic `%s`", o.pos[0]);
@@ -578,7 +592,18 @@ static int real_main(int argc, char **argv) {
     else if (strcmp(cmd, "replay") == 0) r = cmd_replay(&o, p);
     else if (strcmp(cmd, "test") == 0) {
         if (!ready(&o, p)) return EXIT_PROBLEMS;
-        r = run_tests(p, o.cases, o.seed, o.json, &b);
+        Cache *cache = o.cache ? cache_open(o.cache) : NULL;
+        if (o.cache && !cache) return fail_usage("cannot open the cache `%s`", o.cache);
+        r = run_tests(p, o.cases, o.seed, cache, o.json, &b);
+        cache_close(cache);
+        emit(&b);
+    } else if (strcmp(cmd, "prove") == 0) {
+        if (!ready(&o, p)) return EXIT_PROBLEMS;
+        if (o.npos > 1 && !find_symbol(p->root, o.pos[1])) return fail_usage("there is no declaration `%s`", o.pos[1]);
+        Cache *cache = o.cache ? cache_open(o.cache) : NULL;
+        if (o.cache && !cache) return fail_usage("cannot open the cache `%s`", o.cache);
+        r = run_proofs(p, o.npos > 1 ? o.pos[1] : NULL, cache, o.json, &b);
+        cache_close(cache);
         emit(&b);
     } else {
         o.json = true;
@@ -612,7 +637,7 @@ static void *thread_main(void *arg) {
     Start *s = arg;
     char here;
     /* Leave room below the limit for the work done while reporting a fault. */
-    stack_limit = &here - (s->stack - s->stack / 8);
+    main_stack_limit = (uintptr_t)&here - (s->stack - s->stack / 8);
     s->status = real_main(s->argc, s->argv);
     return NULL;
 }

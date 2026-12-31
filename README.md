@@ -1,13 +1,14 @@
 # Factory
 
-Factory is a small, statically typed language for code that AI agents write and people audit. Its toolchain is one executable written in C11 with no dependencies beyond the C library and POSIX.
+Factory is a small, statically typed language for code that AI agents write and people audit. Its toolchain is one executable written in C11 with no dependencies beyond the C library and POSIX. HTTP requests use libcurl if it is installed.
 
 An agent works in a loop: write, check, repair. Factory is built to make that loop short and its result trustworthy.
 
 - **Signatures tell the whole truth.** A function can only touch the outside world through a capability it takes as a parameter. If there is no `FileRead` in the signature, the function cannot read a file, and neither can anything it calls.
-- **Contracts are syntax.** `requires`, `ensures` and `type ... where` are checked on every call. `factory test` searches for inputs that break them and reduces what it finds to a small counterexample.
+- **Contracts are syntax.** `requires`, `ensures` and `type ... where` are checked on every call. `factory test` searches for inputs that break them and reduces what it finds to a small counterexample. `factory prove` shows that some can never be broken.
 - **Errors are data.** Every diagnostic has a stable code, a node id, a span, the expected and actual types, and fixes marked `machine` or `suggestion`.
 - **One way to say it.** There is one canonical layout, no shadowing, no implicit conversion, no null, no exceptions, no closures, no operator overloading and no catch-all match arm.
+- **Tasks run in parallel without races.** They share nothing, and the result never depends on scheduling.
 - **Runs can be replayed.** `--record` keeps a journal of every effect. `replay` runs the program again on the recorded answers without touching anything.
 
 ```factory
@@ -34,9 +35,32 @@ fail         contract biggest (11 cases)
     contract: list.contains(xs, result)
 ```
 
+Start from the first item instead, and state what the loop keeps true:
+
+```factory
+fn biggest(xs: List<Int>) -> Int
+    requires list.length(xs) > 0
+    ensures result >= list.at(xs, 0)
+{
+    var best: Int = list.at(xs, 0);
+    for i in int.range(1, list.length(xs))
+        invariant best >= list.at(xs, 0)
+    {
+        set best = int.max(best, list.at(xs, i));
+    }
+    return best;
+}
+```
+
+```
+$ factory prove biggest.fact
+proved   biggest (6 conditions)
+1 proved, 0 unknown
+```
+
 ## Build
 
-You need a C11 compiler, `make`, and Linux or another POSIX system. Factory has only been tested on Linux.
+You need GCC or Clang, `make`, and a 64-bit Linux or other POSIX system. Factory has only been tested on Linux.
 
 ```
 make
@@ -52,6 +76,7 @@ make install PREFIX=$HOME/.local
 | `factory fix FILE [--write]` | Apply the fixes marked `machine` |
 | `factory fmt FILE [--write]` | Canonical form |
 | `factory test FILE [--json]` | Tests, properties and contract search |
+| `factory prove FILE [NAME] [--json]` | Show that contracts hold for every input |
 | `factory run FILE [GRANT...] [-- ARG...]` | Run `main` with the authority granted |
 | `factory replay FILE JOURNAL` | Run again on recorded effects |
 | `factory query FILE ...` | Symbols, node types, references, impact |
@@ -59,6 +84,7 @@ make install PREFIX=$HOME/.local
 | `factory rename FILE OLD NEW` | Rename a declaration and its uses in the file |
 | `factory hash FILE` | Content hashes that ignore layout and comments |
 | `factory schema FILE [NAME]` | JSON Schema for functions and types |
+| `factory mcp [GRANT...]` | Serve these commands to an agent over MCP |
 
 `factory help` lists every option, `factory builtins` the standard library, and `factory explain CODE` any diagnostic.
 
@@ -72,6 +98,18 @@ $ factory run examples/report.fact --allow-read=examples -- order.json
 order 7 is shipped by Ox Cart, total 4998 cents
 ```
 
+### With an agent
+
+`factory mcp` is a Model Context Protocol server on standard input and output. Start it in the folder to work on. It serves files in that folder only, and programs run through it get only the grants on its command line. For Claude Code:
+
+```
+claude mcp add factory -- factory mcp --allow-read=data
+```
+
+### In a build
+
+`factory test` and `factory prove` take `--cache DIR` and skip whatever passed before and has not changed, along with everything it depends on.
+
 ## Documentation
 
 - [docs/LANGUAGE.md](docs/LANGUAGE.md) is the whole language, short enough to put in an agent's context.
@@ -80,7 +118,7 @@ order 7 is shipped by Ox Cart, total 4998 cents
 
 ## Status
 
-Version 0.1.0. The language may still change. Contracts are tested, not proved: a passing search is evidence, not a guarantee. The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
+Version 0.2.0. The language may still change. A passing search for counterexamples is evidence, not a guarantee. `factory prove` gives a guarantee within the limits set out in [docs/DESIGN.md](docs/DESIGN.md#what-a-proof-means), and often answers "unknown". The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
 
 ## Authors
 

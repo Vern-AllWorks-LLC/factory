@@ -4,6 +4,7 @@
 #define FACTORY_INTERP_H
 
 #include <setjmp.h>
+#include <stdatomic.h>
 
 #include "builtins.h"
 
@@ -56,6 +57,12 @@ typedef struct {
 
 typedef struct Host Host;
 
+/* A task stops when it or any task around it is cancelled. */
+typedef struct Cancel {
+    atomic_bool on;
+    struct Cancel *up;
+} Cancel;
+
 typedef struct {
     Program *prog;
     Host *host;
@@ -72,6 +79,19 @@ typedef struct {
     Module *cur_mod;
     Fault fault;
     Value ret;
+
+    /* A program is a tree of tasks; the root's name is empty. */
+    const char *task;
+    int task_depth, groups;
+    Cancel *cancel;
+    Module *root_mod;  /* where the task was started, for faults outside any call */
+    uintptr_t stack_limit; /* lowest usable address of this thread's stack */
+    bool buffered;     /* console output waits until the parent takes it */
+    Buf out, err;
+    uint64_t seq;      /* effects performed by this task */
+    int journal_pos;
+    uint64_t rng;
+    bool rng_ready;
 } Interp;
 
 #define DEFAULT_MAX_STEPS 1000000000u
@@ -91,16 +111,22 @@ NORETURN void raise_fault(Interp *in, const char *kind, Module *m, int start, in
 void fault_json(Buf *b, Fault *f);
 void fault_text(Buf *b, Fault *f);
 
+/* Raise a fault that happened in a finished task, adding the callers here. */
+NORETURN void pass_fault(Interp *in, Fault *f);
+
 /* Takes ownership of the arguments. */
 Value call_function(Interp *in, Decl *d, Value *args, Expr *site);
 /* Whether a value satisfies a refinement. Borrows the value. */
 bool refinement_holds(Interp *in, Decl *d, Value v);
+/* Perform a checked call on evaluated arguments, which it consumes. */
+Value apply_call(Interp *in, Expr *e, Value *args);
 bool requires_hold(Interp *in, Decl *d, Value *args);
 
 /* Charge work and check limits. */
 void charge(Interp *in, uint64_t steps);
 void guard_stack(Interp *in);
-extern char *stack_limit; /* lowest usable address of the evaluator's stack */
+bool interp_cancelled(Interp *in);
+extern uintptr_t main_stack_limit;
 
 /* Value construction. new_agg and new_list start with unit fields. */
 Value v_int(int64_t i);
@@ -119,6 +145,8 @@ Value v_err(Interp *in, const char *msg);
 Value incref(Value v);
 void decref(Interp *in, Value v);
 void list_push(Interp *in, Obj *list, Value item);
+/* The key must be greater than every key in the map. */
+void map_append(Interp *in, Obj *map, Value key, Value val);
 void map_put(Interp *in, Obj *map, Value key, Value val);
 bool value_equal(Interp *in, Value a, Value b);
 int value_tag(Value v);

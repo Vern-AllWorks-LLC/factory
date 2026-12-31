@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "json.h"
+#include "net.h"
 
 #define MAX_IO ((size_t)64 << 20)
 
@@ -29,6 +30,8 @@ void host_init(Host *h) {
     memset(h, 0, sizeof *h);
     h->read_fd = h->write_fd = -1;
     h->granted[CAP_CONSOLE] = true;
+    pthread_mutex_init(&h->lock, NULL);
+    atomic_init(&h->effects, 0);
 }
 
 void host_free(Host *h) {
@@ -37,9 +40,12 @@ void host_free(Host *h) {
     if (h->journal) fclose(h->journal);
     free(h->env_names.v);
     free(h->programs.v);
+    free(h->hosts.v);
     buf_free(&h->out);
     buf_free(&h->err);
     buf_free(&h->recorded);
+    free(h->lines.v);
+    pthread_mutex_destroy(&h->lock);
 }
 
 uint64_t next_random(uint64_t *state) {
@@ -247,6 +253,12 @@ static Effect process_run(Interp *in, Host *h, Obj *cmd, Obj *input, int64_t tim
         }
     fcntl(fds[3][1], F_SETFD, FD_CLOEXEC);
     char **env = child_env(h);
+    /* Writing to a child that has gone must be an error, not a signal. The mask
+     * is this thread's own, so parallel tasks do not disturb each other. */
+    sigset_t pipe_set, old_mask;
+    sigemptyset(&pipe_set);
+    sigaddset(&pipe_set, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &pipe_set, &old_mask);
     pid_t pid = fork();
     if (pid == 0) {
         setpgid(0, 0);
@@ -256,7 +268,7 @@ static Effect process_run(Interp *in, Host *h, Obj *cmd, Obj *input, int64_t tim
         /* Keep only the standard streams and the status pipe, which exec closes. */
         for (int fd = 3; fd < 1024; fd++)
             if (fd != fds[3][1]) close(fd);
-        signal(SIGPIPE, SIG_DFL);
+        pthread_sigmask(SIG_SETMASK, &old_mask, NULL);
         environ = env;
         execvp(argv[0], argv);
         int e = errno;
@@ -266,6 +278,7 @@ static Effect process_run(Interp *in, Host *h, Obj *cmd, Obj *input, int64_t tim
     }
     free(env);
     if (pid < 0) {
+        pthread_sigmask(SIG_SETMASK, &old_mask, NULL);
         Effect r = failure(in, strerror(errno), argv[0]);
         close_all(fds);
         return r;
@@ -278,8 +291,6 @@ static Effect process_run(Interp *in, Host *h, Obj *cmd, Obj *input, int64_t tim
     while ((got = read(fds[3][0], &exec_error, sizeof exec_error)) < 0 && errno == EINTR) {}
     if (got <= 0) exec_error = 0;
 
-    struct sigaction ignore = {.sa_handler = SIG_IGN}, old;
-    sigaction(SIGPIPE, &ignore, &old);
     fcntl(fds[0][1], F_SETFL, O_NONBLOCK);
     Buf out[2] = {{0}, {0}};
     int64_t sent = 0, deadline = monotonic_ms() + (timeout > 86400000 ? 86400000 : timeout);
@@ -288,8 +299,12 @@ static Effect process_run(Interp *in, Host *h, Obj *cmd, Obj *input, int64_t tim
         if (fds[0][1] >= 0 && sent == input->n) close(fds[0][1]), fds[0][1] = -1;
         struct pollfd p[3] = {{fds[1][0], POLLIN, 0}, {fds[2][0], POLLIN, 0}, {fds[0][1], POLLOUT, 0}};
         int64_t left = deadline - monotonic_ms();
-        int ready = left > 0 ? poll(p, 3, (int)left) : 0;
-        if (ready < 0 && errno == EINTR) continue;
+        if (interp_cancelled(in)) {
+            err = "cancelled";
+            break;
+        }
+        int ready = left > 0 ? poll(p, 3, left < 50 ? (int)left : 50) : 0;
+        if ((ready < 0 && errno == EINTR) || (ready == 0 && left > 0)) continue;
         if (ready <= 0) {
             err = "timed out";
             break;
@@ -313,14 +328,18 @@ static Effect process_run(Interp *in, Host *h, Obj *cmd, Obj *input, int64_t tim
     int status = 0;
     /* A child that closed its output may still be running. */
     while (waitpid(pid, &status, err ? 0 : WNOHANG) == 0) {
-        if (monotonic_ms() >= deadline) {
+        if (monotonic_ms() >= deadline || interp_cancelled(in)) {
             err = "timed out";
             kill(-pid, SIGKILL);
         } else {
             nanosleep(&(struct timespec){0, 2000000}, NULL);
         }
     }
-    sigaction(SIGPIPE, &old, NULL);
+    sigset_t pending;
+    int sig;
+    if (sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE) && !sigismember(&old_mask, SIGPIPE))
+        sigwait(&pipe_set, &sig);
+    pthread_sigmask(SIG_SETMASK, &old_mask, NULL);
     if (!err)
         for (int i = 0; i < 2; i++)
             if (utf8_count(buf_str(&out[i]), out[i].len) < 0) err = "the output is not valid UTF-8";
@@ -341,11 +360,68 @@ static Effect process_run(Interp *in, Host *h, Obj *cmd, Obj *input, int64_t tim
     return r;
 }
 
+/* ---- HTTP ---- */
+
+static bool request_cancelled(void *in) { return interp_cancelled(in); }
+
+/* Text that C code will read as a string must not contain U+0000. */
+static bool plain(Obj *t) { return !memchr(t->u.s, 0, (size_t)t->n); }
+
+static Effect net_request(Interp *in, Host *h, Value request) {
+    enum { METHOD, URL, HEADERS, BODY, TIMEOUT }; /* fields of HttpRequest */
+    Obj *headers = variant_field(request, HEADERS).u.o, *body = variant_field(request, BODY).u.o;
+    Obj *method = variant_field(request, METHOD).u.o, *url = variant_field(request, URL).u.o;
+    HttpCall c = {.method = method->u.s, .url = url->u.s, .nheaders = (int)headers->n, .body = body->u.s,
+                  .body_len = (size_t)body->n, .timeout_ms = variant_field(request, TIMEOUT).u.i,
+                  .cancelled = request_cancelled, .ctx = in};
+    bool ok = plain(method) && plain(url);
+    c.headers = arena(((size_t)headers->n + 1) * sizeof *c.headers);
+    for (int i = 0; i < c.nheaders; i++) {
+        Obj *k = headers->u.v[2 * i].u.o, *v = headers->u.v[2 * i + 1].u.o;
+        ok &= plain(k) && plain(v);
+        c.headers[i] = (Header){k->u.s, v->u.s};
+    }
+    if (!ok) return fault("invalid_argument", "the request contains U+0000");
+    Buf name = {0};
+    const char *bad = url_host(c.url, &name), *host = arena_printf("%s", buf_str(&name));
+    buf_free(&name);
+    if (!bad) bad = http_invalid(&c);
+    if (bad) return fault("invalid_argument", bad);
+    bool allowed = false;
+    for (int i = 0; i < h->hosts.n; i++) allowed |= strcmp(h->hosts.v[i], host) == 0;
+    if (!allowed)
+        return fault("permission_denied",
+                     arena_printf("host `%s` was not granted; allow it with --allow-net=%s", host, host));
+    fflush(stdout);
+    HttpReply reply = {0};
+    const char *err = http_send(&c, &reply);
+    Effect r;
+    if (!err && utf8_count(buf_str(&reply.body), reply.body.len) < 0) err = "the response body is not valid UTF-8";
+    if (err) {
+        r = failure(in, err, host);
+    } else {
+        Value map = new_map(in);
+        for (int i = 0; i < reply.headers.n; i++) {
+            Value k = new_text(in, reply.headers.v[i].name, strlen(reply.headers.v[i].name));
+            Value v = new_text(in, reply.headers.v[i].value, strlen(reply.headers.v[i].value));
+            map_put(in, map.u.o, k, v);
+        }
+        Value text = new_text(in, buf_str(&reply.body), reply.body.len), v = new_agg(in, 0, 3);
+        v.u.o->u.v[0] = v_int(reply.status);
+        v.u.o->u.v[1] = map;
+        v.u.o->u.v[2] = text;
+        r = done(v_ok(in, v));
+    }
+    buf_free(&reply.body);
+    free(reply.headers.v);
+    return r;
+}
+
 /* ---- the remaining effects ---- */
 
-static Effect print_line(Host *h, bool err, Obj *t) {
-    if (h->capture) {
-        Buf *b = err ? &h->err : &h->out;
+static Effect print_line(Interp *in, Host *h, bool err, Obj *t) {
+    if (h->capture || in->buffered) {
+        Buf *b = in->buffered ? (err ? &in->err : &in->out) : (err ? &h->err : &h->out);
         if (b->len + (size_t)t->n > MAX_IO) return fault("output_limit", "the console output is larger than 64 MB");
         buf_putn(b, t->u.s, (size_t)t->n);
         buf_putc(b, '\n');
@@ -357,11 +433,13 @@ static Effect print_line(Host *h, bool err, Obj *t) {
     return done(v_unit());
 }
 
-static Effect read_line(Interp *in) {
+static Effect read_line(Interp *in, Host *h) {
     Buf b = {0};
     int c;
+    pthread_mutex_lock(&h->lock);
     fflush(stdout);
     while ((c = getchar()) != EOF && c != '\n' && b.len <= MAX_IO) buf_putc(&b, (char)c);
+    pthread_mutex_unlock(&h->lock);
     if (c == EOF && b.len == 0) return done(v_tag(0));
     if (b.len && b.p[b.len - 1] == '\r') b.p[--b.len] = 0;
     Effect r;
@@ -372,18 +450,26 @@ static Effect read_line(Interp *in) {
     return r;
 }
 
-static Effect random_int(Host *h, int64_t from, int64_t to) {
+static Effect random_int(Interp *in, Host *h, int64_t from, int64_t to) {
     if (from >= to) return fault("invalid_argument", "random.int needs from < to");
-    if (!h->seeded) {
+    if (!in->rng_ready && h->seeded) {
+        /* Each task draws from its own stream, so scheduling cannot change a seeded run. */
+        char hex[65];
+        sha256_hex(in->task, strlen(in->task), hex);
+        hex[16] = 0;
+        in->rng = h->seed ^ (*in->task ? strtoull(hex, NULL, 16) : 0);
+        in->rng_ready = true;
+    }
+    if (!in->rng_ready) {
         FILE *f = fopen("/dev/urandom", "rb");
-        bool ok = f && fread(&h->seed, sizeof h->seed, 1, f) == 1;
+        bool ok = f && fread(&in->rng, sizeof in->rng, 1, f) == 1;
         if (f) fclose(f);
         if (!ok) return fault("invalid_input", "no source of randomness");
-        h->seeded = true;
+        in->rng_ready = true;
     }
     uint64_t span = (uint64_t)to - (uint64_t)from, r;
     uint64_t limit = UINT64_MAX - UINT64_MAX % span;
-    do r = next_random(&h->seed);
+    do r = next_random(&in->rng);
     while (r >= limit);
     return done(v_int((int64_t)((uint64_t)from + r % span)));
 }
@@ -401,9 +487,9 @@ static Effect perform(Interp *in, Host *h, const Builtin *b, Value *a) {
                          "a path must be relative to the granted folder, without `.` or `..` parts");
     }
     switch (b->id) {
-    case B_CONSOLE_PRINT: return print_line(h, false, a[1].u.o);
-    case B_CONSOLE_ERROR: return print_line(h, true, a[1].u.o);
-    case B_CONSOLE_READ_LINE: return read_line(in);
+    case B_CONSOLE_PRINT: return print_line(in, h, false, a[1].u.o);
+    case B_CONSOLE_ERROR: return print_line(in, h, true, a[1].u.o);
+    case B_CONSOLE_READ_LINE: return read_line(in, h);
     case B_FILE_READ: return file_read(in, root, rel);
     case B_FILE_LIST: return file_list(in, root, rel);
     case B_FILE_WRITE: return file_write(in, root, rel, a[2].u.o);
@@ -429,11 +515,17 @@ static Effect perform(Interp *in, Host *h, const Builtin *b, Value *a) {
         int64_t ms = a[1].u.i;
         if (ms < 0) return fault("invalid_argument", "clock.sleep_ms needs a duration that is not negative");
         fflush(stdout);
-        struct timespec t = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000};
-        while (nanosleep(&t, &t) != 0 && errno == EINTR) {}
+        /* In short naps, so that a cancelled task ends soon. */
+        int64_t end = monotonic_ms(), left;
+        if (!add_i64(end, ms, &end)) end = INT64_MAX;
+        while ((left = end - monotonic_ms()) > 0 && !interp_cancelled(in)) {
+            if (left > 50) left = 50;
+            nanosleep(&(struct timespec){0, (long)left * 1000000}, NULL);
+        }
         return done(v_unit());
     }
-    case B_RANDOM_INT: return random_int(h, a[1].u.i, a[2].u.i);
+    case B_RANDOM_INT: return random_int(in, h, a[1].u.i, a[2].u.i);
+    case B_NET_REQUEST: return net_request(in, h, a[1]);
     case B_PROCESS_RUN: return process_run(in, h, a[1].u.o, a[2].u.o, a[3].u.i);
     default: return fault("internal", "unknown effect");
     }
@@ -441,13 +533,42 @@ static Effect perform(Interp *in, Host *h, const Builtin *b, Value *a) {
 
 /* ---- journal ---- */
 
-bool journal_line(Host *h, const char **line, size_t *n) {
-    if (h->pos >= h->recorded.len) return false;
-    const char *p = h->recorded.p + h->pos, *end = memchr(p, '\n', h->recorded.len - h->pos);
-    *line = p;
-    *n = end ? (size_t)(end - p) : h->recorded.len - h->pos;
-    h->pos += *n + 1;
-    return true;
+void index_journal(Host *h) {
+    size_t pos = 0;
+    while (pos < h->recorded.len) {
+        const char *p = h->recorded.p + pos, *end = memchr(p, '\n', h->recorded.len - pos), *v;
+        JournalLine l = {p, "", end ? (size_t)(end - p) : h->recorded.len - pos, 0};
+        size_t vn;
+        if (json_member(p, l.len, "task", &v, &vn) && vn >= 2) l.task = v + 1, l.task_len = vn - 2;
+        vec_push(h->lines, l);
+        pos += l.len + 1;
+    }
+}
+
+/* The next effect that this task recorded. */
+static bool next_recorded(Interp *in, Host *h, const char **line, size_t *n) {
+    size_t len = strlen(in->task);
+    for (int i = in->journal_pos ? in->journal_pos : 1; i < h->lines.n; i++) {
+        JournalLine *l = &h->lines.v[i];
+        if (l->task_len != len || memcmp(l->task, in->task, len) != 0) continue;
+        in->journal_pos = i + 1;
+        *line = l->text;
+        *n = l->len;
+        return true;
+    }
+    return false;
+}
+
+void pass_output(Interp *to, Interp *from) {
+    Host *h = to->host;
+    Buf *src[] = {&from->out, &from->err};
+    for (int i = 0; i < 2; i++) {
+        if (!src[i]->len) continue;
+        if (to->buffered) buf_putn(i ? &to->err : &to->out, src[i]->p, src[i]->len);
+        else if (h->capture) buf_putn(i ? &h->err : &h->out, src[i]->p, src[i]->len);
+        else fwrite(src[i]->p, 1, src[i]->len, i ? stderr : stdout);
+        src[i]->len = 0;
+    }
 }
 
 static void encode_args(Interp *in, Buf *b, Expr *e, Value *a) {
@@ -465,8 +586,8 @@ static Effect replay(Interp *in, Host *h, Expr *e, Value *a, const char *op, Buf
     const char *line, *v;
     size_t n, vn;
 #define DIVERGED(...) return fault("replay_diverged", arena_printf(__VA_ARGS__))
-    unsigned long long seq = (unsigned long long)h->seq;
-    if (!journal_line(h, &line, &n) || !json_member(line, n, "op", &v, &vn))
+    unsigned long long seq = (unsigned long long)in->seq;
+    if (!next_recorded(in, h, &line, &n) || !json_member(line, n, "op", &v, &vn))
         DIVERGED("effect %llu is %s, but the journal has no more effects", seq, op);
     if (vn != strlen(op) + 2 || memcmp(v + 1, op, vn - 2) != 0)
         DIVERGED("effect %llu is %s, but the journal has %.*s", seq, op, (int)vn, v);
@@ -491,8 +612,8 @@ static Effect replay(Interp *in, Host *h, Expr *e, Value *a, const char *op, Buf
     buf_free(&err);
     if (!ok) DIVERGED("the result of effect %llu is damaged in the journal: %s", seq, why);
 #undef DIVERGED
-    if (e->builtin->id == B_CONSOLE_PRINT) print_line(h, false, a[1].u.o);
-    if (e->builtin->id == B_CONSOLE_ERROR) print_line(h, true, a[1].u.o);
+    if (e->builtin->id == B_CONSOLE_PRINT) print_line(in, h, false, a[1].u.o);
+    if (e->builtin->id == B_CONSOLE_ERROR) print_line(in, h, true, a[1].u.o);
     return done(r);
 }
 
@@ -500,7 +621,8 @@ Value host_effect(Interp *in, Expr *e, Value *a) {
     Host *h = in->host;
     const Builtin *b = e->builtin;
     if (!h) raise_fault(in, "internal", NULL, 0, 0, "effects are not available here");
-    h->seq++;
+    in->seq++;
+    atomic_fetch_add(&h->effects, 1);
     if (!h->journal && !h->replaying) {
         Effect r = perform(in, h, b, a);
         if (r.kind) raise_fault(in, r.kind, NULL, 0, 0, "%s", r.message);
@@ -516,8 +638,9 @@ Value host_effect(Interp *in, Expr *e, Value *a) {
     } else {
         r = perform(in, h, b, a);
         Buf line = {0};
-        buf_printf(&line, "{\"seq\":%llu,\"op\":\"%s\",\"arguments\":%s,", (unsigned long long)h->seq, op,
-                   buf_str(&args));
+        buf_printf(&line, "{\"seq\":%llu,", (unsigned long long)in->seq);
+        if (*in->task) buf_printf(&line, "\"task\":\"%s\",", in->task);
+        buf_printf(&line, "\"op\":\"%s\",\"arguments\":%s,", op, buf_str(&args));
         if (r.kind) {
             buf_printf(&line, "\"fault\":{\"kind\":\"%s\",\"message\":", r.kind);
             json_cstr(&line, r.message);
@@ -527,7 +650,9 @@ Value host_effect(Interp *in, Expr *e, Value *a) {
             json_encode(in, &line, r.v, b->result);
         }
         buf_puts(&line, "}\n");
+        pthread_mutex_lock(&h->lock);
         bool ok = fwrite(line.p, 1, line.len, h->journal) == line.len && fflush(h->journal) == 0;
+        pthread_mutex_unlock(&h->lock);
         buf_free(&line);
         if (!ok) r = fault("journal_failed", "the journal could not be written");
     }

@@ -10,19 +10,27 @@
 
 #include "host.h"
 #include "json.h"
+#include "parallel.h"
 #include "query.h"
 
-char *stack_limit;
+uintptr_t main_stack_limit;
 
 /* ---- limits and faults ---- */
 
 void guard_stack(Interp *in) {
     char here;
-    if (stack_limit && &here < stack_limit)
+    if ((uintptr_t)&here < in->stack_limit)
         raise_fault(in, "call_depth", NULL, 0, 0, "evaluation is nested too deeply");
 }
 
+bool interp_cancelled(Interp *in) {
+    for (Cancel *c = in->cancel; c; c = c->up)
+        if (atomic_load_explicit(&c->on, memory_order_relaxed)) return true;
+    return false;
+}
+
 void charge(Interp *in, uint64_t steps) {
+    if (in->cancel && interp_cancelled(in)) raise_fault(in, "cancelled", NULL, 0, 0, "the task was cancelled");
     in->steps += steps;
     if (in->steps > in->max_steps) {
         in->steps = in->max_steps;
@@ -70,8 +78,8 @@ static void build_trace(Interp *in, Fault *f) {
             json_cstr(&b, shown(in->stack[fr->base + j], p->te->type));
         }
         buf_putc(&b, '}');
-        if (fr->site && i > 0) {
-            Module *m = in->frames[i - 1].d->mod;
+        if (fr->site && (i > 0 || in->root_mod)) {
+            Module *m = i > 0 ? in->frames[i - 1].d->mod : in->root_mod;
             int line, col;
             line_col(m->src, m->len, fr->site->start, &line, &col);
             buf_puts(&b, ",\"called_from\":");
@@ -108,6 +116,23 @@ NORETURN void raise_fault(Interp *in, const char *kind, Module *m, int start, in
         fprintf(stderr, "factory: internal error: unhandled fault: %s\n", msg);
         exit(70);
     }
+    longjmp(*in->handler, 1);
+}
+
+NORETURN void pass_fault(Interp *in, Fault *f) {
+    const char *inner = f->trace;
+    in->fault = *f;
+    if (!in->fault.mod && in->cur) {
+        in->fault.mod = in->cur_mod;
+        in->fault.start = in->cur->start;
+        in->fault.end = in->cur->end;
+    }
+    build_trace(in, &in->fault);
+    /* Join the two arrays. */
+    if (inner && strcmp(inner, "[]") != 0)
+        in->fault.trace = strcmp(in->fault.trace, "[]") == 0
+                              ? inner
+                              : arena_printf("%.*s,%s", (int)strlen(inner) - 1, inner, in->fault.trace + 1);
     longjmp(*in->handler, 1);
 }
 
@@ -202,6 +227,8 @@ void interp_init(Interp *in, Program *p, Host *host) {
     in->max_mem = DEFAULT_MAX_MEM;
     in->max_depth = DEFAULT_MAX_DEPTH;
     in->ret = v_unit();
+    in->task = "";
+    in->stack_limit = main_stack_limit;
 }
 
 static void obj_free_storage(Obj *o) {
@@ -423,6 +450,13 @@ static int64_t map_find(Interp *in, Obj *m, Value key, bool *found) {
     }
     charge(in, 1);
     return lo;
+}
+
+void map_append(Interp *in, Obj *m, Value key, Value val) {
+    obj_reserve(in, m, m->n + 1);
+    m->u.v[2 * m->n] = key;
+    m->u.v[2 * m->n + 1] = val;
+    m->n++;
 }
 
 void map_put(Interp *in, Obj *m, Value key, Value val) {
@@ -947,11 +981,11 @@ static void pop_frame(Interp *in) {
 
 static void at_expr(Interp *in, Expr *e) {
     in->cur = e;
-    in->cur_mod = in->depth ? in->frames[in->depth - 1].d->mod : NULL;
+    in->cur_mod = in->depth ? in->frames[in->depth - 1].d->mod : in->root_mod;
 }
 
 static Value *slot(Interp *in, int i) { return &in->stack[in->frames[in->depth - 1].base + i]; }
-static Module *cur_mod(Interp *in) { return in->depth ? in->frames[in->depth - 1].d->mod : NULL; }
+static Module *cur_mod(Interp *in) { return in->depth ? in->frames[in->depth - 1].d->mod : in->root_mod; }
 
 static void set_slot(Interp *in, int i, Value v) {
     if (i < 0) {
@@ -1027,8 +1061,9 @@ Value call_function(Interp *in, Decl *d, Value *args, Expr *site) {
     if (bad) {
         /* The caller is at fault, so report the call. */
         in->fault.contract = expr_source(bad->e);
-        bool has_caller = site && in->depth > 1;
-        Module *m = has_caller ? in->frames[in->depth - 2].d->mod : d->mod;
+        Module *caller = in->depth > 1 ? in->frames[in->depth - 2].d->mod : in->root_mod;
+        bool has_caller = site && caller;
+        Module *m = has_caller ? caller : d->mod;
         raise_fault(in, "requires_failed", m, has_caller ? site->start : bad->start,
                     has_caller ? site->end : bad->end, "a precondition of `%s` does not hold", d->name);
     }
@@ -1073,6 +1108,15 @@ static Value eval_aggregate(Interp *in, Expr *e) {
 
 #define MAX_ARGS 16
 
+Value apply_call(Interp *in, Expr *e, Value *a) {
+    at_expr(in, e);
+    if (e->decl) return call_function(in, e->decl, a, e);
+    charge(in, 1);
+    Value r = e->builtin->effect ? host_effect(in, e, a) : call_pure(in, e, a);
+    for (int i = 0; i < e->nargs; i++) decref(in, a[i]);
+    return r;
+}
+
 static Value eval_call(Interp *in, Expr *e) {
     Value small[MAX_ARGS], *a = small;
     /* Wide calls are rare; their array is an object so that a fault frees it. */
@@ -1082,18 +1126,31 @@ static Value eval_call(Interp *in, Expr *e) {
         a = wide.u.o->u.v;
     }
     for (int i = 0; i < e->nargs; i++) a[i] = eval(in, e->args[i]);
-    at_expr(in, e);
-    Value r;
-    if (e->decl) {
-        r = call_function(in, e->decl, a, e);
-        if (wide.k == V_OBJ) wide.u.o->n = 0; /* the callee consumed them */
-    } else {
-        charge(in, 1);
-        r = e->builtin->effect ? host_effect(in, e, a) : call_pure(in, e, a);
-        for (int i = 0; i < e->nargs; i++) decref(in, a[i]);
-        if (wide.k == V_OBJ) wide.u.o->n = 0;
-    }
+    Value r = apply_call(in, e, a);
+    if (wide.k == V_OBJ) wide.u.o->n = 0; /* already consumed */
     decref(in, wide);
+    return r;
+}
+
+/* parallel f(x) for x in xs */
+static Value eval_parallel(Interp *in, Expr *e) {
+    Expr *call = e->args[0];
+    Value xs = eval(in, e->args[1]);
+    int64_t n = xs.u.o->n;
+    if (n > INT64_MAX / 64 || (call->nargs && (size_t)n > in->max_mem / sizeof(Value) / (size_t)call->nargs))
+        take_mem(in, SIZE_MAX);
+    Value args = new_list(in, n * call->nargs);
+    for (int64_t i = 0; i < n; i++) {
+        set_slot(in, e->index, incref(xs.u.o->u.v[i]));
+        for (int j = 0; j < call->nargs; j++) {
+            Value v = eval(in, call->args[j]);
+            args.u.o->u.v[i * call->nargs + j] = v;
+        }
+    }
+    decref(in, xs);
+    at_expr(in, e);
+    Value r = run_tasks(in, &call, true, args.u.o->u.v, NULL, n);
+    decref(in, args);
     return r;
 }
 
@@ -1187,6 +1244,7 @@ static Value eval(Interp *in, Expr *e) {
         return r;
     }
     case E_CALL: return eval_call(in, e);
+    case E_PARALLEL: return eval_parallel(in, e);
     case E_RECORD:
     case E_VARIANT: at_expr(in, e); return eval_aggregate(in, e);
     case E_REFINE:
@@ -1226,6 +1284,39 @@ static bool eval_rhs(Interp *in, Expr *e, Value *out) {
     return true;
 }
 
+/* The invariants of a loop hold before each round and when the condition ends it. */
+static void check_invariants(Interp *in, Stmt *s) {
+    for (int i = 0; i < s->invariants.n; i++) {
+        Contract *c = &s->invariants.v[i];
+        if (condition(in, c->e)) continue;
+        in->fault.contract = expr_source(c->e);
+        raise_fault(in, "invariant_failed", cur_mod(in), c->start, c->end, "a loop invariant does not hold");
+    }
+}
+
+static void exec_parallel(Interp *in, Block *b) {
+    if (b->n == 0) return;
+    int total = 0;
+    Expr **calls = arena((size_t)b->n * sizeof *calls);
+    int *first = arena((size_t)b->n * sizeof *first);
+    for (int i = 0; i < b->n; i++) {
+        calls[i] = b->v[i]->e;
+        first[i] = total;
+        total += calls[i]->nargs;
+    }
+    Value args = new_list(in, total);
+    for (int i = 0; i < b->n; i++)
+        for (int j = 0; j < calls[i]->nargs; j++) {
+            Value v = eval(in, calls[i]->args[j]);
+            args.u.o->u.v[first[i] + j] = v;
+        }
+    at_expr(in, calls[0]);
+    Value r = run_tasks(in, calls, false, args.u.o->u.v, first, b->n);
+    decref(in, args);
+    for (int i = 0; i < b->n; i++) set_slot(in, b->v[i]->slot, incref(r.u.o->u.v[i]));
+    decref(in, r);
+}
+
 static Flow exec_for(Interp *in, Stmt *s) {
     /* A range is counted, not built. */
     bool range = s->e->kind == E_CALL && s->e->builtin && s->e->builtin->id == B_INT_RANGE;
@@ -1241,10 +1332,12 @@ static Flow exec_for(Interp *in, Stmt *s) {
     Flow f = FLOW_NEXT;
     for (; i < n; i++) {
         charge(in, 1);
+        check_invariants(in, s);
         set_slot(in, s->slot, range ? v_int(i) : incref(list.u.o->u.v[i]));
         f = exec_block(in, &s->body);
         if (f == FLOW_BREAK || f == FLOW_RETURN) break;
     }
+    if (i >= n) check_invariants(in, s);
     decref(in, list);
     return f == FLOW_RETURN ? f : FLOW_NEXT;
 }
@@ -1267,7 +1360,9 @@ static Flow exec(Interp *in, Stmt *s) {
         if (eval(in, s->e).u.i) return exec_block(in, &s->body);
         return s->has_else ? exec_block(in, &s->els) : FLOW_NEXT;
     case S_WHILE:
-        while (eval(in, s->e).u.i) {
+        for (;;) {
+            check_invariants(in, s);
+            if (!eval(in, s->e).u.i) break;
             charge(in, 1);
             Flow f = exec_block(in, &s->body);
             if (f == FLOW_RETURN) return f;
@@ -1275,6 +1370,7 @@ static Flow exec(Interp *in, Stmt *s) {
         }
         return FLOW_NEXT;
     case S_FOR: return exec_for(in, s);
+    case S_PARALLEL: exec_parallel(in, &s->body); return FLOW_NEXT;
     case S_MATCH: {
         v = eval(in, s->e);
         int tag = value_tag(v);

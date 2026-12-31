@@ -3,8 +3,8 @@ CC ?= cc
 CFLAGS ?= -O2 -g
 PREFIX ?= /usr/local
 
-override CFLAGS += -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Wpedantic -Wshadow
-LDLIBS += -lm -lpthread
+override CFLAGS += -std=c11 -D_XOPEN_SOURCE=700 -Wall -Wextra -Wpedantic -Wshadow
+LDLIBS += -lm -lpthread -ldl
 
 SRC := $(wildcard src/*.c)
 OBJ := $(SRC:src/%.c=build/%.o)
@@ -20,6 +20,10 @@ build/%.o: src/%.c $(wildcard src/*.h) | build
 # The same program with address and undefined-behaviour checks.
 build/factory-san: $(SRC) $(wildcard src/*.h) | build
 	$(CC) $(CFLAGS) -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $(SRC) $(LDLIBS)
+
+# And with data race checks.
+build/factory-tsan: $(SRC) $(wildcard src/*.h) | build
+	$(CC) $(CFLAGS) -O1 -fsanitize=thread -o $@ $(SRC) $(LDLIBS)
 
 build:
 	mkdir -p build

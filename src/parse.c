@@ -20,7 +20,7 @@ typedef enum {
     T_AND, T_OR, T_BANG,
     T_IMPORT, T_CONST, T_RECORD, T_ENUM, T_FN, T_REQUIRES, T_ENSURES, T_LET, T_VAR, T_IF, T_ELSE,
     T_WHILE, T_FOR, T_IN, T_MATCH, T_RETURN, T_EXPECT, T_BREAK, T_CONTINUE, T_TRY, T_HOLE,
-    T_TRUE, T_FALSE, T_UNIT,
+    T_PARALLEL, T_INVARIANT, T_TRUE, T_FALSE, T_UNIT,
     T_BAD
 } Tok;
 
@@ -32,7 +32,7 @@ static const struct {
     {"requires", T_REQUIRES}, {"ensures", T_ENSURES}, {"let", T_LET}, {"var", T_VAR}, {"if", T_IF},
     {"else", T_ELSE}, {"while", T_WHILE}, {"for", T_FOR}, {"in", T_IN}, {"match", T_MATCH},
     {"return", T_RETURN}, {"expect", T_EXPECT}, {"break", T_BREAK}, {"continue", T_CONTINUE},
-    {"try", T_TRY}, {"hole", T_HOLE}, {"true", T_TRUE}, {"false", T_FALSE}, {"unit", T_UNIT},
+    {"try", T_TRY}, {"parallel", T_PARALLEL}, {"invariant", T_INVARIANT}, {"hole", T_HOLE}, {"true", T_TRUE}, {"false", T_FALSE}, {"unit", T_UNIT},
 };
 
 typedef struct {
@@ -635,6 +635,11 @@ static Expr *parse_binary(Parser *p, int min_level) {
 }
 
 static Expr *parse_expr(Parser *p) {
+    if (at(p, T_PARALLEL)) {
+        diag(p->m, SEV_ERROR, "BAD_PARALLEL", cur(p)->start, cur(p)->end,
+             "`parallel` must be the whole right-hand side of `let`, `var` or `set`");
+        bail(p);
+    }
     if (at(p, T_TRY)) {
         diag(p->m, SEV_ERROR, "BAD_TRY", cur(p)->start, cur(p)->end,
              "`try` must be the whole right-hand side of `let`, `var` or `set`, or a whole statement");
@@ -648,6 +653,21 @@ static Expr *parse_expr(Parser *p) {
 
 /* The right-hand side of a statement, where `try` is allowed. */
 static Expr *parse_rhs(Parser *p) {
+    if (at(p, T_PARALLEL)) {
+        Expr *e = new_expr(E_PARALLEL, advance(p)->start);
+        e->args = arena(2 * sizeof *e->args);
+        e->nargs = 2;
+        e->args[0] = parse_expr(p);
+        need(p, T_FOR, "`for name in list`");
+        Token *t = need(p, T_LOWER, "a name in lower_snake_case");
+        e->name = t->text;
+        e->name_start = t->start;
+        e->name_end = t->end;
+        need(p, T_IN, "`in`");
+        e->args[1] = parse_expr(p);
+        e->end = prev(p)->end;
+        return e;
+    }
     if (!at(p, T_TRY)) return parse_expr(p);
     Expr *e = new_expr(E_TRY, advance(p)->start);
     e->args = arena(sizeof *e->args);
@@ -710,6 +730,16 @@ static Arm *parse_arm(Parser *p) {
 
 static Stmt *parse_stmt(Parser *p);
 
+static void parse_invariants(Parser *p, Contracts *out) {
+    while (at(p, T_INVARIANT)) {
+        Contract c = {0};
+        c.start = advance(p)->start;
+        c.e = parse_expr(p);
+        c.end = prev(p)->end;
+        vec_push(*out, c);
+    }
+}
+
 static void parse_if(Parser *p, Stmt *s) {
     s->kind = S_IF;
     s->e = parse_expr(p);
@@ -755,6 +785,7 @@ static Stmt *parse_stmt(Parser *p) {
         advance(p);
         s->kind = S_WHILE;
         s->e = parse_expr(p);
+        parse_invariants(p, &s->invariants);
         parse_block(p, &s->body);
         semi = false;
         break;
@@ -764,6 +795,13 @@ static Stmt *parse_stmt(Parser *p) {
         need_ident(p, s);
         need(p, T_IN, "`in`");
         s->e = parse_expr(p);
+        parse_invariants(p, &s->invariants);
+        parse_block(p, &s->body);
+        semi = false;
+        break;
+    case T_PARALLEL:
+        advance(p);
+        s->kind = S_PARALLEL;
         parse_block(p, &s->body);
         semi = false;
         break;
@@ -886,6 +924,12 @@ static void decl_name(Parser *p, Decl *d, Tok k, const char *wanted) {
     d->name = t->text;
     d->name_start = t->start;
     d->name_end = t->end;
+    if (!accept(p, T_LT)) return;
+    do {
+        if (d->tparams.n == 4) fail(p, "at most four type parameters");
+        vec_push(d->tparams, need(p, T_UPPER, "a type parameter such as T")->text);
+    } while (accept(p, T_COMMA));
+    need(p, T_GT, "`>`");
 }
 
 static void parse_decl(Parser *p) {
@@ -949,6 +993,7 @@ static void parse_decl(Parser *p) {
     } else if (accept(p, T_CONST)) {
         d->kind = D_CONST;
         decl_name(p, d, T_LOWER, "a constant name in lower_snake_case");
+        if (d->tparams.n) fail(p, "no type parameters on a constant");
         need(p, T_COLON, "`:` and a type");
         d->te = parse_type(p);
         need(p, T_ASSIGN, "`=`");

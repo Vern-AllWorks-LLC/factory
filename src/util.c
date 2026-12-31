@@ -4,6 +4,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -113,10 +114,14 @@ typedef struct Chunk {
 } Chunk;
 
 static Chunk *chunks;
+/* Parallel tasks allocate messages and names here. */
+static pthread_mutex_t arena_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t intern_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void *arena(size_t n) {
     const size_t align = sizeof(max_align_t);
     n = (n + align - 1) / align * align;
+    pthread_mutex_lock(&arena_lock);
     if (!chunks || chunks->cap - chunks->used < n) {
         size_t cap = n > 65536 ? n : 65536;
         Chunk *c = xmalloc(sizeof *c + cap);
@@ -127,6 +132,7 @@ void *arena(size_t n) {
     }
     void *p = (char *)chunks->data + chunks->used;
     chunks->used += n;
+    pthread_mutex_unlock(&arena_lock);
     memset(p, 0, n);
     return p;
 }
@@ -161,13 +167,17 @@ const char *intern(const char *s, size_t n) {
     uint32_t h = 2166136261u;
     for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)s[i]) * 16777619u;
     Interned **slot = &interned[h % INTERN_BUCKETS];
-    for (Interned *e = *slot; e; e = e->next)
-        if (e->n == n && memcmp(e->s, s, n) == 0) return e->s;
-    Interned *e = arena(sizeof *e);
-    e->n = n;
-    e->s = arena_strn(s, n);
-    e->next = *slot;
-    *slot = e;
+    pthread_mutex_lock(&intern_lock);
+    Interned *e = *slot;
+    while (e && !(e->n == n && memcmp(e->s, s, n) == 0)) e = e->next;
+    if (!e) {
+        e = arena(sizeof *e);
+        e->n = n;
+        e->s = arena_strn(s, n);
+        e->next = *slot;
+        *slot = e;
+    }
+    pthread_mutex_unlock(&intern_lock);
     return e->s;
 }
 
