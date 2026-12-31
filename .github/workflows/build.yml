@@ -120,7 +120,7 @@ jobs:
         with:
           msystem: ${{ matrix.msystem }}
           install: make zip diffutils
-          pacboy: cc:p python:p python-pip:p python-wheel:p python-setuptools:p go:p rust:p perl:p
+          pacboy: cc:p python:p python-pip:p python-wheel:p python-setuptools:p go:p rust:p perl:p make:p
           path-type: inherit
       - run: make -j4 CFLAGS=-O2 all lib
       - run: make test CFLAGS=-O2

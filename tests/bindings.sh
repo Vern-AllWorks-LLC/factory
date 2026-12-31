@@ -32,7 +32,7 @@ java_() {
 native() { if [ $so = dll ]; then cygpath -m "$1"; else echo "$1"; fi; }
 go_() { have go go && (cd bindings/go && go vet . && go test -count=1 .); }
 rust() { have cargo rust && (cd bindings/rust && CARGO_TARGET_DIR="$T/rust" cargo test -q 2>&1 | tail -30 | tee "$T/rust.log" && ! grep -q 'FAILED\|error' "$T/rust.log"); }
-perl_() { have perl perl && (cd bindings/perl && perl Makefile.PL > "$T/perl.log" 2>&1 && make >> "$T/perl.log" 2>&1 || { tail -20 "$T/perl.log"; exit 1; }) && (cd bindings/perl && make -s test 2>&1 | tail -3 | tee "$T/perl.out" && grep -q 'Result: PASS' "$T/perl.out"); r=$?; (cd bindings/perl && make -s veryclean > /dev/null 2>&1); return $r; }
+perl_() { mk="make"; [ $so != dll ] || mk="mingw32-make"; have perl perl && have $mk perl || return 0; (cd bindings/perl && perl Makefile.PL MAKE=$mk > "$T/perl.log" 2>&1 && $mk >> "$T/perl.log" 2>&1 || { tail -20 "$T/perl.log"; exit 1; }) && (cd bindings/perl && $mk -s test 2>&1 | tail -3 | tee "$T/perl.out" && grep -q 'Result: PASS' "$T/perl.out"); r=$?; (cd bindings/perl && $mk -s veryclean > /dev/null 2>&1); return $r; }
 
 bash_() { have bash bash && FACTORY=$tool bash bindings/bash/test.sh; }
 powershell() {

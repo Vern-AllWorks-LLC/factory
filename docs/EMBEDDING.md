@@ -10,10 +10,10 @@ A program in another language can load a Factory program, call its functions, an
 | Java 11+ | `bindings/java` | Jar for Linux, macOS and Windows, or AAR for Android 8+ |
 | Go 1.21+ | `bindings/go` | `go get github.com/Vern-AllWorks-LLC/factory/bindings/go`; needs a C compiler |
 | Rust | `bindings/rust` | `factory-lang = { git = "https://github.com/Vern-AllWorks-LLC/factory" }`; needs a C compiler |
-| Perl 5 | `bindings/perl` | `perl Makefile.PL && make && make install`; needs a C compiler |
+| Perl 5 | `bindings/perl` | `perl Makefile.PL && make && make install`, on Windows with `mingw32-make`; needs a C compiler |
 | TypeScript, JavaScript | `bindings/typescript` | npm package in the downloads, for Node.js 18+; needs `factory` |
 | PHP 7.4+ | `bindings/php` | In the downloads; needs `factory` and `proc_open` |
-| Bash 3.2+ | `bindings/bash/factory.sh` | One file, in the downloads; needs `factory` |
+| Bash 3.2+ | `bindings/bash/factory.sh` | One file, in the downloads; needs `factory`, and on Windows Bash 4+ |
 | PowerShell 5.1+ | `bindings/powershell/Factory` | Module in the downloads; needs `factory` |
 | Swift, Objective-C | XCFramework in the downloads | `import Factory` |
 

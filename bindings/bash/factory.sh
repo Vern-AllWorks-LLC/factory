@@ -13,7 +13,7 @@
 #
 # For a single call, `factory call FILE FUNCTION ARGUMENTS OPTIONS` is enough.
 # Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License.
-# shellcheck shell=bash disable=SC2034
+# shellcheck shell=bash disable=SC2034,SC2154
 
 # Print a text as a JSON string.
 factory_text() {
@@ -43,12 +43,19 @@ _factory_next() {
 factory_start() {
     local dir
     [[ -z ${_factory_pid:-} ]] || { echo 'factory_start: a program is running; call factory_stop first' >&2; return 1; }
-    dir=$(mktemp -d "${TMPDIR:-/tmp}/factory.XXXXXX") || return 1
-    mkfifo "$dir/in" "$dir/out" || return 1
-    "${FACTORY:-factory}" serve "$1" < "$dir/in" > "$dir/out" 8>&- 9>&- &
-    _factory_pid=$!
-    exec 8> "$dir/in" 9< "$dir/out"
-    rm -rf "$dir"
+    if ((BASH_VERSINFO[0] >= 4)) && [[ -z ${_factory_fifos:-} ]]; then
+        # In eval, because Bash 3 cannot read it.
+        eval 'coproc _factory_pipes { exec "${FACTORY:-factory}" serve "$1" 8>&- 9>&-; }' || return 1
+        _factory_pid=$!
+        eval "exec 8>&${_factory_pipes[1]} 9<&${_factory_pipes[0]} ${_factory_pipes[1]}>&- ${_factory_pipes[0]}<&-"
+    else
+        dir=$(mktemp -d "${TMPDIR:-/tmp}/factory.XXXXXX") || return 1
+        mkfifo "$dir/in" "$dir/out" || return 1
+        "${FACTORY:-factory}" serve "$1" < "$dir/in" > "$dir/out" 8>&- 9>&- &
+        _factory_pid=$!
+        exec 8> "$dir/in" 9< "$dir/out"
+        rm -rf "$dir"
+    fi
     IFS= read -r _factory_line <&9
     _factory_next
     if [[ $_factory_field == ready ]]; then

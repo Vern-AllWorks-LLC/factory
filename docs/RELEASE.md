@@ -27,5 +27,6 @@ The programs are not signed by Apple or Microsoft. On macOS, clear the download 
 ## Security fixes
 
 - Decoding `{"": ...}` as a `Result` crashed the program. Anything that decodes a `Result` from JSON it does not control should be updated.
+- On macOS, a program started by `process.run` that ended without reading its input could end Factory too.
 - `random.int` without a seed now takes its numbers from the operating system. They were predictable before to someone who saw enough of them, so replace passwords and tokens that were made with it.
 - The `factory` program, and programs made with `factory build`, use the usual defences of compilers and linkers.
