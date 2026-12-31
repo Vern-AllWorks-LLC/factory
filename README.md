@@ -82,6 +82,10 @@ order 7 is shipped by Ox Cart, total 4998 cents
 
 Version 0.1.0. The language may still change. Contracts are tested, not proved: a passing search is evidence, not a guarantee. The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
 
+## Authors
+
+Created, owned and maintained by levyn cabanero ([@vernallworksllc](https://github.com/vernallworksllc)). See [AUTHORS](AUTHORS).
+
 ## License
 
 MIT. Copyright (c) 2026 [Vern AllWorks LLC](https://vernallworks.com). See [LICENSE](LICENSE).
