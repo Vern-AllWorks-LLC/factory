@@ -1,0 +1,58 @@
+// What the security scan must leave alone.
+const token_url: Text = "https://example.com/token";
+
+const password_hint: Text = "the name of your first pet";
+
+const secret_name: Text = "SERVICE_API_KEY";
+
+const secret: Text = "SERVICE_API_KEY";
+
+const local: Text = "http://localhost:8080/";
+
+const greeting: Text = "select one of them from the list";
+
+// allow HARDCODED_SECRET: the example key of the documentation of AWS
+const example: Text = "AKIAIOSFODNN7EXAMPLE";
+
+fn site(page: Int, term: Text) -> Text {
+    let encoded: Text = url.encode(term);
+    return "https://example.com/" ++ int.to_text(page) ++ "?q=" ++ encoded ++ "&s=" ++ url.encode(
+        term,
+    );
+}
+
+fn item(name: Text) -> Text {
+    let safe: Text = html.escape(name);
+    var out: Text = "<li>";
+    set out = out ++ safe;
+    return out ++ "</li>" ++ "<br>";
+}
+
+fn compare(a: Text, b: Text) -> Text {
+    return a ++ " < " ++ b ++ " > 1";
+}
+
+fn update(name: Text) -> Text {
+    return "Update " ++ name ++ " when you can";
+}
+
+fn trusted(cell: Text) -> Text {
+    // allow HTML_INJECTION: the caller passes HTML
+    return "<td>" ++ cell ++ "</td>";
+}
+
+fn list_files(process: Process, name: Text) -> Result<ProcessOutput, Text> {
+    return process.run(process, ["sh", "-c", "ls -- \"$1\"", "sh", name], "", 1000);
+}
+
+fn sign_in(console: Console, password: Text) -> Unit {
+    console.print(
+        console,
+        "the password has " ++ int.to_text(text.length(password)) ++ " characters",
+    );
+}
+
+test "links and pages" {
+    expect site(1, "a b&c") == "https://example.com/1?q=a%20b%26c&s=a%20b%26c";
+    expect item("<b>") == "<li>&lt;b&gt;</li><br>";
+}

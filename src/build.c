@@ -23,6 +23,15 @@ extern const char embedded_headers[], embedded_headers_end[];
 extern const char embedded_manifest[], embedded_manifest_end[];
 #endif
 
+/* The usual defences, in case the C underneath has a mistake after all. */
+#if defined(_WIN32)
+#define HARDENING "-fstack-protector-strong", "-Wl,--dynamicbase,--nxcompat,--high-entropy-va",
+#elif defined(__APPLE__)
+#define HARDENING "-fstack-protector-strong", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=2", "-fPIE",
+#else
+#define HARDENING "-fstack-protector-strong", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=2", "-fPIE", "-pie", "-Wl,-z,relro,-z,now,-z,noexecstack",
+#endif
+
 typedef struct {
     Buf *b;
     Decl *d;
@@ -700,8 +709,9 @@ static int compile(const char *dir, const char *output) {
 #else
     const char *cc = "cc";
 #endif
-    if (getenv("CC") && *getenv("CC")) cc = getenv("CC");
-    const char *const argv[] = {cc, "-O2", "-std=c11", "-D_XOPEN_SOURCE=700", "-w", "-ffp-contract=off", "-I", dir, "-o", output,
+    const char *chosen = getenv("CC");
+    if (chosen && *chosen) cc = chosen;
+    const char *const argv[] = {cc, "-O2", "-std=c11", "-D_XOPEN_SOURCE=700", "-w", "-ffp-contract=off", HARDENING "-I", dir, "-o", output,
                                 S("%s/program.c", dir), S("%s/runtime.a", dir),
 #ifdef _WIN32
                                 S("%s/manifest.o", dir), "-static", "-lm", "-lpthread", "-lbcrypt", "-lwinhttp", NULL};
@@ -753,10 +763,10 @@ int cmd_build(Program *p, const char *output, bool tests, bool emit_c, int argc,
     if (!dir) return fail_build("cannot make a temporary folder");
     const char *names[] = {S("%s/program.c", dir), S("%s/factory_native.h", dir), S("%s/runtime.a", dir), S("%s/manifest.o", dir)};
     bool ok = put_file(names[0], buf_str(&src), src.len) &&
-              put_file(names[1], embedded_headers, (size_t)(embedded_headers_end - embedded_headers)) &&
-              put_file(names[2], embedded_runtime, (size_t)(embedded_runtime_end - embedded_runtime));
+              put_file(names[1], embedded_headers, (size_t)((uintptr_t)embedded_headers_end - (uintptr_t)embedded_headers)) &&
+              put_file(names[2], embedded_runtime, (size_t)((uintptr_t)embedded_runtime_end - (uintptr_t)embedded_runtime));
 #ifdef _WIN32
-    ok = ok && put_file(names[3], embedded_manifest, (size_t)(embedded_manifest_end - embedded_manifest));
+    ok = ok && put_file(names[3], embedded_manifest, (size_t)((uintptr_t)embedded_manifest_end - (uintptr_t)embedded_manifest));
 #endif
     r = ok ? compile(dir, output) : fail_build("cannot write the temporary files");
     for (int i = 0; i < 4; i++) os_remove_file(names[i]);

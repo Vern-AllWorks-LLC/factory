@@ -65,8 +65,47 @@ for s in *.snip; do
     has "diagnostic $code" "\"code\":\"$code\""
 done
 for code in $("$F" explain | awk '{print $1}'); do
+    case $code in KNOWN_VULNERABILITY | SCAN_INCOMPLETE) continue ;; esac # in cve_test.c
     [ -f "$code.snip" ] && good || bad "no snippet for $code"
 done
+
+# --- the security scan: findings, what it leaves alone, and decisions
+for f in "$HERE"/../samples/*/*.fact; do
+    n=${f#"$HERE/../"}
+    run 0 "check $n" "$F" check --strict "$f"
+    run 0 "test $n" "$F" test --cases 50 "$f"
+done
+run 0 security-fine "$F" check --strict "$HERE/security.fact"
+run 0 flaws "$F" check flaws.fact
+[ "$(printf '%s\n' "$out" | grep -c ': security\[')" = "$(grep -c '// flaw' flaws.fact)" ] && good || bad "flaws: not all of them" "$out"
+printf '%s\n' "$out" | sed -n 's/^flaws.fact:\([0-9]*\):.*: security\[\([A-Z_]*\)\].*/\1 \2/p' > found.txt
+awk '/^ *\/\/ flaw /{code=$3; getline; while ($0 ~ /^ *\/\//) getline; print NR, code}' flaws.fact > wanted.txt
+run 0 flaws-places diff found.txt wanted.txt
+run 1 flaws-strict "$F" check --strict flaws.fact
+run 0 flaws-json "$F" check --json flaws.fact
+has flaws-json '"category":"security","cwe":"CWE-89"'
+run 2 security-mode env FACTORY_SECURITY=paranoid "$F" check flaws.fact
+printf 'fn main(console: Console) -> Int {\n    console.print(console, "<b>" ++ option.or(console.read_line(console), "") ++ "</b>");\n    return 0;\n}\n' > page.fact
+out=$(echo '<i>' | "$F" run page.fact 2> /dev/null); has security-run-output '<b><i></b>'; hasnt security-run-quiet HTML_INJECTION
+out=$(echo '<i>' | "$F" run page.fact 2>&1); has security-run 'security[HTML_INJECTION]'
+run 0 security-fix-not-default "$F" fix page.fact --write
+run 0 security-still "$F" check page.fact
+has security-still HTML_INJECTION
+run 0 security-fix-advanced env FACTORY_SECURITY=advanced "$F" fix page.fact --write
+has security-fix-advanced 'applied 1 fix; 0 errors and 0 security findings left'
+run 0 security-fixed "$F" check --strict page.fact
+case $(uname -s) in MINGW* | MSYS*) root=C:/ ;; *) root=/ ;; esac # the shell of MSYS2 would replace a plain /
+run 0 security-grant "$F" run stdout.fact --allow-read=$root
+has security-grant 'opens far more'
+
+# --- calls from other languages
+run 0 call "$F" call "$HERE/embed/shop.fact" divide '{"a":7,"b":2}'
+has call '"result":3'
+run 3 call-fault "$F" call "$HERE/embed/shop.fact" divide '{"a":7,"b":0}'
+run 2 call-unknown "$F" call "$HERE/embed/shop.fact" nothing
+run 1 call-broken "$F" call "$HERE/diagnostics.txt" f
+out=$(printf 'call\ttotal\t{"lines":[{"sku":"bolt","count":4}]}\nok\t25\n\nnonsense\ncall\ttotal\t{"lines":[{"sku":"bolt","count":4}]}\t\nerror\t"gone"\ncall\ttotal\t{"lines":[{"sku":"bolt","count":4}]}' | "$F" serve "$HERE/embed/shop.fact" | cut -f1-3)
+for w in 'foreign	price	{"sku":"bolt"}' 'result	{"Ok":100}' 'fault	bad_request' 'result	{"Err":"gone"}' 'result	{"Err":"the caller went away"}'; do has "serve $w" "$w"; done
 
 # --- code in the documentation checks
 awk -v dir="$T" '/^```factory$/{n++; on=1; next} /^```$/{on=0} on{print > (dir "/doc" n ".fact")}' "$HERE/../README.md" "$HERE/../docs/LANGUAGE.md" "$HERE/../docs/EMBEDDING.md"
@@ -242,6 +281,11 @@ has timeout 'timed out'
 run 0 no-program "$F" run proc.fact --allow-run=nosuch --allow-env=SHOWN -- nosuch
 has no-program 'No such file'
 run 3 other-program "$F" run proc.fact --allow-run=sleep --allow-env=SHOWN -- sh -c true
+lost=0
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do # it ends without reading its input
+    "$F" run proc.fact --allow-run=true --allow-env=SHOWN -- true > /dev/null 2>&1 || lost=$((lost + 1))
+done
+[ $lost = 0 ] && good || bad "input that is not read: $lost of 30 runs failed"
 run 3 other-variable "$F" run proc.fact --allow-run=true --allow-env=OTHER -- true
 
 for e in 'Some(console) == Some(console)' '[console] == [console]' 'console == console' 'list.contains([], console)' 'json.encode(console) == ""'; do

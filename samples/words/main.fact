@@ -1,0 +1,85 @@
+// The most common words of text files, which are read side by side.
+// Usage: main.fact -- FILE...
+record Count {
+    word: Text,
+    times: Int,
+}
+
+fn main(args: List<Text>, console: Console, files: FileRead) -> Int {
+    let pages: List<Result<Text, Text>> = parallel file_text(files, name) for name in args;
+    var counts: Map<Text, Int> = map.empty();
+    var status: Int = 0;
+    for page in pages {
+        match page {
+            Ok(content) => {
+                set counts = tally(counts, words(content));
+            }
+            Err(problem) => {
+                console.error(console, problem);
+                set status = 1;
+            }
+        }
+    }
+    for c in top(counts, 10) {
+        console.print(console, int.to_text(c.times) ++ " " ++ c.word);
+    }
+    return status;
+}
+
+fn file_text(files: FileRead, name: Text) -> Result<Text, Text> {
+    return file.read(files, name);
+}
+
+fn words(content: Text) -> List<Text> {
+    var found: List<Text> = [];
+    var letters: List<Text> = [];
+    for c in text.chars(text.lower(content) ++ " ") {
+        let code: Int = text.code(c);
+        if (code >= 97 && code <= 122) || code > 191 || c == "'" {
+            set letters = list.push(letters, c);
+        } else if list.length(letters) > 0 {
+            set found = list.push(found, text.join(letters, ""));
+            set letters = [];
+        }
+    }
+    return found;
+}
+
+fn tally(counts: Map<Text, Int>, found: List<Text>) -> Map<Text, Int> {
+    var out: Map<Text, Int> = counts;
+    for word in found {
+        set out = map.set(out, word, option.or(map.get(out, word), 0) + 1);
+    }
+    return out;
+}
+
+// The words that occur most, and in alphabetical order when they tie.
+fn top(counts: Map<Text, Int>, most: Int) -> List<Count>
+    requires most >= 0
+{
+    var levels: Map<Int, List<Text>> = map.empty();
+    for word in map.keys(counts) {
+        let times: Int = option.or(map.get(counts, word), 0);
+        set levels = map.set(levels, times, list.push(option.or(map.get(levels, times), []), word));
+    }
+    var out: List<Count> = [];
+    for times in list.reverse(map.keys(levels)) {
+        for word in option.or(map.get(levels, times), []) {
+            if list.length(out) < most {
+                set out = list.push(out, Count(word: word, times: times));
+            }
+        }
+    }
+    return out;
+}
+
+test "counting" {
+    let counts: Map<Text, Int> = tally(map.empty(), words("The cat. The DOG, a cat; Zoë's zoo\n"));
+    expect top(counts, 3) == [
+        Count(word: "cat", times: 2),
+        Count(word: "the", times: 2),
+        Count(word: "a", times: 1),
+    ];
+    expect map.has(counts, "zoë's");
+    expect words("") == [];
+}

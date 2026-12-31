@@ -1,0 +1,98 @@
+// Checks that the links of a web page work, eight at a time.
+// Usage: main.fact -- URL. Only links to granted hosts are followed.
+const patience: Int = 10000;
+
+fn main(args: List<Text>, console: Console, net: Net, clock: Clock) -> Int {
+    let page: Text = option.or(list.get(args, 0), "");
+    match fetch(net, "GET", page) {
+        Ok(reply) => {
+            let host: Text = origin(page);
+            let found: List<Text> = links(option.or(bytes.to_text(reply.body), ""), host);
+            let checks: List<Option<Result<HttpResponse, Text>>> = parallel within(clock, patience * 6) fetch(
+                net,
+                "HEAD",
+                url,
+            ) for url in found;
+            var broken: Int = 0;
+            for i in int.range(0, list.length(found)) {
+                let verdict: Text = judge(option.or(list.at(checks, i), Err("no answer in time")));
+                if verdict != "ok" {
+                    set broken = broken + 1;
+                }
+                console.print(console, verdict ++ "  " ++ list.at(found, i));
+            }
+            console.print(
+                console,
+                int.to_text(list.length(found)) ++ " links, " ++ int.to_text(broken) ++ " broken",
+            );
+            return int.min(broken, 1);
+        }
+        Err(problem) => {
+            console.error(console, problem);
+            return 2;
+        }
+    }
+}
+
+fn fetch(net: Net, method: Text, url: Text) -> Result<HttpResponse, Text> {
+    return net.request(
+        net,
+        HttpRequest(
+            method: method,
+            url: url,
+            headers: map.empty(),
+            body: bytes.from_text(""),
+            timeout_ms: patience,
+        ),
+    );
+}
+
+fn judge(reply: Result<HttpResponse, Text>) -> Text {
+    match reply {
+        Ok(answer) => {
+            if answer.status < 400 {
+                return "ok";
+            }
+            return "status " ++ int.to_text(answer.status);
+        }
+        Err(problem) => {
+            return problem;
+        }
+    }
+}
+
+// "https://a.b/c/d" comes from "https://a.b".
+fn origin(url: Text) -> Text {
+    let parts: List<Text> = text.split(url, "/");
+    if list.length(parts) < 3 {
+        return url;
+    }
+    return text.join(list.slice(parts, 0, 3), "/");
+}
+
+// The links of a page to its own site, each once.
+fn links(page: Text, host: Text) -> List<Text> {
+    var found: List<Text> = [];
+    let pieces: List<Text> = text.split(page, "href=\"");
+    for i in int.range(1, list.length(pieces)) {
+        let target: Text = html.unescape(list.at(text.split(list.at(pieces, i), "\""), 0));
+        var url: Text = list.at(text.split(target, "#"), 0);
+        if text.starts_with(url, "/") && !text.starts_with(url, "//") {
+            set url = host ++ url;
+        }
+        if text.starts_with(url, host ++ "/") && !list.contains(found, url) {
+            set found = list.push(found, url);
+        }
+    }
+    return found;
+}
+
+test "links of a page" {
+    let page: Text = "<a href=\"/a?x=1&amp;y=2\">a</a> <a href=\"/a?x=1&amp;y=2#top\">b</a> <a href=\"https://example.com/b\">c</a> <a href=\"https://example.com.evil.test/\">d</a> <a href=\"//other.test/\">e</a> <a href=\"#here\">f</a>";
+    expect links(page, "https://example.com") == [
+        "https://example.com/a?x=1&y=2",
+        "https://example.com/b",
+    ];
+    expect origin("https://example.com/a/b") == "https://example.com";
+    expect judge(Err("no answer in time")) == "no answer in time";
+}

@@ -111,7 +111,7 @@ static bool gen(Gen *g, Type *t, int depth, Value *out) {
     }
     case TY_TEXT: return *out = gen_text(g), true;
     case TY_BYTES: {
-        char data[64];
+        char data[64] = {0};
         size_t n = pick(g, (uint64_t)(g->size < 63 ? g->size : 63) + 1);
         for (size_t i = 0; i < n; i++) data[i] = (char)(pick(g, 3) ? 'a' + (int)pick(g, 4) : (int)pick(g, 256));
         return *out = new_bytes(in, data, n), true;

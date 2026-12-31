@@ -5,7 +5,7 @@
 
 #include "util.h"
 
-#define FACTORY_VERSION "0.3.0"
+#define FACTORY_VERSION "0.4.0"
 
 typedef struct Decl Decl;
 typedef struct Module Module;
@@ -260,6 +260,7 @@ typedef struct {
     const char *expected, *actual;
     VEC(Fix) fixes;
     VEC(ScopeEntry) scope;
+    int cwe; /* above zero for a finding of the security scan: its CWE number */
 } Diag;
 
 struct Program {
@@ -275,6 +276,7 @@ struct Program {
     int mute;        /* above zero, diagnostics are only counted */
     int muted_errors;
     int errors, warnings, holes;
+    int security; /* warnings of the security scan */
 };
 
 Diag *diag(Module *m, Severity sev, const char *code, int start, int end, const char *fmt, ...)
@@ -283,6 +285,9 @@ void diag_fix(Diag *d, FixKind kind, int start, int end, const char *text, const
 void line_col(const char *src, int len, int off, int *line, int *col);
 void diags_json(Program *p, Buf *out);
 void diags_text(Program *p, Buf *out);
+/* Only the findings of the security scan. */
+void security_json(Program *p, Buf *out);
+void security_text(Program *p, Buf *out);
 /* Explanation for a diagnostic code, or NULL. */
 const char *diag_explain(const char *code);
 void diag_codes(Buf *out);

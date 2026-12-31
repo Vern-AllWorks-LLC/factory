@@ -249,6 +249,9 @@ void http_close(HttpStream *s) {
     free(s);
 }
 
+/* WinHTTP is updated with Windows. */
+const char *http_library(void) { return ""; }
+
 const char *http_send(HttpCall *c, HttpReply *r) {
     const char *error = NULL;
     HttpStream *s = http_open(c, &error);

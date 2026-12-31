@@ -1,0 +1,56 @@
+// Each flaw is on the line after its comment.
+// flaw HARDCODED_SECRET
+const api_key: Text = "correct-horse-battery";
+
+// flaw HARDCODED_SECRET
+const listed: List<Text> = ["a", "see -----BEGIN RSA PRIVATE KEY-----"];
+
+// flaw HARDCODED_SECRET
+const database: Text = "postgres://admin:letmein@db.example.com/x";
+
+record User {
+    name: Text,
+    password: Text,
+}
+
+fn log(console: Console, user: User) -> Unit {
+    // flaw SECRET_EXPOSED
+    console.print(console, "new user " ++ json.encode([user.name, user.password]));
+}
+
+fn find(name: Text, column: Text) -> Text {
+    let tail: Text = " limit " ++ int.to_text(3);
+    // flaw SQL_INJECTION
+    return "SELECT id FROM users WHERE name = '" ++ name ++ "'" ++ tail;
+}
+
+// It becomes unsafe in the loop.
+fn table(cells: List<Text>) -> Text {
+    var row: Text = "";
+    for cell in cells {
+        // flaw HTML_INJECTION
+        set row = "<td>" ++ cell ++ "</td>";
+    }
+    return row;
+}
+
+fn joined(title: Text) -> Text {
+    // flaw HTML_INJECTION
+    return text.join(["<h1>", title, "</h1>"], "");
+}
+
+fn search(term: Text) -> Text {
+    let escaped: Text = html.escape(term);
+    // flaw URL_INJECTION
+    return "https://example.com/search?q=" ++ escaped;
+}
+
+// flaw INSECURE_URL
+const feed: Text = "http://feeds.example.org/";
+
+fn act(process: Process, name: Text) -> Result<ProcessOutput, Text> {
+    let command: Text = "echo " ++ name;
+    // flaw COMMAND_INJECTION
+    // allow COMMAND_INJECTION
+    return process.run(process, ["/bin/bash", "-c", command], "", 1000);
+}

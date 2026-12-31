@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bridge.h"
 #include "build.h"
 #include "json.h"
 #include "launch.h"
@@ -12,6 +13,7 @@
 #include "mcp.h"
 #include "prove.h"
 #include "query.h"
+#include "secure.h"
 #include "testgen.h"
 
 static const char usage[] =
@@ -26,6 +28,8 @@ static const char usage[] =
     "  factory replay FILE JOURNAL [--json] [--allow-changed]\n"
     "  factory build FILE --output OUT [GRANT...] [LIMIT...] [--tests | --emit-c]\n"
     "                                             a native program; the grants are fixed in it\n"
+    "  factory call FILE FUNCTION [ARGUMENTS [OPTIONS]]   one function, with JSON in and out\n"
+    "  factory serve FILE                         calls over stdio, for other languages\n"
     "  factory query FILE symbols | node ID | at LINE:COLUMN | refs NAME | impact NAME\n"
     "  factory edit FILE --node ID (--with TEXT | --delete | --before TEXT | --after TEXT)\n"
     "               [--expect-hash HASH] [--write]\n"
@@ -40,6 +44,8 @@ static const char usage[] =
     "\n"
     "Grants:  --allow-read=DIR --allow-write=DIR --allow-env=NAME,... --allow-run=PROGRAM,...\n"
     "         --allow-net=HOST[:PORT],... --allow-clock --allow-random\n"
+    "Scan:    FACTORY_SECURITY=default looks for vulnerabilities in the code. `advanced` also asks cve.org\n"
+    "         about the software the code uses. It works with check, fix and build.\n"
     "Limits:  --max-steps=N --max-memory=MB --max-time=MS\n"
     "Status:  0 ok, 1 problems found, 2 usage, 3 fault; otherwise what main returned\n"
     "\n"
@@ -66,18 +72,24 @@ static Program *open_program(const char *path) {
 static int cmd_check(Options *o, Program *p) {
     Buf b = {0};
     check_program(p);
+    Buf advanced = {0};
+    if (!p->errors && security_mode() == SECURITY_ADVANCED) check_cves(p, false, &advanced);
     bool ok = !p->errors && !(o->strict && (p->warnings || p->holes));
     if (o->json) {
-        buf_printf(&b, "{\"ok\":%s,\"complete\":%s,\"errors\":%d,\"warnings\":%d,\"holes\":%d,\"diagnostics\":",
-                   ok ? "true" : "false", ok && !p->holes ? "true" : "false", p->errors, p->warnings, p->holes);
+        buf_printf(&b, "{\"ok\":%s,\"complete\":%s,\"errors\":%d,\"warnings\":%d,\"holes\":%d,\"security\":%d,",
+                   ok ? "true" : "false", ok && !p->holes ? "true" : "false", p->errors, p->warnings, p->holes, p->security);
+        if (advanced.len) buf_printf(&b, "\"security_scan\":%s,", buf_str(&advanced));
+        buf_puts(&b, "\"diagnostics\":");
         diags_json(p, &b);
         buf_puts(&b, "}\n");
     } else {
         diags_text(p, &b);
-        buf_printf(&b, "%s: %d error%s, %d warning%s, %d hole%s\n", ok ? "ok" : "failed", p->errors,
-                   p->errors == 1 ? "" : "s", p->warnings, p->warnings == 1 ? "" : "s", p->holes,
-                   p->holes == 1 ? "" : "s");
+        int plain = p->warnings - p->security;
+        buf_printf(&b, "%s: %d error%s, %d warning%s, %d hole%s, %d security finding%s\n", ok ? "ok" : "failed", p->errors,
+                   p->errors == 1 ? "" : "s", plain, plain == 1 ? "" : "s", p->holes, p->holes == 1 ? "" : "s", p->security,
+                   p->security == 1 ? "" : "s");
     }
+    buf_free(&advanced);
     emit(&b);
     return ok ? EXIT_OK : EXIT_PROBLEMS;
 }
@@ -128,7 +140,9 @@ static int cmd_fix(Options *o, Program *p) {
         VEC(Fix) fixes = {0};
         for (int i = 0; i < p->diags.n; i++) {
             Diag *d = p->diags.v[i];
-            if (d->mod == p->root && d->fixes.n == 1 && d->fixes.v[0].kind == FIX_MACHINE)
+            /* In an advanced scan, what makes the program safer is applied as well. */
+            bool safer = d->cwe && security_mode() == SECURITY_ADVANCED;
+            if (d->mod == p->root && d->fixes.n == 1 && (d->fixes.v[0].kind == FIX_MACHINE || safer))
                 vec_push(fixes, d->fixes.v[0]);
         }
         if (!fixes.n) break;
@@ -158,8 +172,17 @@ static int cmd_fix(Options *o, Program *p) {
     } else {
         emit(&src);
     }
-    fprintf(stderr, "applied %d fix%s; %d error%s left\n", applied, applied == 1 ? "" : "es", p->errors,
-            p->errors == 1 ? "" : "s");
+    if (security_mode() == SECURITY_ADVANCED && !p->errors) {
+        /* What is left needs a person, such as an update of the system. */
+        Buf report = {0}, advanced = {0};
+        check_cves(p, false, &advanced);
+        security_text(p, &report);
+        fputs(buf_str(&report), stderr);
+        buf_free(&report);
+        buf_free(&advanced);
+    }
+    fprintf(stderr, "applied %d fix%s; %d error%s and %d security finding%s left\n", applied, applied == 1 ? "" : "es", p->errors,
+            p->errors == 1 ? "" : "s", p->security, p->security == 1 ? "" : "s");
     return r ? r : p->errors ? EXIT_PROBLEMS : EXIT_OK;
 }
 
@@ -184,6 +207,8 @@ static const struct {
     {"hash", " ", 1, 1},
     {"schema", " ", 1, 2},
     {"builtins", " ", 0, 0},
+    {"call", " ", 2, 4},
+    {"serve", " ", 1, 1},
     {"mcp", RUN_OPTIONS, 0, 0},
     {"lsp", " ", 0, 0},
     {"explain", " ", 0, 1},
@@ -200,6 +225,7 @@ static int real_main(int argc, char **argv) {
         return EXIT_OK;
     }
     if (strcmp(cmd, "lsp-worker") == 0) return lsp_worker();
+    if (security_mode() == SECURITY_UNKNOWN) return fail_usage("FACTORY_SECURITY is `default` or `advanced`, not `%s`", getenv("FACTORY_SECURITY"));
     size_t c = 0, count = sizeof commands / sizeof *commands;
     while (c < count && strcmp(commands[c].name, cmd) != 0) c++;
     if (c == count) return fail_usage("unknown command `%s`", cmd);
@@ -226,6 +252,8 @@ static int real_main(int argc, char **argv) {
         return r;
     }
     const char *path = o.pos[0];
+    if (strcmp(cmd, "call") == 0) return cmd_call(path, o.pos[1], o.npos > 2 ? o.pos[2] : NULL, o.npos > 3 ? o.pos[3] : NULL);
+    if (strcmp(cmd, "serve") == 0) return cmd_serve(path);
     if (strcmp(cmd, "edit") == 0) {
         int modes = (o.with != NULL) + (o.before != NULL) + (o.after != NULL) + o.delete;
         if (!o.node || modes != 1) return fail_usage("edit needs --node and one of --with, --before, --after, --delete%s", "");
@@ -250,6 +278,13 @@ static int real_main(int argc, char **argv) {
     else if (strcmp(cmd, "build") == 0) {
         if (!ready(&o, p)) return EXIT_PROBLEMS;
         /* Everything after the file is passed on to the program, but for what concerns the build. */
+        /* Whoever gets the program cannot look inside it, so say now what is in it. */
+        Buf report = {0}, advanced = {0};
+        if (security_mode() == SECURITY_ADVANCED) check_cves(p, true, &advanced);
+        security_text(p, &report);
+        fputs(buf_str(&report), stderr);
+        buf_free(&report);
+        buf_free(&advanced);
         r = cmd_build(p, o.output, o.tests, o.emit_c, argc - 2, argv + 2);
     }
     else if (strcmp(cmd, "test") == 0) {

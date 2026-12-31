@@ -1,0 +1,215 @@
+// What is sent to the weather service, and what its answers mean.
+record Place {
+    name: Text,
+    region: Text,
+    latitude: Float,
+    longitude: Float,
+}
+
+record Day {
+    date: Text,
+    sky: Text,
+    high: Float,
+    low: Float,
+    rain: Option<Int>,
+}
+
+fn is_zip(place: Text) -> Bool {
+    if text.length(place) != 5 {
+        return false;
+    }
+    for c in text.chars(place) {
+        if !text.contains("0123456789", c) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// "Portland, Maine" is searched as Portland; the region is compared later.
+fn search_url(place: Text) -> Text {
+    let name: Text = text.trim(list.at(text.split(place, ","), 0));
+    var url: Text = "https://geocoding-api.open-meteo.com/v1/search?count=20&language=en&format=json&name=" ++ url.encode(
+        name,
+    );
+    if is_zip(place) {
+        set url = url ++ "&countryCode=US";
+    }
+    return url;
+}
+
+fn forecast_url(place: Place, days: Int) -> Text
+    requires days >= 1 && days <= 16
+{
+    return text.join(
+        [
+            "https://api.open-meteo.com/v1/forecast?latitude=",
+            float.format(place.latitude, 4),
+            "&longitude=",
+            float.format(place.longitude, 4),
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            "&temperature_unit=fahrenheit&timezone=auto&forecast_days=",
+            int.to_text(days),
+        ],
+        "",
+    );
+}
+
+fn read_place(answer: Text, wanted: Text) -> Result<Place, Text> {
+    let none: Text = "no place found for " ++ wanted;
+    let results: Text = result.or(json.field(answer, "results"), "[]");
+    let region: Text = text.lower(text.trim(option.or(list.get(text.split(wanted, ","), 1), "")));
+    let items: List<Text> = try json.items(results);
+    for item in items {
+        let name: Text = try field_text(item, "name");
+        let latitude: Float = try field_float(item, "latitude");
+        let longitude: Float = try field_float(item, "longitude");
+        let country_name: Text = result.or(field_text(item, "country"), "");
+        let place: Place = Place(
+            name: name,
+            region: result.or(field_text(item, "admin1"), country_name),
+            latitude: latitude,
+            longitude: longitude,
+        );
+        let codes: Result<List<Text>, Text> = json.decode(
+            result.or(json.field(item, "postcodes"), "[]"),
+        );
+        let right_zip: Bool = !is_zip(wanted) || list.contains(result.or(codes, []), wanted);
+        let right_region: Bool = region == "" || text.lower(place.region) == region || text.lower(
+            country_name,
+        ) == region;
+        if right_zip && right_region {
+            return Ok(place);
+        }
+    }
+    return Err(none);
+}
+
+fn field_text(object: Text, name: Text) -> Result<Text, Text> {
+    let value: Text = try json.field(object, name);
+    return json.decode(value);
+}
+
+fn field_float(object: Text, name: Text) -> Result<Float, Text> {
+    let value: Text = try json.field(object, name);
+    return json.decode(value);
+}
+
+fn texts(object: Text, name: Text) -> Result<List<Text>, Text> {
+    let value: Text = try json.field(object, name);
+    return json.decode(value);
+}
+
+fn ints(object: Text, name: Text) -> Result<List<Int>, Text> {
+    let value: Text = try json.field(object, name);
+    return json.decode(value);
+}
+
+fn floats(object: Text, name: Text) -> Result<List<Float>, Text> {
+    let value: Text = try json.field(object, name);
+    return json.decode(value);
+}
+
+fn chances(object: Text, name: Text) -> Result<List<Option<Int>>, Text> {
+    let value: Text = try json.field(object, name);
+    return json.decode(value);
+}
+
+fn read_days(answer: Text) -> Result<List<Day>, Text> {
+    let daily: Text = try json.field(answer, "daily");
+    let dates: List<Text> = try texts(daily, "time");
+    let codes: List<Int> = try ints(daily, "weather_code");
+    let highs: List<Float> = try floats(daily, "temperature_2m_max");
+    let lows: List<Float> = try floats(daily, "temperature_2m_min");
+    let rains: List<Option<Int>> = try chances(daily, "precipitation_probability_max");
+    let n: Int = list.length(dates);
+    if list.length(codes) != n || list.length(highs) != n || list.length(lows) != n || list.length(
+        rains,
+    ) != n {
+        return Err("the forecast is incomplete");
+    }
+    var days: List<Day> = [];
+    for i in int.range(0, n) {
+        set days = list.push(
+            days,
+            Day(
+                date: list.at(dates, i),
+                sky: sky(list.at(codes, i)),
+                high: list.at(highs, i),
+                low: list.at(lows, i),
+                rain: list.at(rains, i),
+            ),
+        );
+    }
+    return Ok(days);
+}
+
+// The weather codes of the World Meteorological Organization, in groups.
+fn sky(code: Int) -> Text {
+    if code == 0 {
+        return "clear";
+    } else if code >= 1 && code <= 3 {
+        return "cloudy";
+    } else if code == 45 || code == 48 {
+        return "fog";
+    } else if code >= 51 && code <= 57 {
+        return "drizzle";
+    } else if (code >= 61 && code <= 67) || (code >= 80 && code <= 82) {
+        return "rain";
+    } else if (code >= 71 && code <= 77) || code == 85 || code == 86 {
+        return "snow";
+    } else if code >= 95 && code <= 99 {
+        return "thunderstorms";
+    }
+    return "unknown";
+}
+
+fn title(place: Place) -> Text {
+    if place.region == "" || place.region == place.name {
+        return place.name;
+    }
+    return place.name ++ ", " ++ place.region;
+}
+
+fn line(day: Day) -> Text {
+    var rain: Text = "";
+    match day.rain {
+        Some(chance) => {
+            set rain = ", " ++ int.to_text(chance) ++ "% chance of rain or snow";
+        }
+        None => {}
+    }
+    return day.date ++ "  " ++ float.format(day.low, 0) ++ " to " ++ float.format(day.high, 0) ++ " F, " ++ day.sky ++ rain;
+}
+
+const towns: Text = "{\"results\": [{\"name\": \"Exampleton\", \"latitude\": 1.5, \"longitude\": -2, \"country\": \"United States\", \"admin1\": \"Ohio\", \"postcodes\": [\"00001\"]}, {\"name\": \"Exampleton\", \"latitude\": 3, \"longitude\": 4, \"country\": \"United States\", \"admin1\": \"Maine\"}]}";
+
+test "places" {
+    let ohio: Place = Place(name: "Exampleton", region: "Ohio", latitude: 1.5, longitude: -2.0);
+    expect read_place(towns, "Exampleton") == Ok(ohio);
+    expect read_place(towns, "00001") == Ok(ohio);
+    expect read_place(towns, "00002") == Err("no place found for 00002");
+    expect result.or(read_place(towns, "exampleton, maine"), ohio).region == "Maine";
+    expect read_place("{\"generationtime_ms\": 0.1}", "x") == Err("no place found for x");
+    expect read_place("<html>", "x") == Err("no place found for x");
+}
+
+test "addresses" {
+    expect text.ends_with(search_url("A&b=c, Ohio"), "&name=A%26b%3Dc");
+    expect text.ends_with(search_url("00001"), "&name=00001&countryCode=US");
+    let place: Place = Place(name: "x", region: "", latitude: 40.75, longitude: -74.0);
+    expect text.contains(forecast_url(place, 5), "?latitude=40.7500&longitude=-74.0000&");
+}
+
+test "days" {
+    let answer: Text = "{\"daily\": {\"time\": [\"2030-01-01\"], \"weather_code\": [71], \"temperature_2m_max\": [40.6], \"temperature_2m_min\": [-0.2], \"precipitation_probability_max\": [80]}}";
+    match read_days(answer) {
+        Ok(days) => {
+            expect line(list.at(days, 0)) == "2030-01-01  0 to 41 F, snow, 80% chance of rain or snow";
+        }
+        Err(_) => {
+            expect false;
+        }
+    }
+    expect read_days("{}") == Err("no field \"daily\"");
+}

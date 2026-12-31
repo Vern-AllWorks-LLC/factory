@@ -30,6 +30,9 @@ typedef struct {
     Buf body;
 } HttpReply;
 
+/* What requests are sent with, as names and versions: "libcurl/8.12.1 OpenSSL/3.5.5".
+ * Empty if it is part of the system, or missing. */
+const char *http_library(void);
 /* Split a URL into the authority that a grant must name. `host` gets the
  * lower-case host, with the port if it is not the usual one for the scheme.
  * Returns an error message, or NULL. */

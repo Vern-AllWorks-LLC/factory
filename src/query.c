@@ -147,8 +147,9 @@ static void smallest(void *ctx, Node *n) {
     if (n->start > s->start || n->end < s->end || n->end - n->start > s->best) return;
     s->best = n->end - n->start;
     free(s->id);
-    s->id = xmalloc(strlen(n->id) + 1);
-    strcpy(s->id, n->id);
+    size_t size = strlen(n->id) + 1;
+    s->id = xmalloc(size);
+    memcpy(s->id, n->id, size);
 }
 
 const char *node_at(Module *m, int start, int end) {
@@ -739,7 +740,7 @@ int cmd_edit(const char *path, EditKind kind, const char *id, const char *text, 
     if (kind != EDIT_REPLACE && !n.s && !n.d)
         return query_error(out, "only statements and declarations can be deleted or inserted next to");
     Buf b = {0};
-    int from = kind == EDIT_AFTER ? n.end : n.start, to = kind == EDIT_BEFORE ? n.start : kind == EDIT_AFTER ? n.end : n.end;
+    int from = kind == EDIT_AFTER ? n.end : n.start, to = kind == EDIT_BEFORE ? n.start : n.end;
     buf_putn(&b, m->src, (size_t)from);
     if (n.e) {
         Expr *e = parse_expr_fragment(text);

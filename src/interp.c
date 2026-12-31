@@ -699,6 +699,45 @@ static Value split_text(Interp *in, Obj *t, Obj *sep) {
     }
 }
 
+/* Take JSON apart without a type for all of it. */
+typedef struct {
+    Interp *in;
+    Obj *list, *name;
+    const char *found;
+    size_t n;
+} JsonPart;
+
+static bool json_part(void *ctx, const char *key, size_t kn, const char *val, size_t vn) {
+    JsonPart *p = ctx;
+    if (!p->name) {
+        list_push(p->in, p->list, new_text(p->in, val, vn));
+        return true;
+    }
+    Buf k = {0};
+    if (json_text(key, kn, &k) && k.len == (size_t)p->name->n && memcmp(buf_str(&k), p->name->u.s, k.len) == 0) p->found = val, p->n = vn;
+    buf_free(&k);
+    return !p->found;
+}
+
+static Value json_take(Interp *in, Obj *t, Obj *name) {
+    const char *s = t->u.s;
+    size_t n = (size_t)t->n;
+    if (!json_valid(s, n)) return v_err(in, "not JSON");
+    while (n && strchr(" \t\r\n", *s)) s++, n--;
+    if (!n || *s != (name ? '{' : '[')) return v_err(in, name ? "not a JSON object" : "not a JSON array");
+    Value list = name ? v_unit() : new_list(in, 0);
+    JsonPart p = {.in = in, .name = name, .list = name ? NULL : list.u.o};
+    json_each(s, n, json_part, &p);
+    if (!name) return v_ok(in, list);
+    if (p.found) return v_ok(in, new_text(in, p.found, p.n));
+    Buf msg = {0};
+    buf_puts(&msg, "no field ");
+    json_str(&msg, name->u.s, (size_t)name->n);
+    Value r = v_err(in, buf_str(&msg));
+    buf_free(&msg);
+    return r;
+}
+
 static Value join_text(Interp *in, Obj *parts, Obj *sep) {
     uint64_t total = 0;
     int64_t chars = 0;
@@ -740,6 +779,73 @@ static Value taken(Value *a, int i) {
     Value v = a[i];
     a[i] = v_unit();
     return v;
+}
+
+static void url_encode(Buf *b, Obj *t) {
+    for (int64_t i = 0; i < t->n; i++) {
+        unsigned char c = (unsigned char)t->u.s[i];
+        bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c && strchr("-._~", c));
+        if (plain) buf_putc(b, (char)c);
+        else buf_printf(b, "%%%02X", c);
+    }
+}
+
+static int hex_digit(char c) { return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1; }
+
+static bool url_decode(Buf *b, Obj *t) {
+    for (int64_t i = 0; i < t->n; i++) {
+        if (t->u.s[i] != '%') {
+            buf_putc(b, t->u.s[i]);
+            continue;
+        }
+        int hi = i + 2 < t->n ? hex_digit(t->u.s[i + 1]) : -1, lo = i + 2 < t->n ? hex_digit(t->u.s[i + 2]) : -1;
+        if (hi < 0 || lo < 0) return false;
+        buf_putc(b, (char)(hi * 16 + lo));
+        i += 2;
+    }
+    return utf8_count(buf_str(b), b->len) >= 0;
+}
+
+static const struct {
+    const char *name, *text;
+} html_names[] = {{"amp", "&"}, {"lt", "<"}, {"gt", ">"}, {"quot", "\""}, {"apos", "'"}, {"nbsp", "\xc2\xa0"}};
+
+static void html_escape(Buf *b, Obj *t) {
+    for (int64_t i = 0; i < t->n; i++) {
+        char c = t->u.s[i];
+        if (c == '\'') buf_puts(b, "&#39;");
+        else if (c == '&' || c == '<' || c == '>' || c == '"') {
+            for (int k = 0; k < 4; k++)
+                if (html_names[k].text[0] == c) buf_printf(b, "&%s;", html_names[k].name);
+        } else buf_putc(b, c);
+    }
+}
+
+static void html_unescape(Buf *b, Obj *t) {
+    const char *s = t->u.s;
+    for (int64_t i = 0; i < t->n; i++) {
+        const char *end = s[i] == '&' ? memchr(s + i, ';', (size_t)(t->n - i < 12 ? t->n - i : 12)) : NULL;
+        if (end) {
+            char name[12] = {0}, *stop;
+            memcpy(name, s + i + 1, (size_t)(end - s - i - 1));
+            const char *text = NULL;
+            char enc[5] = {0};
+            if (name[0] == '#') {
+                bool hex = (name[1] | 32) == 'x';
+                const char *digits = name + 1 + hex;
+                unsigned long cp = hex_digit(*digits) >= 0 ? strtoul(digits, &stop, hex ? 16 : 10) : 0;
+                if (cp && !*stop && cp <= 0x10ffff && utf8_encode((uint32_t)cp, enc)) text = enc;
+            }
+            for (size_t k = 0; !text && k < sizeof html_names / sizeof *html_names; k++)
+                if (strcmp(html_names[k].name, name) == 0) text = html_names[k].text;
+            if (text) {
+                buf_puts(b, text);
+                i = end - s;
+                continue;
+            }
+        }
+        buf_putc(b, s[i]);
+    }
 }
 
 /* Borrows the arguments, except those it takes. */
@@ -855,6 +961,31 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
         char enc[4];
         int k = INT(0) >= 0 && INT(0) <= 0x10ffff ? utf8_encode((uint32_t)INT(0), enc) : 0;
         return k ? v_some(in, new_text(in, enc, (size_t)k)) : v_tag(0);
+    }
+    case B_URL_ENCODE: case B_URL_DECODE: case B_HTML_ESCAPE: case B_HTML_UNESCAPE: {
+        Buf b = {0};
+        bool ok = true;
+        charge(in, (uint64_t)TXT(0)->n / 16);
+        switch (e->builtin->id) {
+        case B_URL_ENCODE: url_encode(&b, TXT(0)); break;
+        case B_URL_DECODE: ok = url_decode(&b, TXT(0)); break;
+        case B_HTML_ESCAPE: html_escape(&b, TXT(0)); break;
+        default: html_unescape(&b, TXT(0));
+        }
+        Value r = ok ? new_text(in, buf_str(&b), b.len) : v_tag(0);
+        buf_free(&b);
+        return ok && e->builtin->id == B_URL_DECODE ? v_some(in, r) : r;
+    }
+    case B_FLOAT_FORMAT: {
+        if (INT(1) < 0 || INT(1) > 20) bad_argument(in, "float.format needs 0 to 20 decimals");
+        Buf b = {0};
+        buf_printf(&b, "%.*f", (int)INT(1), FLT(0));
+        /* A number that rounds to zero has no sign. */
+        const char *s = buf_str(&b);
+        if (s[0] == '-' && !strpbrk(s, "123456789")) s++;
+        Value r = new_text(in, s, strlen(s));
+        buf_free(&b);
+        return r;
     }
     case B_TEXT_SHA256: {
         charge(in, (uint64_t)TXT(0)->n / 16);
@@ -1011,6 +1142,8 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
         buf_free(&b);
         return r;
     }
+    case B_JSON_FIELD: charge(in, (uint64_t)TXT(0)->n / 16); return json_take(in, TXT(0), TXT(1));
+    case B_JSON_ITEMS: charge(in, (uint64_t)TXT(0)->n / 16); return json_take(in, TXT(0), NULL);
     case B_JSON_DECODE: {
         Buf msg = {0};
         Value v;
@@ -1147,7 +1280,7 @@ static bool measure_less(const int64_t *a, const int64_t *b, int n) {
 /* A recursive call must have a smaller measure than the call that makes it. */
 void check_call_measure(Interp *in, Decl *d, Expr *site) {
     Frame *f = &in->frames[in->depth - 1];
-    int64_t now[MAX_MEASURE];
+    int64_t now[MAX_MEASURE] = {0};
     for (int i = 0; i < d->measure.n; i++) now[i] = eval(in, d->measure.v[i]).u.i;
     f = &in->frames[in->depth - 1];
     memcpy(f->measure, now, sizeof now);
@@ -1533,11 +1666,11 @@ static Flow exec(Interp *in, Stmt *s) {
         if (eval(in, s->e).u.i) return exec_block(in, &s->body);
         return s->has_else ? exec_block(in, &s->els) : FLOW_NEXT;
     case S_WHILE: {
-        int64_t measure[MAX_MEASURE];
+        int64_t measure[MAX_MEASURE] = {0};
         for (bool first = true;; first = false) {
             check_invariants(in, s);
             if (!eval(in, s->e).u.i) break;
-            int64_t now[MAX_MEASURE];
+            int64_t now[MAX_MEASURE] = {0};
             for (int i = 0; i < s->measure.n; i++) now[i] = eval(in, s->measure.v[i]).u.i;
             if (s->measure.n) check_loop_measure(in, s, now, measure, first);
             charge(in, 1);

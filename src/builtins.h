@@ -24,6 +24,7 @@
     PURE(FLOAT_LESS, "float.less(a: Float, b: Float) -> Bool", "a < b.")                           \
     PURE(FLOAT_TO_INT, "float.to_int(a: Float) -> Option<Int>", "Truncate toward zero; None if out of range.") \
     PURE(FLOAT_TO_TEXT, "float.to_text(a: Float) -> Text", "Shortest text that parses back to the same value.") \
+    PURE(FLOAT_FORMAT, "float.format(a: Float, decimals: Int) -> Text", "Rounded to 0 to 20 decimals, without an exponent.") \
     PURE(FLOAT_PARSE, "float.parse(t: Text) -> Option<Float>", "Parse 1.5, -2 or 1.0e9.")          \
     PURE(BOOL_TO_TEXT, "bool.to_text(b: Bool) -> Text", "true or false.")                          \
     PURE(TEXT_LENGTH, "text.length(t: Text) -> Int", "Number of code points.")                     \
@@ -42,6 +43,10 @@
     PURE(TEXT_COMPARE, "text.compare(a: Text, b: Text) -> Int", "-1, 0 or 1, by code point.")      \
     PURE(TEXT_CODE, "text.code(t: Text) -> Int", "First code point; t must not be empty.")         \
     PURE(TEXT_FROM_CODE, "text.from_code(code: Int) -> Option<Text>", "Text of one code point; None if invalid.") \
+    PURE(URL_ENCODE, "url.encode(t: Text) -> Text", "Percent-encode everything but letters, digits and -._~ so that a text is one part of a URL.") \
+    PURE(URL_DECODE, "url.decode(t: Text) -> Option<Text>", "Undo percent-encoding; None if malformed.") \
+    PURE(HTML_ESCAPE, "html.escape(t: Text) -> Text", "Make a text safe inside HTML and quoted attributes.") \
+    PURE(HTML_UNESCAPE, "html.unescape(t: Text) -> Text", "Turn named and numeric character references of basic HTML into characters.") \
     PURE(TEXT_SHA256, "text.sha256(t: Text) -> Text", "SHA-256 of the UTF-8 bytes, in hex.")       \
     PURE(BYTES_FROM_TEXT, "bytes.from_text(t: Text) -> Bytes", "The UTF-8 bytes of a text.")       \
     PURE(BYTES_TO_TEXT, "bytes.to_text(b: Bytes) -> Option<Text>", "The text, or None if the bytes are not UTF-8.") \
@@ -75,6 +80,8 @@
     PURE(RESULT_OR, "result.or(r: Result<T, E>, fallback: T) -> T", "The value inside Ok, or the fallback.") \
     PURE(JSON_ENCODE, "json.encode(value: T) -> Text", "Canonical JSON for any serializable type.") \
     PURE(JSON_DECODE, "json.decode(t: Text) -> Result<T, Text>", "Parse and validate JSON against the expected type.") \
+    PURE(JSON_FIELD, "json.field(t: Text, name: Text) -> Result<Text, Text>", "The JSON of one field of an object, for JSON with more in it than you need.") \
+    PURE(JSON_ITEMS, "json.items(t: Text) -> Result<List<Text>, Text>", "The JSON of each item of an array.") \
     PURE(FILE_NARROW_READ, "file.narrow_read(files: FileRead, folder: Text) -> FileRead", "A capability limited to a sub-folder.") \
     PURE(FILE_NARROW_WRITE, "file.narrow_write(files: FileWrite, folder: Text) -> FileWrite", "A capability limited to a sub-folder.") \
     EFFECT(CONSOLE_PRINT, "console.print(console: Console, line: Text) -> Unit", "Write a line to standard output.") \
@@ -90,7 +97,7 @@
     EFFECT(ENV_GET, "env.get(env: Env, name: Text) -> Option<Text>", "Read a granted environment variable.") \
     EFFECT(CLOCK_NOW_MS, "clock.now_ms(clock: Clock) -> Int", "Milliseconds since 1970-01-01 UTC.") \
     EFFECT(CLOCK_SLEEP_MS, "clock.sleep_ms(clock: Clock, duration: Int) -> Unit", "Pause; requires duration >= 0.") \
-    EFFECT(RANDOM_INT, "random.int(random: Random, from: Int, to: Int) -> Int", "Uniform, from inclusive to exclusive; requires from < to.") \
+    EFFECT(RANDOM_INT, "random.int(random: Random, from: Int, to: Int) -> Int", "Uniform, from inclusive to exclusive; requires from < to. Fit for passwords and tokens, unless a seed is set.") \
     EFFECT(PROCESS_RUN, "process.run(process: Process, command: List<Text>, input: Text, timeout_ms: Int) -> Result<ProcessOutput, Text>", "Run a granted program directly, without a shell.") \
     EFFECT(NET_REQUEST, "net.request(net: Net, request: HttpRequest) -> Result<HttpResponse, Text>", "Send an HTTP or HTTPS request to a granted host. Redirects are returned, not followed.") \
     EFFECT(NET_UPLOAD, "net.upload(net: Net, files: FileRead, request: HttpRequest, path: Text) -> Result<HttpResponse, Text>", "Send a file of any size as the body of a request whose own body is empty.") \

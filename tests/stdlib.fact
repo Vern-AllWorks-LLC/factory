@@ -135,6 +135,32 @@ test "text" {
     expect bool.to_text(true) == "true";
 }
 
+test "web text" {
+    expect url.encode("a b&c=é/~") == "a%20b%26c%3D%C3%A9%2F~";
+    expect url.decode("a%20b%C3%a9+") == Some("a bé+");
+    expect url.decode("%") == None && url.decode("%4") == None && url.decode("%zz") == None && url.decode(
+        "%FF",
+    ) == None;
+    expect html.escape("<a href=\"x\">Tom & 'Al'</a>") == "&lt;a href=&quot;x&quot;&gt;Tom &amp; &#39;Al&#39;&lt;/a&gt;";
+    expect html.unescape(
+        "&lt;b&gt; &amp;amp; &#39;&#x1F642;&quot; &nope; & &#0; &#xD800; &#99999999;",
+    ) == "<b> &amp; '🙂\" &nope; & &#0; &#xD800; &#99999999;";
+}
+
+test "web text survives" (t: Text) {
+    expect url.decode(url.encode(t)) == Some(t);
+    expect html.unescape(html.escape(t)) == t;
+    expect !text.contains(html.escape(t), "<") && !text.contains(html.escape(t), "\"");
+}
+
+test "formatted floats" {
+    expect float.format(2.345, 1) == "2.3" && float.format(-0.04, 1) == "0.0" && float.format(
+        1.0e+20,
+        0,
+    ) == "100000000000000000000";
+    expect float.format(-7.5, 2) == "-7.50";
+}
+
 test "lists" {
     let xs: List<Int> = [3, 1, 2];
     expect list.at(xs, 2) == 2;
@@ -188,6 +214,29 @@ test "options and results" {
     expect Even.from(3) == None && Even.from(4) == Some(Even(4));
     expect Tiny.from(Even(10)) == None;
     expect Tiny(Even(-8)).value.value == -8;
+}
+
+test "json with empty names" {
+    let a: Result<Result<Int, Text>, Text> = json.decode("{\"\":1}");
+    expect a == Err("$: expected {\"Ok\": ...} or {\"Err\": ...}");
+    let b: Result<Tree, Text> = json.decode("{\"\":{}}");
+    expect b == Err("$: not a variant of Tree");
+    expect parse_pair("{\"\":1}") == Err("$.: unknown field");
+    let c: Result<Map<Text, Int>, Text> = json.decode("{\"\":1}");
+    expect c == Ok(map.set(map.empty(), "", 1));
+}
+
+test "json in parts" {
+    let t: Text = " {\"a\": [1, {\"b\": \"x\"}, []], \"\\u0062\": null, \"a\": 2}";
+    expect json.field(t, "a") == Ok("[1, {\"b\": \"x\"}, []]");
+    expect json.field(t, "b") == Ok("null");
+    expect json.field(t, "c") == Err("no field \"c\"");
+    expect json.items("[1, {\"b\": \"x\"}, []]") == Ok(["1", "{\"b\": \"x\"}", "[]"]);
+    expect json.items("[]") == Ok([]);
+    expect json.items(t) == Err("not a JSON array");
+    expect json.field("[1]", "a") == Err("not a JSON object");
+    expect json.field("{\"a\": 1", "a") == Err("not JSON");
+    expect json.items("") == Err("not JSON");
 }
 
 test "json is strict" {

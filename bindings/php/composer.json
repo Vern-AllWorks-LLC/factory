@@ -1,0 +1,8 @@
+{
+    "name": "vern-allworks/factory",
+    "description": "Use programs written in Factory, a language for code that AI agents write",
+    "license": "MIT",
+    "authors": [{ "name": "levyn cabanero" }],
+    "require": { "php": ">=7.4", "ext-json": "*" },
+    "autoload": { "psr-4": { "VernAllWorks\\Factory\\": "src/" } }
+}

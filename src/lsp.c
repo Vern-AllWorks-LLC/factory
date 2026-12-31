@@ -361,7 +361,7 @@ static const char *rename_symbol(Request *r) {
     }
     if (!ok) return type ? "a type is named in UpperCamelCase" : "this is named in lower_snake_case";
     Places p = places_of(r->p, &s, true);
-    qsort(p.v.v, (size_t)p.v.n, sizeof *p.v.v, by_place);
+    if (p.v.n) qsort(p.v.v, (size_t)p.v.n, sizeof *p.v.v, by_place);
     /* Try it on every file, so that a clash is found before anything changes. */
     SourceFile *files = arena((size_t)(memory_file_count + r->p->mods.n) * sizeof *files);
     int nfiles = 0;

@@ -36,6 +36,7 @@ static struct {
     int (*easy_getinfo)(void *, int, ...);
     void (*easy_cleanup)(void *);
     const char *(*easy_strerror)(int);
+    char *(*version)(void);
     void *(*slist_append)(void *, const char *);
     void (*slist_free_all)(void *);
     void *(*multi_init)(void);
@@ -64,6 +65,7 @@ static void load_curl(void) {
     LOAD(easy_getinfo, "curl_easy_getinfo");
     LOAD(easy_cleanup, "curl_easy_cleanup");
     LOAD(easy_strerror, "curl_easy_strerror");
+    LOAD(version, "curl_version");
     LOAD(slist_append, "curl_slist_append");
     LOAD(slist_free_all, "curl_slist_free_all");
     LOAD(multi_init, "curl_multi_init");
@@ -200,6 +202,8 @@ static const char *unavailable(void) {
     pthread_once(&curl_once, load_curl);
     return curl.ready ? NULL : "libcurl is not installed, and requests need it";
 }
+
+const char *http_library(void) { return unavailable() ? "" : curl.version(); }
 
 /* Set up a transfer. `list` receives header memory to free afterwards. */
 static bool configure(void *h, Transfer *t, char *message, void **list) {

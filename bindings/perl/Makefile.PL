@@ -6,7 +6,7 @@ use Config;
 use ExtUtils::MakeMaker;
 use File::Copy qw(copy);
 
-my @files = qw(api cache check clone diag fmt host interp json net net_win os_posix os_win parallel parse prove query testgen util verify);
+my @files = qw(api cache check clone diag fmt host interp json net net_win os_posix os_win parallel parse prove query secure testgen util verify);
 my $src = '../../src';
 
 # MakeMaker builds in its own folder, so give it small files that include the real ones.

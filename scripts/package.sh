@@ -14,7 +14,11 @@ for f in build/libfactory.*; do case $f in *.a | *.so | *.dylib | *.dll) cp "$f"
 cp src/factory.h bindings/cpp/factory.hpp "dist/$name/include/"
 cp README.md LICENSE AUTHORS "dist/$name/"
 cp docs/*.md "dist/$name/docs/"
-cp -r examples "dist/$name/"
+cp -r examples samples "dist/$name/"
+mkdir -p "dist/$name/bindings/php"
+cp bindings/bash/factory.sh "dist/$name/bindings/"
+cp -r bindings/powershell/Factory "dist/$name/bindings/powershell"
+cp -r bindings/php/src bindings/php/composer.json "dist/$name/bindings/php/"
 case $1 in
     windows-*) (cd dist && rm -f "$name.zip" && zip -qr "$name.zip" "$name") ;;
     *) tar -C dist -czf "dist/$name.tar.gz" "$name" ;;

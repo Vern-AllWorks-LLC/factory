@@ -936,6 +936,7 @@ static Sym *builtin_call(Prover *p, State *s, Expr *e, Sym **a) {
     case B_FLOAT_SQRT: case B_FILE_NARROW_READ: case B_FILE_NARROW_WRITE:
         NEED("invalid_argument", f_unknown());
         break;
+    case B_FLOAT_FORMAT: NEED("invalid_argument", f_and(f_le(zero, a[1]->lin), f_le(a[1]->lin, lin_const(20)))); break;
     case B_CLOCK_SLEEP_MS: NEED("invalid_argument", f_le(zero, a[1]->lin)); break;
     case B_RANDOM_INT: {
         NEED("invalid_argument", f_lt(a[1]->lin, a[2]->lin));

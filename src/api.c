@@ -118,6 +118,7 @@ static void load(void *arg) {
         if (!p->errors) {
             fp->p = p;
             cmd_schema(p, NULL, &fp->schema);
+            while (fp->schema.len && fp->schema.p[fp->schema.len - 1] == '\n') fp->schema.p[--fp->schema.len] = 0;
         }
     }
     free(files.v);
