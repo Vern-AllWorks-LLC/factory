@@ -28,6 +28,7 @@ static const struct {
     {"TYPE_UNKNOWN", "The type cannot be determined from context. Bind the expression with a typed `let`."},
     {"BAD_INSTANCE", "The generic cannot be used with these types, or its uses never stop needing new types."},
     {"BAD_PARALLEL", "Each task of a `parallel` block is `let name: Type = function(...);`. Tasks cannot see each other's results."},
+    {"BAD_FOREIGN", "A foreign function is provided by the program that Factory is embedded in: `foreign fn name(host: Host, ...) -> Result<T, Text>;`."},
     {"BAD_TYPE", "The type is not allowed in this position."},
     {"INFINITE_TYPE", "No finite value of this type can exist, because every way to build it needs another one."},
     {"ARGUMENT_COUNT", "The call has the wrong number of arguments."},
@@ -88,7 +89,7 @@ Diag *diag(Module *m, Severity sev, const char *code, int start, int end, const 
     d->start = start < m->len ? start : m->len;
     d->end = end < d->start ? d->start : end > m->len ? m->len : end;
     Program *p = m->prog;
-    vec_push(p->diags, d);
+    keep_push(p->diags, d);
     if (sev == SEV_ERROR) p->errors++;
     else if (sev == SEV_WARNING) p->warnings++;
     else p->holes++;
@@ -97,7 +98,7 @@ Diag *diag(Module *m, Severity sev, const char *code, int start, int end, const 
 
 void diag_fix(Diag *d, FixKind kind, int start, int end, const char *text, const char *title) {
     Fix f = {title, kind, start, end, text};
-    vec_push(d->fixes, f);
+    keep_push(d->fixes, f);
 }
 
 void line_col(const char *src, int len, int off, int *line, int *col) {

@@ -138,7 +138,7 @@ void guard_stack(Interp *in);
 bool interp_cancelled(Interp *in);
 /* Raise the fault for a run or task that must stop. */
 NORETURN void raise_cancelled(Interp *in);
-extern uintptr_t main_stack_limit;
+extern _Thread_local uintptr_t main_stack_limit;
 
 /* Value construction. new_agg and new_list start with unit fields. */
 Value v_int(int64_t i);

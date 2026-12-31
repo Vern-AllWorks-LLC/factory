@@ -33,8 +33,8 @@
 
 /* ---- terms: opaque values, equal exactly when they are the same pointer ---- */
 
-static Term *term_table[4096];
-static int term_count;
+static _Thread_local Term *term_table[4096];
+static _Thread_local int term_count;
 
 static Term *term(const char *op, const int *kids, int n, const void *tag) {
     Buf b = {0};
@@ -166,7 +166,7 @@ typedef struct {
 } Case;
 
 /* Work done for the current function. Past the limit everything is unknown. */
-static long work;
+static _Thread_local long work;
 
 static Cert *cert(int k) {
     Cert *c = arena(sizeof *c);
@@ -434,7 +434,7 @@ static Cert *refuted(Query *q, Case *c, int room) {
 /* ---- facts and relevance ---- */
 
 /* Certificates that the checker turned down. There should never be any. */
-static int rejected;
+static _Thread_local int rejected;
 
 static void mark_terms(Form *f, char *seen, bool *hit, bool set) {
     if (!f) return;
@@ -1511,6 +1511,13 @@ static void prove_decl(Prover *p, Decl *d) {
     for (int i = 0; i < d->measure.n; i++) p->measure[i] = eval(p, &s, d->measure.v[i])->lin;
     p->measured = true;
     Outcomes out = {0};
+    if (d->foreign) {
+        /* Only the host knows what it does. Its postconditions are checked when it answers. */
+        for (int i = 0; i < d->contracts.n; i++)
+            if (d->contracts.v[i].ensures)
+                note(p, "ensures_failed", d->contracts.v[i].start, d->contracts.v[i].end, source_of(d->contracts.v[i].e), false);
+        return;
+    }
     run_block(p, s, &d->body, &out);
     for (int i = 0; i < out.n && !p->gave_up; i++) {
         Outcome *o = &out.v[i];
@@ -1562,11 +1569,6 @@ static void settle(Results *rs, Decl *d) {
             if (r.pr.gave_up) r.pr.obs.v[i].proved = false;
             r.holds &= r.pr.obs.v[i].proved;
         }
-        /* The last line of defence: a proof that running the code refutes is
-         * a mistake in this file, and must not be reported as a proof. */
-        if (r.holds) r.refuted = refute_by_running(rs->p, d);
-        r.holds &= !r.refuted;
-        if (r.holds) cache_add(rs->cache, key);
     }
     d->proof = rs->v.n;
     vec_push(rs->v, r);
@@ -1589,6 +1591,19 @@ static Decl *weak_link(Results *rs, Decl *d) {
     Weak w = {rs, NULL};
     visit_refs(d, find_weak, &w);
     return w.weak;
+}
+
+/* What relies on something unproved is not proved either. */
+static void spread_weakness(Results *rs) {
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int i = 0; i < rs->v.n; i++) {
+            Result *r = &rs->v.v[i];
+            if (r->weak) continue;
+            r->weak = weak_link(rs, r->d);
+            changed |= r->weak != NULL;
+        }
+    }
 }
 
 static void put_result(Result *r, bool json, Buf *out) {
@@ -1637,6 +1652,9 @@ static void put_result(Result *r, bool json, Buf *out) {
 
 int run_proofs(Program *p, const char *only, Cache *cache, bool json, Buf *out) {
     Results rs = {.cache = cache, .p = p};
+    /* Terms live in the heap of the program, so none may be left from another. */
+    memset(term_table, 0, sizeof term_table);
+    term_count = rejected = 0;
     find_groups(p);
     /* A proof trusts the functions it calls, in any module, so they are examined too. */
     char *wanted = arena((size_t)p->root->decls.n + 1);
@@ -1656,15 +1674,20 @@ int run_proofs(Program *p, const char *only, Cache *cache, bool json, Buf *out) 
     }
     for (int i = 0; i < all.n; i++)
         settle(&rs, all.v[i]);
-    for (bool changed = true; changed;) {
-        changed = false;
-        for (int i = 0; i < rs.v.n; i++) {
-            Result *r = &rs.v.v[i];
-            if (r->weak) continue;
-            r->weak = weak_link(&rs, r->d);
-            changed |= r->weak != NULL;
-        }
+    spread_weakness(&rs);
+    /* The last line of defence. What is about to be called proved is also run,
+     * and if that refutes it, there is a mistake in this file. A function that
+     * relies on something unproved makes no such claim. */
+    for (int i = 0; i < rs.v.n; i++) {
+        Result *r = &rs.v.v[i];
+        if (!r->holds || r->cached || !provable(r->d)) continue;
+        if (!r->weak) r->refuted = refute_by_running(p, r->d);
+        r->holds = !r->refuted;
+        char key[65];
+        if (cache) cache_key(r->d, "prove", key);
+        if (cache && r->holds) cache_add(cache, key);
     }
+    spread_weakness(&rs);
     int proved = 0, unknown_count = 0;
     Buf list = {0};
     for (int i = 0; i < p->root->decls.n; i++) {

@@ -5,7 +5,7 @@
 
 #include "util.h"
 
-#define FACTORY_VERSION "0.2.0"
+#define FACTORY_VERSION "0.3.0"
 
 typedef struct Decl Decl;
 typedef struct Module Module;
@@ -23,7 +23,7 @@ typedef enum {
 
 typedef enum {
     CAP_CONSOLE, CAP_FILE_READ, CAP_FILE_WRITE, CAP_ENV, CAP_CLOCK, CAP_RANDOM, CAP_PROCESS,
-    CAP_NET,
+    CAP_NET, CAP_HOST,
     CAP_COUNT
 } CapKind;
 
@@ -198,6 +198,7 @@ struct Decl {
     Decl *generic;    /* the original, in an instance */
     Decl *pristine;   /* an unchecked copy to instantiate from */
     Decl *sample;     /* the instance that tests use */
+    bool foreign;     /* provided by the host program; it has no body */
     bool opaque;      /* an instance whose arguments mention someone's type parameters */
     int min_depth; /* least nesting of a value of this type; 0 = not constructible */
     int mark;
@@ -298,8 +299,9 @@ typedef struct {
     const char *path, *text;
     size_t len;
 } SourceFile;
-extern const SourceFile *memory_files;
-extern int memory_file_count;
+extern _Thread_local const SourceFile *memory_files;
+extern _Thread_local int memory_file_count;
+extern _Thread_local bool memory_files_only; /* never read from disk */
 
 /* Load the root file and its imports. If `override` is set, it replaces the root text. */
 Program *load_program(const char *path, const char *override);

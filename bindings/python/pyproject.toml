@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "factory-lang"
+version = "0.3.0"
+description = "Use programs written in Factory, a language for code that AI agents write, from Python"
+license = { text = "MIT" }
+authors = [{ name = "levyn cabanero" }]
+requires-python = ">=3.8"
+urls = { Homepage = "https://github.com/Vern-AllWorks-LLC/factory" }
+
+[tool.setuptools]
+packages = ["factory_lang"]
+
+[tool.setuptools.package-data]
+factory_lang = ["*.so", "*.dylib", "*.dll"]

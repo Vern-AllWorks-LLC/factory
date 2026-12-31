@@ -26,6 +26,7 @@ typedef struct {
     Value result;
     pthread_t thread;
     bool threaded, ok;
+    Heap *heap;
 } Task;
 
 /* Deep copy into another heap. Reads the source without touching its counts. */
@@ -78,6 +79,7 @@ static void task_body(Interp *in, void *arg) {
 static void *task_thread(void *arg) {
     Task *t = arg;
     char here;
+    heap_use(t->heap);
     t->in.stack_limit = (uintptr_t)&here - (TASK_STACK - TASK_STACK / 8);
     t->ok = interp_protect(&t->in, task_body, t);
     return NULL;
@@ -99,6 +101,7 @@ static Task *start_task(Interp *in, Expr *call, Value *args, int64_t index, uint
     t->cancel.deadline = deadline;
     t->cancel.up = in->cancel;
     t->in.cancel = &t->cancel;
+    t->heap = heap_current();
     t->call = call;
     t->args = args;
     if (in->task_depth < THREAD_DEPTH) {
@@ -154,13 +157,13 @@ Value run_tasks(Interp *in, Expr **calls, bool single, Value *args, const int *f
         late = xmalloc((size_t)n);
         memset(late, 0, (size_t)n);
         replayed = recall_late(in, within, n, late);
-        if (!replayed && !add_i64(monotonic_ms(), within, &deadline)) deadline = INT64_MAX;
+        if (!replayed && !add_i64(os_monotonic_ms(), within, &deadline)) deadline = INT64_MAX;
     }
     while (joined < n && !f.kind) {
         while (started < n && started < joined + window) {
             Expr *call = calls[single ? 0 : started];
             Value *a = args + (single ? started * call->nargs : first[started]);
-            if (within && !replayed && monotonic_ms() >= deadline) late[started] = true;
+            if (within && !replayed && os_monotonic_ms() >= deadline) late[started] = true;
             live[started % WINDOW] = late && late[started] ? NULL : start_task(in, call, a, started, steps, mem, deadline);
             started++;
         }

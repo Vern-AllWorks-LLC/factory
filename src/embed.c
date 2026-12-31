@@ -5,6 +5,9 @@
 #ifdef __APPLE__
 #define SECTION ".const_data\n"
 #define NAME(s) "_" s
+#elif defined(_WIN32)
+#define SECTION ".section .rdata,\"dr\"\n"
+#define NAME(s) s
 #else
 #define SECTION ".section .rodata\n"
 #define NAME(s) s
@@ -18,5 +21,8 @@
 
 EMBED("embedded_runtime", RUNTIME_FILE);
 EMBED("embedded_headers", HEADERS_FILE);
+#ifdef MANIFEST_FILE
+EMBED("embedded_manifest", MANIFEST_FILE);
+#endif
 
 typedef int embed_is_not_empty;

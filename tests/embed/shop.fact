@@ -1,0 +1,59 @@
+import money from "money.fact";
+
+record Line {
+    sku: Text,
+    count: Int,
+}
+
+// Price of one item in cents.
+foreign fn price(host: Host, sku: Text) -> Result<Int, Text>
+    requires text.length(sku) > 0;
+
+// Total of an order in cents.
+fn total(host: Host, lines: List<Line>) -> Result<Int, Text> {
+    var sum: Int = 0;
+    for line in lines {
+        let one: Int = try price(host, line.sku);
+        set sum = sum + one * line.count;
+    }
+    return Ok(sum);
+}
+
+fn total_at_once(host: Host, lines: List<Line>) -> List<Result<Int, Text>> {
+    let prices: List<Result<Int, Text>> = parallel price(host, line.sku) for line in lines;
+    return prices;
+}
+
+fn divide(a: Int, b: Int) -> Int
+    requires b != 0
+{
+    return a / b;
+}
+
+fn greet(name: Text, console: Console, title: Option<Text>) -> Text {
+    console.print(console, "greeting " ++ name);
+    return money.shout("hello " ++ option.or(title, "") ++ name);
+}
+
+fn read(files: FileRead, path: Text) -> Result<Text, Text> {
+    return file.read(files, path);
+}
+
+fn deep(n: Int) -> Int {
+    if n == 0 {
+        return 0;
+    }
+    return 1 + deep(n - 1);
+}
+
+fn lines(console: Console) -> List<Option<Text>> {
+    return [console.read_line(console), console.read_line(console), console.read_line(console)];
+}
+
+fn spin(n: Int) -> Int {
+    var i: Int = n;
+    while i >= 0 {
+        set i = i + 1 - 1;
+    }
+    return i;
+}

@@ -3,12 +3,10 @@
 #include "launch.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "json.h"
 #include "query.h"
@@ -169,8 +167,6 @@ static int refuse(Options *o, const char *kind, const char *msg) {
     return EXIT_USAGE;
 }
 
-static int open_folder(const char *path) { return path ? open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1; }
-
 /* The last journal line: how the run ended. */
 static void put_end(Buf *b, bool ok, int64_t status, const char *fault_kind) {
     if (ok) buf_printf(b, "{\"end\":\"exit\",\"exit_code\":%lld}", (long long)status);
@@ -182,7 +178,7 @@ static int execute(Options *o, Program *p, Decl *entry, char **argv, int argc) {
     Interp in;
     interp_init(&in, p, h);
     if (o->max_steps) in.max_steps = o->max_steps;
-    Cancel limit = {.deadline = o->max_time ? monotonic_ms() + (int64_t)o->max_time : 0};
+    Cancel limit = {.deadline = o->max_time ? os_monotonic_ms() + (int64_t)o->max_time : 0};
     if (o->max_time) in.cancel = &limit;
     if (o->max_mb) in.max_mem = (size_t)o->max_mb << 20;
     h->capture = o->json;
@@ -240,7 +236,7 @@ Decl *find_main(Program *p) {
 
 int cmd_run(Options *o, Program *p) {
     static const char *const flag[CAP_COUNT] = {"", "--allow-read=DIR", "--allow-write=DIR", "--allow-env=NAME",
-                                                "--allow-clock", "--allow-random", "--allow-run=PROGRAM", "--allow-net=HOST"};
+                                                "--allow-clock", "--allow-random", "--allow-run=PROGRAM", "--allow-net=HOST", "only a host program"};
     Host *h = &o->host;
     if (!ready(o, p)) return EXIT_PROBLEMS;
     Decl *entry = find_main(p);
@@ -252,18 +248,16 @@ int cmd_run(Options *o, Program *p) {
             buf_printf(&missing, "%s%s (%s)", missing.len ? ", " : "", cap_names[t->cap], flag[t->cap]);
     }
     if (missing.len) return refuse(o, "not_granted", arena_printf("`main` asks for authority that was not granted: %s", buf_str(&missing)));
-    h->read_fd = open_folder(o->allow_read);
-    if (o->allow_read && h->read_fd < 0)
-        return refuse(o, "bad_grant", arena_printf("cannot open folder `%s`: %s", o->allow_read, strerror(errno)));
-    h->write_fd = open_folder(o->allow_write);
-    if (o->allow_write && h->write_fd < 0)
-        return refuse(o, "bad_grant", arena_printf("cannot open folder `%s`: %s", o->allow_write, strerror(errno)));
+    const char *bad = NULL;
+    if (o->allow_read && !(h->read_folder = os_open_folder(o->allow_read, &bad)))
+        return refuse(o, "bad_grant", arena_printf("cannot open folder `%s`: %s", o->allow_read, bad));
+    if (o->allow_write && !(h->write_folder = os_open_folder(o->allow_write, &bad)))
+        return refuse(o, "bad_grant", arena_printf("cannot open folder `%s`: %s", o->allow_write, bad));
     for (int i = 0; i < o->nrest; i++)
         if (utf8_count(o->rest[i], strlen(o->rest[i])) < 0) return refuse(o, "bad_argument", "an argument is not valid UTF-8");
     if (o->record) {
         /* A journal holds whatever the program read, so only its owner may open it. */
-        int fd = open(o->record, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-        h->journal = fd < 0 ? NULL : fdopen(fd, "w");
+        h->journal = os_create_private(o->record);
         if (!h->journal)
             return refuse(o, "bad_journal", arena_printf("cannot create journal `%s`: %s", o->record, strerror(errno)));
         char hash[65];
@@ -363,6 +357,7 @@ static void *thread_main(void *arg) {
 
 int on_big_stack(int (*fn)(int, char **), int argc, char **argv) {
     Start s = {fn, argc, argv, 0, EXIT_USAGE};
+    os_setup();
     static const size_t sizes[] = {(size_t)512 << 20, (size_t)64 << 20, (size_t)8 << 20};
     for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++) {
         pthread_attr_t attr;

@@ -1,6 +1,6 @@
 # Factory
 
-Factory is a small, statically typed language for code that AI agents write and people audit. Its toolchain is one executable written in C11 with no dependencies beyond the C library and POSIX. HTTP requests use libcurl if it is installed.
+Factory is a small, statically typed language for code that AI agents write and people audit. Its toolchain is one executable written in C11 with no dependencies. It runs on Linux, macOS, Windows, Android and iOS, and can be embedded in programs written in C, C++, Python, Java, Go, Rust, Perl and Swift.
 
 An agent works in a loop: write, check, repair. Factory is built to make that loop short and its result trustworthy.
 
@@ -58,9 +58,17 @@ proved   biggest (6 conditions)
 1 proved, 0 unknown
 ```
 
-## Build
+## Install
 
-You need GCC or Clang, `make`, and a 64-bit Linux or other POSIX system. Factory has only been tested on Linux.
+[Download](https://github.com/Vern-AllWorks-LLC/factory/releases/latest) an archive for Linux, macOS, Windows or Android, unpack it, and put `factory` on your `PATH`. Every release is built and tested on the system it is for.
+
+The programs are not signed by Apple or Microsoft. On macOS, clear the download mark with `xattr -d com.apple.quarantine factory`.
+
+HTTP requests need libcurl on Linux, which most systems have. macOS and Windows need nothing more.
+
+### From source
+
+You need GCC or Clang and `make`, and on Windows the UCRT64 environment of MSYS2.
 
 ```
 make
@@ -108,6 +116,18 @@ order 7 is shipped by Ox Cart, total 4998 cents
 claude mcp add factory -- factory mcp --allow-read=data
 ```
 
+### From another language
+
+```python
+import factory_lang
+
+shop = factory_lang.load("shop.fact")
+shop.host["price"] = lambda sku: 25
+shop.call("total", lines=[{"sku": "bolt", "count": 4}])   # {'Ok': 100}
+```
+
+[docs/EMBEDDING.md](docs/EMBEDDING.md) shows the same for C, C++, Java, Go, Rust, Perl and Swift.
+
 ### In an editor
 
 Configure `factory lsp` as the language server for `.fact` files. In Neovim:
@@ -137,12 +157,13 @@ The program needs neither Factory nor a compiler to run. Its grants are fixed wh
 ## Documentation
 
 - [docs/LANGUAGE.md](docs/LANGUAGE.md) is the whole language, short enough to put in an agent's context.
+- [docs/EMBEDDING.md](docs/EMBEDDING.md) covers use from other languages.
 - [docs/DESIGN.md](docs/DESIGN.md) explains the decisions, the limits, and what is not built yet.
 - [examples/](examples) has programs to start from.
 
 ## Status
 
-Version 0.2.0. The language may still change. A passing search for counterexamples is evidence, not a guarantee. `factory prove` covers every input and shows that the code finishes, as set out in [docs/DESIGN.md](docs/DESIGN.md#what-a-proof-means). It often answers "unknown". The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
+Version 0.3.0. The language may still change. A passing search for counterexamples is evidence, not a guarantee. `factory prove` covers every input and shows that the code finishes, as set out in [docs/DESIGN.md](docs/DESIGN.md#what-a-proof-means). It often answers "unknown". The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
 
 ## Authors
 

@@ -1,4 +1,4 @@
-import http.server, time
+import hashlib, http.server, time
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
@@ -11,6 +11,15 @@ class H(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         text = f"{self.command} {self.path} {body} {self.headers.get('X-A')} {self.headers.get('Content-Type')}"
         self.wfile.write(b"\xff" if self.path == "/bad" else text.encode())
+    def do_PUT(self):
+        size, seen = int(self.headers["Content-Length"]), hashlib.sha256()
+        while size > 0:
+            piece = self.rfile.read(min(size, 1000))
+            seen.update(piece)
+            size -= len(piece)
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(f"PUT {self.headers['Content-Length']} {seen.hexdigest()}".encode())
     def do_GET(self):
         if self.path != "/ticks":
             return self.do_POST()

@@ -338,7 +338,7 @@ static void fmt_head(Buf *b, Decl *d, bool comments) {
     } else {
         Buf ret = {0};
         fmt_type(&ret, d->te);
-        buf_printf(b, "fn %s", d->name);
+        buf_printf(b, "%sfn %s", d->foreign ? "foreign " : "", d->name);
         fmt_tparams(b, d);
         if (d->params.n) fmt_params(b, &d->params, 0, (int)ret.len + 6, comments);
         else buf_puts(b, "()");
@@ -363,6 +363,10 @@ void fmt_decl(Buf *b, Decl *d, bool comments) {
     case D_FN:
     case D_TEST:
         fmt_head(b, d, comments);
+        if (d->foreign) {
+            buf_puts(b, ";\n");
+            break;
+        }
         buf_putc(b, d->contracts.n || d->measure.n ? '\n' : ' ');
         fmt_block(b, &d->body, 0, comments);
         buf_putc(b, '\n');

@@ -5,16 +5,14 @@
 #include "cache.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
+#include "os.h"
 #include "query.h"
 
 struct Cache {
-    int fd;
+    const char *path;
     const char **slots; /* interned keys, open addressing */
     size_t size, used;
 };
@@ -40,19 +38,12 @@ static void put(Cache *c, const char *key) {
 }
 
 Cache *cache_open(const char *dir) {
-    if (mkdir(dir, 0777) != 0 && errno != EEXIST) return NULL;
+    if (!os_make_folder(dir)) return NULL;
     const char *path = arena_printf("%s/factory-cache.txt", dir);
-    int fd = open(path, O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC, 0666);
-    if (fd < 0) return NULL;
     Buf text = {0};
-    if (!read_file(path, &text)) {
-        int e = errno;
-        close(fd);
-        errno = e;
-        return NULL;
-    }
+    if (!os_append_line(path, "", 0) || !read_file(path, &text)) return NULL;
     Cache *c = xmalloc(sizeof *c);
-    *c = (Cache){.fd = fd};
+    *c = (Cache){.path = path};
     /* Anything that is not a whole line of 64 characters is ignored. */
     for (size_t pos = 0; pos < text.len;) {
         const char *line = text.p + pos, *end = memchr(line, '\n', text.len - pos);
@@ -66,7 +57,6 @@ Cache *cache_open(const char *dir) {
 
 void cache_close(Cache *c) {
     if (!c) return;
-    close(c->fd);
     free(c->slots);
     free(c);
 }
@@ -85,6 +75,5 @@ void cache_add(Cache *c, const char *key) {
     put(c, intern(key, 64));
     /* One short append, so that runs sharing a cache do not mix lines. If it
      * fails, the work is merely done again next time. */
-    ssize_t ignored = write(c->fd, arena_printf("%.64s\n", key), 65);
-    (void)ignored;
+    os_append_line(c->path, arena_printf("%.64s\n", key), 65);
 }

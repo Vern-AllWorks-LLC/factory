@@ -323,6 +323,31 @@ bool json_member(const char *src, size_t n, const char *key, const char **val, s
     return false;
 }
 
+bool json_entry(const char *src, size_t n, int index, const char **key, size_t *kn, const char **val, size_t *vn) {
+    Scan s = {.s = src, .n = n};
+    if (!eat(&s, '{') || eat(&s, '}')) return false;
+    for (int i = 0;; i++) {
+        Buf k = {0};
+        space(&s);
+        size_t at = s.i;
+        bool ok = scan_string(&s, &k);
+        size_t end = s.i;
+        buf_free(&k);
+        if (!ok || !eat(&s, ':')) return false;
+        space(&s);
+        size_t from = s.i;
+        if (!skip_value(&s)) return false;
+        if (i == index) {
+            *key = src + at;
+            *kn = end - at;
+            *val = src + from;
+            *vn = s.i - from;
+            return true;
+        }
+        if (!eat(&s, ',')) return false;
+    }
+}
+
 bool json_item(const char *src, size_t n, int index, const char **val, size_t *vn) {
     Scan s = {.s = src, .n = n};
     if (!eat(&s, '[') || eat(&s, ']')) return false;

@@ -1,6 +1,6 @@
 # The Factory language
 
-This is a complete description of Factory 0.2. Files end in `.fact` and are UTF-8.
+This is a complete description of Factory 0.3. Files end in `.fact` and are UTF-8.
 
 ## A file
 
@@ -184,12 +184,13 @@ The outside world is reached only through capabilities. They are parameters of `
 | --- | --- | --- |
 | `Console` | always | `console.print`, `console.error`, `console.read_line` |
 | `FileRead` | `--allow-read=DIR` | `file.read`, `file.read_bytes`, `file.list` |
-| `FileWrite` | `--allow-write=DIR` | `file.write`, `file.write_bytes`, `file.remove` |
+| `FileWrite` | `--allow-write=DIR` | `file.write`, `file.write_bytes`, `file.append`, `file.remove` |
 | `Env` | `--allow-env=NAME,...` | `env.get` |
 | `Clock` | `--allow-clock` | `clock.now_ms`, `clock.sleep_ms` |
 | `Random` | `--allow-random` | `random.int` |
 | `Process` | `--allow-run=PROGRAM,...` | `process.run` |
-| `Net` | `--allow-net=HOST,...` | `net.request`, `net.stream` |
+| `Net` | `--allow-net=HOST,...` | `net.request`, `net.stream`, `net.upload` |
+| `Host` | by a host program | functions declared with `foreign fn` |
 
 ```factory
 fn main(args: List<Text>, console: Console, files: FileRead) -> Int {
@@ -263,7 +264,18 @@ fn follow(net: Net, console: Console, request: HttpRequest) -> Int {
 }
 ```
 
+`net.upload(net, files, request, path)` sends a file as the body, piece by piece, so its size does not matter. The body of the request must be empty.
+
 The last event is `Finished` or `Failed`. A character can be split between two `Data` events, so join bytes before turning them into text. `timeout_ms` covers the whole exchange.
+
+A program that is embedded in another can use functions of its host. They are declared without a body, take a `Host` and return a `Result` with `Text` errors:
+
+```factory
+foreign fn price(host: Host, sku: Text) -> Result<Int, Text>
+    requires text.length(sku) > 0;
+```
+
+See [EMBEDDING.md](EMBEDDING.md).
 
 Ordinary failures, such as a missing file, are `Err` values. Reaching outside the grant is a fault.
 

@@ -6,16 +6,20 @@
  * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
 #include "net.h"
 
-#include <dlfcn.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "os.h"
+
 #define MAX_REPLY ((size_t)64 << 20)
+
+#ifndef _WIN32 /* net_win.c has the other half for Windows */
 
 /* The parts of libcurl's stable binary interface that are used here. */
 enum {
     OPT_WRITEDATA = 10001, OPT_URL = 10002, OPT_ERRORBUFFER = 10010, OPT_POSTFIELDS = 10015,
+    OPT_READDATA = 10009, OPT_READFUNCTION = 20012, OPT_INFILESIZE_LARGE = 30115, OPT_UPLOAD = 46,
     OPT_HTTPHEADER = 10023, OPT_HEADERDATA = 10029, OPT_CUSTOMREQUEST = 10036, OPT_XFERINFODATA = 10057,
     OPT_WRITEFUNCTION = 20011, OPT_HEADERFUNCTION = 20079, OPT_XFERINFOFUNCTION = 20219,
     OPT_POSTFIELDSIZE_LARGE = 30120, OPT_NOPROGRESS = 43, OPT_NOBODY = 44, OPT_FOLLOWLOCATION = 52,
@@ -48,12 +52,11 @@ static pthread_once_t curl_once = PTHREAD_ONCE_INIT;
 
 static void load_curl(void) {
     static const char *const names[] = {"libcurl.so.4", "libcurl.so", "libcurl.4.dylib", "libcurl.dylib"};
-    void *lib = NULL;
-    for (size_t i = 0; !lib && i < sizeof names / sizeof *names; i++) lib = dlopen(names[i], RTLD_NOW | RTLD_LOCAL);
+    void *lib = os_load_library(names, sizeof names / sizeof *names);
     if (!lib) return;
     bool ok = true;
     /* POSIX defines this conversion of an object pointer to a function pointer. */
-#define LOAD(field, symbol) ok &= (*(void **)&curl.field = dlsym(lib, symbol)) != NULL
+#define LOAD(field, symbol) ok &= (*(void **)&curl.field = os_symbol(lib, symbol)) != NULL
     LOAD(global_init, "curl_global_init");
     LOAD(easy_init, "curl_easy_init");
     LOAD(easy_setopt, "curl_easy_setopt");
@@ -73,6 +76,8 @@ static void load_curl(void) {
 #undef LOAD
     curl.ready = ok && curl.global_init(GLOBAL_DEFAULT) == 0;
 }
+
+#endif
 
 /* The accepted authorities are kept so plain that no other parser could read
  * a different host in them: letters, digits, dots, hyphens and a port. */
@@ -129,6 +134,8 @@ const char *http_invalid(HttpCall *c) {
     return NULL;
 }
 
+#ifndef _WIN32
+
 typedef struct {
     HttpCall *call;
     HttpReply *reply;
@@ -176,6 +183,13 @@ static size_t on_header(char *data, size_t size, size_t n, void *arg) {
     return len;
 }
 
+/* libcurl asks for the next piece of an upload. */
+static size_t on_read(char *out, size_t size, size_t n, void *arg) {
+    Transfer *t = arg;
+    int64_t k = t->call->read(t->call->read_ctx, out, size * n);
+    return k < 0 ? 0x10000000 : (size_t)k; /* CURL_READFUNC_ABORT */
+}
+
 static int on_progress(void *arg, int64_t a, int64_t b, int64_t c, int64_t d) {
     Transfer *t = arg;
     (void)a, (void)b, (void)c, (void)d;
@@ -221,7 +235,12 @@ static bool configure(void *h, Transfer *t, char *message, void **list) {
     SET(OPT_XFERINFODATA, (void *)t);
     SET(OPT_NOPROGRESS, 0L);
     curl.easy_setopt(h, OPT_SUPPRESS_CONNECT_HEADERS, 1L); /* absent before 7.54 */
-    if (c->body_len || (strcmp(c->method, "GET") != 0 && strcmp(c->method, "HEAD") != 0)) {
+    if (c->read) {
+        SET(OPT_UPLOAD, 1L);
+        SET(OPT_READFUNCTION, on_read);
+        SET(OPT_READDATA, (void *)t);
+        SET(OPT_INFILESIZE_LARGE, c->upload_size);
+    } else if (c->body_len || (strcmp(c->method, "GET") != 0 && strcmp(c->method, "HEAD") != 0)) {
         SET(OPT_POSTFIELDSIZE_LARGE, (int64_t)c->body_len);
         SET(OPT_POSTFIELDS, c->body);
     }
@@ -332,3 +351,5 @@ void http_close(HttpStream *s) {
     free(s->reply.headers.v);
     free(s);
 }
+
+#endif

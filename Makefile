@@ -2,9 +2,24 @@
 CC ?= cc
 CFLAGS ?= -O2 -g
 PREFIX ?= /usr/local
+STRIP ?= strip
 
 override CFLAGS += -std=c11 -D_XOPEN_SOURCE=700 -Wall -Wextra -Wpedantic -Wshadow
+
+# Windows needs MinGW-w64 with the UCRT, as in MSYS2.
+ifeq ($(OS),Windows_NT)
+EXE := .exe
+SO ?= dll
+PIC ?=
+LDLIBS += -static -lm -lpthread -lbcrypt -lwinhttp
+MANIFEST := build/manifest.o
+EMBED += -DMANIFEST_FILE='"build/manifest.o"'
+else
 LDLIBS += -lm -lpthread -ldl
+ifeq ($(shell uname -s),Darwin)
+SO ?= dylib
+endif
+endif
 
 SRC := $(filter-out src/embed.c,$(wildcard src/*.c))
 OBJ := $(SRC:src/%.c=build/%.o)
@@ -12,24 +27,41 @@ HDR := $(wildcard src/*.h)
 
 # What programs made with `factory build` are linked with.
 RUNTIME := $(filter-out build/main.o build/build.o build/lsp.o build/mcp.o build/prove.o build/verify.o,$(OBJ))
-NATIVE_HDR := $(addprefix src/,util.h ast.h builtins.h interp.h host.h parallel.h native.h)
-EMBED := -DRUNTIME_FILE='"build/runtime.a"' -DHEADERS_FILE='"build/headers.h"'
+NATIVE_HDR := $(addprefix src/,util.h os.h ast.h builtins.h interp.h host.h parallel.h native.h)
+EMBED += -DRUNTIME_FILE='"build/runtime.a"' -DHEADERS_FILE='"build/headers.h"'
 
-all: build/factory
+all: build/factory$(EXE)
 
-build/factory: $(OBJ) build/embed.o
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) build/embed.o $(LDLIBS)
+build/factory$(EXE): $(OBJ) build/embed.o $(MANIFEST)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) build/embed.o $(MANIFEST) $(LDLIBS)
+
+build/manifest.o: src/factory.rc src/factory.manifest | build
+	windres -I src -o $@ src/factory.rc
 
 build/%.o: src/%.c $(HDR) | build
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS) $(PIC) -c -o $@ $<
 
-build/embed.o: src/embed.c build/runtime.a build/headers.h
+build/embed.o: src/embed.c build/runtime.a build/headers.h $(MANIFEST)
 	$(CC) $(CFLAGS) $(EMBED) -c -o $@ src/embed.c
 
 build/runtime.a: $(RUNTIME)
 	rm -f $@
-	ar rcs $@ $(RUNTIME)
-	strip -S $@
+	$(AR) rcs $@ $(RUNTIME)
+	$(STRIP) -S $@ 2> /dev/null || true
+
+# The library for host programs: see src/factory.h.
+PIC ?= -fPIC -fvisibility=hidden
+LIB := $(filter-out build/main.o build/build.o build/lsp.o build/mcp.o build/launch.o build/native.o,$(OBJ))
+SO ?= so
+
+lib: build/libfactory.a build/libfactory.$(SO)
+
+build/libfactory.a: $(LIB)
+	rm -f $@
+	$(AR) rcs $@ $(LIB)
+
+build/libfactory.$(SO): $(LIB)
+	$(CC) $(CFLAGS) -shared $(LDFLAGS) -o $@ $(LIB) $(LDLIBS)
 
 build/headers.h: $(NATIVE_HDR) | build
 	grep -hv '^#include "' $(NATIVE_HDR) > $@
@@ -49,16 +81,16 @@ build:
 build/verify_test: tests/verify_test.c $(OBJ)
 	$(CC) $(CFLAGS) -o $@ tests/verify_test.c $(RUNTIME) build/verify.o $(LDLIBS)
 
-test: build/factory build/verify_test
+test: build/factory$(EXE) build/verify_test
 	build/verify_test 5000
-	sh tests/run.sh build/factory
+	sh tests/run.sh build/factory$(EXE)
 
 test-san: build/factory-san
 	ASAN_OPTIONS=detect_leaks=0 sh tests/run.sh build/factory-san
 
-install: build/factory
+install: build/factory$(EXE)
 	install -d $(DESTDIR)$(PREFIX)/bin
-	install -m 755 build/factory $(DESTDIR)$(PREFIX)/bin/factory
+	install -m 755 build/factory$(EXE) $(DESTDIR)$(PREFIX)/bin/factory$(EXE)
 
 clean:
 	rm -rf build

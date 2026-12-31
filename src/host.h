@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 #include "interp.h"
+#include "os.h"
 
 typedef struct {
     const char *text, *task;
@@ -15,7 +16,7 @@ typedef struct {
 
 struct Host {
     bool granted[CAP_COUNT];
-    int read_fd, write_fd; /* granted folders, or -1 */
+    Folder *read_folder, *write_folder;
     VEC(const char *) env_names;
     VEC(const char *) programs;
     VEC(const char *) hosts; /* name, or name:port */
@@ -24,8 +25,17 @@ struct Host {
 
     bool capture; /* collect console output instead of printing it */
     Buf out, err;
+    /* Given instead of standard input, by a host program. */
+    bool has_input;
+    const char *input;
+    size_t input_len;
 
     FILE *journal; /* recording */
+    /* Functions of the host program. Returns whether it succeeded; `out` is the
+     * result as JSON, or a message. */
+    bool (*ask)(void *ctx, const char *function, const char *arguments, Buf *out);
+    void *ask_ctx;
+
     pthread_mutex_t lock; /* guards the journal and standard input */
     bool replaying;
     Buf recorded;         /* the journal being replayed */

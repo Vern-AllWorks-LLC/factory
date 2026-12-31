@@ -6,16 +6,12 @@
  * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
 #include "mcp.h"
 
-#include <errno.h>
-#include <fcntl.h>
-#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include "json.h"
+#include "os.h"
 
 #define CALL_SECONDS 120
 #define MAX_REQUEST ((size_t)16 << 20)
@@ -63,43 +59,7 @@ static char *text_member(Raw o, const char *key) {
     return s;
 }
 
-/* Whether the path names something inside the current folder, links included. */
-static bool inside(const char *path) {
-    char root[PATH_MAX], real[PATH_MAX];
-    if (path[0] == '/' || path[0] == '-' || !realpath(".", root) || !realpath(path, real)) return false;
-    size_t n = strlen(root);
-    return strncmp(real, root, n) == 0 && (real[n] == '/' || strcmp(root, "/") == 0);
-}
-
-static int run_child(int (*command)(int, char **), int argc, char **argv, Buf *out) {
-    int fd[2];
-    if (pipe(fd) != 0) return -1;
-    fflush(stdout);
-    pid_t pid = fork();
-    if (pid == 0) {
-        int null = open("/dev/null", O_RDONLY);
-        dup2(null, 0);
-        dup2(fd[1], 1);
-        dup2(fd[1], 2);
-        close(fd[0]);
-        if (fd[1] > 2) close(fd[1]);
-        if (null > 2) close(null);
-        alarm(CALL_SECONDS); /* ends the process if it is still running */
-        int status = command(argc, argv);
-        fflush(NULL);
-        _exit(status);
-    }
-    close(fd[1]);
-    char tmp[65536];
-    ssize_t k;
-    while (pid > 0 && ((k = read(fd[0], tmp, sizeof tmp)) > 0 || (k < 0 && errno == EINTR)))
-        if (k > 0) buf_putn(out, tmp, (size_t)k);
-    close(fd[0]);
-    int status = 0;
-    while (pid > 0 && waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    if (pid < 0) return -1;
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-}
+static bool inside(const char *path) { return path[0] != '/' && path[0] != '-' && os_inside_current(path); }
 
 typedef VEC(char *) Words;
 
@@ -107,7 +67,7 @@ static void word(Words *w, const char *s) { vec_push(*w, arena_strn(s, strlen(s)
 
 /* The command line for a tool call. Returns what is wrong with the request, or NULL. */
 static const char *build_call(const char *tool, Raw args, char **run_args, int nrun_args, Words *w) {
-    word(w, "factory");
+    word(w, os_self() ? os_self() : "factory");
     if (strcmp(tool, "builtins") == 0) return word(w, "builtins"), NULL;
     char *file = text_member(args, "file");
     if (!file) return "`file` is required";
@@ -193,7 +153,7 @@ static void put_error(Buf *b, int code, const char *msg) {
 }
 
 /* Append the "result" or "error" member of the reply. */
-static void answer(Buf *b, const char *method, Raw params, int (*command)(int, char **), char **run_args, int nrun_args) {
+static void answer(Buf *b, const char *method, Raw params, char **run_args, int nrun_args) {
     if (strcmp(method, "initialize") == 0) {
         char *version = text_member(params, "protocolVersion");
         buf_puts(b, "\"result\":{\"protocolVersion\":");
@@ -221,11 +181,17 @@ static void answer(Buf *b, const char *method, Raw params, int (*command)(int, c
         if (bad) {
             buf_puts(&out, bad);
         } else {
-            int argc = w.n;
             vec_push(w, NULL);
-            status = run_child(command, argc, w.v, &out);
-            if (status == 128 + 14) buf_printf(&out, "stopped after %d seconds", CALL_SECONDS);
+            OsCommand c = {.argv = w.v, .input = "", .timeout_ms = CALL_SECONDS * 1000, .max_output = MAX_REQUEST * 4};
+            OsResult o = {0};
+            const char *err = os_run(&c, &o);
+            status = err ? -1 : o.status;
+            buf_putn(&out, buf_str(&o.out), o.out.len);
+            buf_putn(&out, buf_str(&o.err), o.err.len);
+            if (err) buf_printf(&out, "the call did not finish: %s", err);
             else if (!out.len) buf_puts(&out, status == 0 ? "done" : "failed");
+            buf_free(&o.out);
+            buf_free(&o.err);
         }
         buf_puts(b, "\"result\":");
         /* Problems found in a program are an answer; only a failed call is an error. */
@@ -237,7 +203,7 @@ static void answer(Buf *b, const char *method, Raw params, int (*command)(int, c
     }
 }
 
-int serve_mcp(int (*command)(int, char **), char **run_args, int nrun_args) {
+int serve_mcp(char **run_args, int nrun_args) {
     Buf line = {0};
     for (bool open = true; open;) {
         int c;
@@ -249,6 +215,8 @@ int serve_mcp(int (*command)(int, char **), char **run_args, int nrun_args) {
         }
         open = c != EOF;
         if (!line.len) continue;
+        /* What one message needs is gone when it has been answered. */
+        Heap *heap = heap_new(NULL), *before = heap_use(heap);
         Raw msg = {buf_str(&line), line.len}, id = {"null", 4}, params = {"{}", 2};
         Buf out = {0};
         buf_puts(&out, "{\"jsonrpc\":\"2.0\",");
@@ -260,15 +228,19 @@ int serve_mcp(int (*command)(int, char **), char **run_args, int nrun_args) {
             member(msg, "params", &params);
             if (!has_id && method) { /* a notification */
                 buf_free(&out);
+                heap_use(before);
+                heap_free(heap);
                 continue;
             }
             if (!method) put_error(&out, -32600, "the message has no method");
-            else answer(&out, method, params, command, run_args, nrun_args);
+            else answer(&out, method, params, run_args, nrun_args);
         }
         buf_printf(&out, ",\"id\":%.*s}\n", (int)id.n, id.s);
         fwrite(out.p, 1, out.len, stdout);
         fflush(stdout);
         buf_free(&out);
+        heap_use(before);
+        heap_free(heap);
     }
     buf_free(&line);
     return 0;

@@ -26,7 +26,7 @@ static Expr *clone_expr(Expr *e) {
 
 static Measure clone_measure(Measure *m) {
     Measure c = {0};
-    for (int i = 0; i < m->n; i++) vec_push(c, clone_expr(m->v[i]));
+    for (int i = 0; i < m->n; i++) keep_push(c, clone_expr(m->v[i]));
     return c;
 }
 
@@ -50,10 +50,10 @@ static Stmt *clone_stmt(Stmt *s) {
         *a = *s->arms.v[i];
         a->slots = arena(((size_t)a->nbinds + 1) * sizeof *a->slots);
         a->body = clone_block(&s->arms.v[i]->body);
-        vec_push(c->arms, a);
+        keep_push(c->arms, a);
     }
     memset(&c->invariants, 0, sizeof c->invariants);
-    for (int i = 0; i < s->invariants.n; i++) vec_push(c->invariants, clone_contract(s->invariants.v[i]));
+    for (int i = 0; i < s->invariants.n; i++) keep_push(c->invariants, clone_contract(s->invariants.v[i]));
     c->measure = clone_measure(&s->measure);
     return c;
 }
@@ -62,7 +62,7 @@ static Block clone_block(Block *b) {
     Block c = *b;
     c.v = NULL;
     c.n = c.cap = 0;
-    for (int i = 0; i < b->n; i++) vec_push(c, clone_stmt(b->v[i]));
+    for (int i = 0; i < b->n; i++) keep_push(c, clone_stmt(b->v[i]));
     return c;
 }
 
@@ -71,7 +71,7 @@ static Params clone_params(Params *ps) {
     for (int i = 0; i < ps->n; i++) {
         Param p = ps->v[i];
         p.te = clone_type(p.te);
-        vec_push(c, p);
+        keep_push(c, p);
     }
     return c;
 }
@@ -84,12 +84,12 @@ Decl *clone_decl(Decl *d) {
     for (int i = 0; i < d->variants.n; i++) {
         Variant v = d->variants.v[i];
         v.fields = clone_params(&v.fields);
-        vec_push(c->variants, v);
+        keep_push(c->variants, v);
     }
     c->te = clone_type(d->te);
     c->e = clone_expr(d->e);
     memset(&c->contracts, 0, sizeof c->contracts);
-    for (int i = 0; i < d->contracts.n; i++) vec_push(c->contracts, clone_contract(d->contracts.v[i]));
+    for (int i = 0; i < d->contracts.n; i++) keep_push(c->contracts, clone_contract(d->contracts.v[i]));
     c->measure = clone_measure(&d->measure);
     c->body = clone_block(&d->body);
     return c;

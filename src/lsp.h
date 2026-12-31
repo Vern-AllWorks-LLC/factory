@@ -5,5 +5,7 @@
 
 /* Serve an editor over standard input and output until it says to exit. */
 int serve_lsp(void);
+/* One request, run by the server in a process of its own. */
+int lsp_worker(void);
 
 #endif

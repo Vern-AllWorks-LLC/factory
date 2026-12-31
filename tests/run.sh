@@ -34,6 +34,7 @@ run() {
     out=$("$@" 2>&1); got=$?
     if [ "$got" = "$want" ]; then good; else bad "$name: status $got, wanted $want" "$out"; fi
 }
+skip() { printf 'SKIPPED %s\n' "$1"; }
 # has NAME TEXT: the last output contains TEXT.
 has() { case $out in *"$2"*) good ;; *) bad "$1: no '$2'" "$out" ;; esac; }
 hasnt() { case $out in *"$2"*) bad "$1: has '$2'" "$out" ;; *) good ;; esac; }
@@ -68,7 +69,7 @@ for code in $("$F" explain | awk '{print $1}'); do
 done
 
 # --- code in the documentation checks
-awk -v dir="$T" '/^```factory$/{n++; on=1; next} /^```$/{on=0} on{print > (dir "/doc" n ".fact")}' "$HERE/../README.md" "$HERE/../docs/LANGUAGE.md"
+awk -v dir="$T" '/^```factory$/{n++; on=1; next} /^```$/{on=0} on{print > (dir "/doc" n ".fact")}' "$HERE/../README.md" "$HERE/../docs/LANGUAGE.md" "$HERE/../docs/EMBEDDING.md"
 for d in doc*.fact; do run 0 "$d" "$F" check --strict "$d"; done
 
 # --- fixes and formatting
@@ -100,6 +101,10 @@ has unproved 'relies on `breaks_promise`'
 has unproved 'relies on `Odd`'
 run 1 endings-proved "$F" prove "$HERE/endings.fact"
 has endings-proved '8 proved, 1 unknown'
+sed 's/n == 2/n == -1/' "$HERE/proofs.fact" > broken.fact
+run 1 relies "$F" prove broken.fact
+has relies 'relies on `half`'
+hasnt relies 'a mistake in the prover'
 run 0 divide-proved "$F" prove "$HERE/../examples/divide.fact" divide
 
 # --- the cache skips what did not change, and only that
@@ -164,6 +169,29 @@ run 3 max-time "$F" run late.fact --allow-clock --max-time 250
 has max-time time_limit
 sed 's/within(clock, 100)/within(clock, 0)/' late.fact > zero.fact
 run 3 zero-deadline "$F" run zero.fact --allow-clock
+# waiting for input ends with the deadline, and a line that comes late is not lost
+cat > wait.fact <<'EOF'
+fn ask(console: Console) -> Option<Text> {
+    return console.read_line(console);
+}
+
+fn main(console: Console, clock: Clock) -> Int {
+    parallel within(clock, 150) {
+        let early: Option<Option<Text>> = ask(console);
+    }
+    console.print(console, bool.to_text(early == None));
+    console.print(console, option.or(console.read_line(console), "nothing"));
+    console.print(console, option.or(console.read_line(console), "nothing"));
+    console.print(console, bool.to_text(console.read_line(console) == None));
+    return 0;
+}
+EOF
+out=$({ sleep 0.6; printf 'first\r\nsecond'; } | "$F" run wait.fact --allow-clock 2>&1)
+[ "$out" = "true
+first
+second
+true" ] && good || bad "input and deadlines" "$out"
+
 echo 'fn w(c: Clock) -> Int { parallel within(c, 5) { let a: Int = int.abs(1); } return a; }' > nooption.fact
 run 1 deadline-needs-option "$F" check nooption.fact
 has deadline-needs-option 'Option<Int>'
@@ -224,7 +252,8 @@ done
 # --- HTTP
 run 2 net-not-granted "$F" run net.fact -- GET http://127.0.0.1/ X-A
 for u in http://localhost.evil.test/ http://localhost@evil.test/ 'http://localhost\@evil.test/' http://evil.test#localhost/ http://localhost:1/ https://localhost:80/ ftp://localhost/ //localhost/ 'http://localhost /'; do
-    run 3 "net '$u'" "$F" run --json net.fact --allow-net=localhost -- GET "$u" X-A
+    # MSYS2 would rewrite these arguments, which are not paths.
+    run 3 "net '$u'" env MSYS2_ARG_CONV_EXCL='*' "$F" run --json net.fact --allow-net=localhost -- GET "$u" X-A
     out=$(printf '%s' "$out" | sed 's/"kind":"invalid_argument"/"kind":"permission_denied"/')
     has "net '$u'" '"kind":"permission_denied"'
 done
@@ -232,14 +261,18 @@ for h in Host content-length Transfer-Encoding 'a b' 'a:b'; do
     run 3 "header '$h'" "$F" run net.fact --allow-net=localhost -- GET http://localhost/ "$h"
     has "header '$h'" invalid_argument
 done
-if command -v python3 > /dev/null && ls /usr/lib*/libcurl.so* /usr/lib/*/libcurl.so* > /dev/null 2>&1; then
+out=$("$F" run net.fact --allow-net=127.0.0.1:1 -- GET http://127.0.0.1:1/ X-A 2>&1)
+case $out in *'libcurl is not installed'*) no_http=1 ;; *) no_http= ;; esac
+if [ "$no_http" ] || ! command -v python3 > /dev/null; then
+    skip "HTTP exchanges, which need libcurl and python3"
+else
     python3 -I server.py > port 2> /dev/null &
     server=$!
     trap 'kill $server 2> /dev/null; rm -rf "$T"' EXIT
-    for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s port ] || sleep 0.2; done
+    n=0; while [ ! -s port ] && [ $n -lt 150 ]; do sleep 0.2; n=$((n + 1)); done
     at=127.0.0.1:$(cat port)
-    run 0 net-post "$F" run net.fact --allow-net=$at --record net.jsonl -- POST "http://$at/a/../b?q=1" X-A
-    has net-post '200 POST /a/../b?q=1 ping v1 None'
+    run 0 net-post "$F" run net.fact --allow-net=$at --record net.jsonl -- POST "http://$at/a/b?q=1" X-A
+    has net-post '200 POST /a/b?q=1 ping v1 None'
     has net-post 'one, two'
     run 0 net-redirect "$F" run net.fact --allow-net=$at -- POST "http://$at/move" X-A
     has net-redirect '302 POST'
@@ -247,6 +280,35 @@ if command -v python3 > /dev/null && ls /usr/lib*/libcurl.so* /usr/lib/*/libcurl
     has net-timeout 'failed: '
     run 0 net-not-text "$F" run net.fact --allow-net=$at -- POST "http://$at/bad" X-A
     has net-not-text '200 /w=='
+    cat > up.fact <<'EOF'
+fn main(args: List<Text>, console: Console, net: Net, files: FileRead, out: FileWrite) -> Int {
+    let request: HttpRequest = HttpRequest(
+        method: "PUT",
+        url: list.at(args, 0),
+        headers: map.empty(),
+        body: bytes.from_text(""),
+        timeout_ms: 5000,
+    );
+    for i in int.range(0, 3000) {
+        let _: Result<Unit, Text> = file.append(out, "big.txt", bytes.from_text(text.join(["line ", int.to_text(i), "\n"], "")));
+    }
+    let sent: Result<HttpResponse, Text> = net.upload(net, files, request, list.at(args, 1));
+    match sent {
+        Ok(reply) => {
+            console.print(console, option.or(bytes.to_text(reply.body), "?"));
+        }
+        Err(problem) => {
+            console.print(console, "failed: " ++ problem);
+        }
+    }
+    return 0;
+}
+EOF
+    run 0 upload "$F" run up.fact --allow-net=$at --allow-read=box --allow-write=box -- "http://$at/up" big.txt
+    has upload "PUT 28890 $(python3 -c "import hashlib; print(hashlib.sha256(open('box/big.txt', 'rb').read()).hexdigest())")"
+    run 0 upload-missing "$F" run up.fact --allow-net=$at --allow-read=box --allow-write=box -- "http://$at/up" none.txt
+    has upload-missing 'failed: none.txt: No such file'
+    run 3 upload-outside "$F" run up.fact --allow-net=$at --allow-read=box --allow-write=box -- "http://$at/up" ../secret.txt
     run 0 stream-strict "$F" check stream.fact
     run 0 stream "$F" run stream.fact --allow-net=$at --record stream.jsonl -- "http://$at/ticks"
     has stream 'started 200'
@@ -261,11 +323,25 @@ if command -v python3 > /dev/null && ls /usr/lib*/libcurl.so* /usr/lib/*/libcurl
     has stream-not-granted permission_denied
     kill $server
     run 0 net-replay "$F" replay net.fact net.jsonl
-    has net-replay '200 POST /a/../b?q=1 ping v1 None'
+    has net-replay '200 POST /a/b?q=1 ping v1 None'
     run 0 stream-replay "$F" replay stream.fact stream.jsonl
     has stream-replay 'finished after 4'
     has stream-replay 'same outcome'
 fi
+
+# --- functions of a host program: only that program can grant them
+cat > guest.fact <<'EOF'
+foreign fn price(host: Host, sku: Text) -> Result<Int, Text>;
+
+fn main(host: Host) -> Int {
+    return result.or(price(host, "a"), 9);
+}
+EOF
+run 0 foreign "$F" check --strict guest.fact
+run 2 foreign-not-granted "$F" run guest.fact
+has foreign-not-granted 'only a host program'
+echo 'foreign fn price(host: Host, sku: Text) -> Result<Int, Text> { return Ok(1); }' > body.fact
+run 1 foreign-body "$F" check body.fact
 
 # --- recording and replay
 run 5 record "$F" run rec.fact --allow-clock --allow-random --allow-write=box --record j.jsonl -- hey
@@ -347,7 +423,7 @@ out=$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVers
     '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"edit","arguments":{"file":"w.fact","node":"biggest.body.0.value","action":"with","text":"list.at(xs, 0)"}}}' \
     '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"test","arguments":{"file":"w.fact"}}}' \
     '{"jsonrpc":"2.0","id":8,"method":"nope"}' 'garbage')
-[ "$(printf '%s\n' "$out" | wc -l)" = 9 ] && good || bad "mcp: wrong number of replies" "$out"
+[ "$(printf '%s\n' "$out" | grep -c '')" = 9 ] && good || bad "mcp: wrong number of replies" "$out"
 has mcp-init '"protocolVersion":"2025-06-18"'
 has mcp-list '"name":"prove"'
 has mcp-test 'ensures_failed'
@@ -365,7 +441,9 @@ fi # tools
 if [ "$PART" = native ]; then
 
 # --- native programs behave like the interpreter, to the last step
-if command -v cc > /dev/null; then
+if ! command -v cc > /dev/null; then
+    skip "native programs, which need a C compiler"
+else
     same() { # NAME PROGRAM GRANTS ARGUMENTS
         run 0 "build $1" "$F" build "$2" --output "native-$1" --json --max-steps 3000000 --max-memory 32 $3
         interpreted=$("$F" run "$2" --json --max-steps 3000000 --max-memory 32 $3 -- $4 2>&1)

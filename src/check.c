@@ -1,7 +1,6 @@
 /* Factory: module loading, name resolution and type, effect and flow checking.
  * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
 #include <errno.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,29 +13,25 @@
 /* ---- types ---- */
 
 const char *const cap_names[CAP_COUNT] = {"Console", "FileRead", "FileWrite", "Env",
-                                          "Clock", "Random", "Process", "Net"};
-
-static Type *all_types[1024];
-
-/* Tasks may make types at run time, when replaying. */
-static pthread_mutex_t type_lock = PTHREAD_MUTEX_INITIALIZER;
+                                          "Clock", "Random", "Process", "Net", "Host"};
 
 Type *type_make(TypeKind k, Type *a, Type *b, Decl *d, int cap, const char *name) {
     uintptr_t h = (uintptr_t)k * 31 + (uintptr_t)cap;
     h = h * 1000003u + ((uintptr_t)a >> 4);
     h = h * 1000003u + ((uintptr_t)b >> 4);
     h = h * 1000003u + ((uintptr_t)d >> 4) + ((uintptr_t)name >> 4);
-    Type **slot = &all_types[h % 1024];
-    pthread_mutex_lock(&type_lock);
+    /* Tasks may make types at run time, when replaying. */
+    heap_lock();
+    Type **slot = &((Type **)heap_data(HEAP_TYPES, 1024 * sizeof(Type *)))[h % 1024];
     Type *t = *slot;
     while (t && !(t->kind == k && t->a == a && t->b == b && t->decl == d && t->cap == cap && t->name == name))
         t = t->next;
     if (!t) {
-        t = arena(sizeof *t);
+        t = arena_root(sizeof *t);
         *t = (Type){.kind = k, .a = a, .b = b, .decl = d, .cap = cap, .name = name, .next = *slot};
         *slot = t;
     }
-    pthread_mutex_unlock(&type_lock);
+    heap_unlock();
     return t;
 }
 
@@ -112,9 +107,16 @@ static bool builtin_type(const char *name, TypeKind *k, int *nargs, int *cap) {
 
 #define PURE(id, sig, doc) {B_##id, false, sig, doc, NULL, NULL, 0, {0}, {0}, NULL},
 #define EFFECT(id, sig, doc) {B_##id, true, sig, doc, NULL, NULL, 0, {0}, {0}, NULL},
-Builtin builtins[B_COUNT] = {BUILTINS(PURE, EFFECT)};
+static const Builtin builtin_source[B_COUNT] = {BUILTINS(PURE, EFFECT)};
 #undef PURE
 #undef EFFECT
+
+/* Each program has its own copy, because signatures refer to its types. */
+Builtin *builtin_table(void) {
+    Builtin *t = heap_data(HEAP_BUILTINS, sizeof builtin_source);
+    if (!t[0].sig) memcpy(t, builtin_source, sizeof builtin_source);
+    return t;
+}
 
 static const char *sig_word(const char **s) {
     const char *p = *s;
@@ -164,8 +166,9 @@ static void init_builtins(Module *prelude) {
 
 /* ---- module loading ---- */
 
-const SourceFile *memory_files;
-int memory_file_count;
+_Thread_local const SourceFile *memory_files;
+_Thread_local int memory_file_count;
+_Thread_local bool memory_files_only;
 
 static bool read_source(const char *path, Buf *out) {
     for (int i = 0; i < memory_file_count; i++)
@@ -173,6 +176,7 @@ static bool read_source(const char *path, Buf *out) {
             buf_putn(out, memory_files[i].text, memory_files[i].len);
             return true;
         }
+    if (memory_files_only) return errno = ENOENT, false;
     return read_file(path, out);
 }
 
@@ -247,7 +251,7 @@ static void load_imports(Module *m) {
             }
             found = new_module(p, path, buf_str(&src), src.len);
             buf_free(&src);
-            vec_push(p->mods, found);
+            keep_push(p->mods, found);
             parse_module(found);
             load_imports(found);
         }
@@ -268,11 +272,18 @@ static void load_imports(Module *m) {
         }
     }
     m->state = 2;
-    vec_push(p->order, m);
+    keep_push(p->order, m);
 }
 
 Program *load_program(const char *path, const char *override) {
     Buf src = {0};
+#ifdef _WIN32
+    /* Paths are written with `/` from here on, as imports are. */
+    char *plain = arena_strn(path, strlen(path));
+    for (char *c = plain; *c; c++)
+        if (*c == '\\') *c = '/';
+    path = plain;
+#endif
     if (override) buf_puts(&src, override);
     else if (!read_source(path, &src)) return NULL;
     if (src.len > 16u << 20) {
@@ -282,8 +293,8 @@ Program *load_program(const char *path, const char *override) {
     Program *p = arena(sizeof *p);
     p->prelude = new_module(p, "<prelude>", PRELUDE_SOURCE, strlen(PRELUDE_SOURCE));
     p->prelude->state = 2;
-    vec_push(p->mods, p->prelude);
-    vec_push(p->order, p->prelude);
+    keep_push(p->mods, p->prelude);
+    keep_push(p->order, p->prelude);
     parse_module(p->prelude);
     for (int i = 0; i < p->prelude->decls.n; i++) {
         Decl *d = p->prelude->decls.v[i];
@@ -294,7 +305,7 @@ Program *load_program(const char *path, const char *override) {
     p->root = new_module(p, arena_strn(path, strlen(path)), buf_str(&src), src.len);
     p->root_dir = dir_of(p->root->path);
     buf_free(&src);
-    vec_push(p->mods, p->root);
+    keep_push(p->mods, p->root);
     parse_module(p->root);
     load_imports(p->root);
     return p;
@@ -468,7 +479,7 @@ static Decl *instantiate(Checker *c, Decl *g, Type **targs, int start, int end) 
     memcpy(d->targs, targs, (size_t)n * sizeof *targs);
     for (int i = 0; i < n; i++) d->opaque |= type_open(targs[i]);
     if (d->kind <= D_REFINE) d->type = type_make(TY_NAMED, NULL, NULL, d, 0, NULL);
-    vec_push(p->instances, d);
+    keep_push(p->instances, d);
     Checker inner = {.p = p, .m = g->mod, .env = d};
     /* Problems in the generic itself are reported where it is declared. */
     p->mute++;
@@ -713,8 +724,8 @@ static void note_static(Checker *c, Expr *e) {
     if (e->decl->opaque || c->p->mute) return;
     for (int i = 0; i < e->nargs; i++)
         if (!is_literal(e->args[i])) return;
-    vec_push(c->p->static_calls, e);
-    vec_push(c->p->static_mods, c->m);
+    keep_push(c->p->static_calls, e);
+    keep_push(c->p->static_mods, c->m);
 }
 
 /* ---- generic builtins ---- */
@@ -1341,7 +1352,7 @@ static Type *infer(Checker *c, Expr *e, Type *want) {
         d->expected = type_name(want);
         for (int i = 0; i < c->locals.n; i++) {
             ScopeEntry s = {c->locals.v[i].name, c->locals.v[i].type};
-            vec_push(d->scope, s);
+            keep_push(d->scope, s);
             c->locals.v[i].read = true; /* likely to be used once filled */
         }
         return want;
@@ -1714,6 +1725,28 @@ static void check_body(Checker *c, Decl *d) {
             c->nslots = k->ensures ? slots : c->nslots;
         }
         for (int i = 0; i < d->measure.n; i++) check_expr(c, d->measure.v[i], T_INT_);
+        if (d->foreign) {
+            /* What crosses the border is JSON, so only what has that form can cross. */
+            Type *t = d->te->type;
+            bool host = false, other = false;
+            for (int i = 0; i < d->params.n; i++) {
+                Type *a = d->params.v[i].te->type;
+                if (a->kind == TY_CAP) host |= a->cap == CAP_HOST, other |= a->cap != CAP_HOST;
+                else if (a->kind != TY_ERROR && json_unsupported(a))
+                    diag(c->m, SEV_ERROR, "BAD_FOREIGN", d->params.v[i].start, d->params.v[i].end, "%s cannot be passed to a host: %s",
+                         type_name(a), json_unsupported(a));
+            }
+            if (!host || other)
+                err(c, "BAD_FOREIGN", d->name_start, d->name_end, "a foreign function takes a `Host`, and no other capability");
+            if (t->kind != TY_ERROR && (t->kind != TY_RESULT || t->b != T_TEXT_ || json_unsupported(t->a)))
+                err(c, "BAD_FOREIGN", d->te->start, d->te->end, "a foreign function returns Result<T, Text>, where T has a JSON form");
+            if (d->tparams.n || d->measure.n || (c->m == c->p->root && strcmp(d->name, "main") == 0))
+                err(c, "BAD_FOREIGN", d->name_start, d->name_end, "a foreign function has no type parameters and no measure, and is not `main`");
+            c->nslots = d->params.n + 1;
+            c->locals.n = 0;
+            d->nslots = c->nslots;
+            return;
+        }
         c->nslots = d->params.n + 1;
         c->pure = d->kind == D_TEST ? "a test" : NULL;
         c->ret = d->kind == D_FN ? d->te->type : NULL;

@@ -1,0 +1,190 @@
+# Builds and tests everything on the system it is for. Used by ci.yml and
+# release.yml, so that what is released is what was tested.
+name: build
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build on an old system, so that it runs on newer ones
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w almalinux:8 sh -c "dnf -q -y install gcc make java-17-openjdk-devel > /dev/null && \
+            make -j4 CFLAGS=-O2 all lib && \
+            gcc -std=c11 -O2 -fPIC -shared -I/usr/lib/jvm/java-17/include -I/usr/lib/jvm/java-17/include/linux \
+              -o build/libfactory_jni.so bindings/java/factory_jni.c build/libfactory.a -lm -lpthread -ldl && \
+            strip build/factory && strip -S build/libfactory.so build/libfactory_jni.so"
+          sudo chown -R "$USER" build
+          touch build/*
+      - run: make test
+      - run: scripts/package.sh linux-${{ matrix.arch }}
+      - name: Python wheel
+        run: |
+          cp build/libfactory.so bindings/python/factory_lang/
+          pip wheel --no-deps -w wheel bindings/python
+          pip install --user wheel && python3 -m wheel tags --platform-tag manylinux_2_28_${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }} wheel/*.whl
+          rm wheel/*-none-any.whl && mv wheel/*.whl dist/
+      - run: mkdir -p natives/linux-${{ matrix.arch }} && cp build/libfactory_jni.so natives/linux-${{ matrix.arch }}/
+      - uses: actions/upload-artifact@v4
+        with: { name: "dist-linux-${{ matrix.arch }}", path: dist }
+      - uses: actions/upload-artifact@v4
+        with: { name: "natives-linux-${{ matrix.arch }}", path: natives }
+
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sanitizers
+        run: |
+          sudo sysctl vm.mmap_rnd_bits=28
+          make -j4 build/factory-san && make test-san
+      - name: Interfaces to other languages
+        run: |
+          sh tests/bindings.sh
+      - name: Fuzz
+        run: make -j4 && python3 tests/fuzz.py build/factory 60 $GITHUB_RUN_NUMBER
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-latest, arch: arm64 }
+          - { runner: macos-15-intel, arch: x86_64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -j4 CFLAGS=-O2 all lib
+      - run: make test CFLAGS=-O2
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
+      - run: sh tests/bindings.sh c cpp python java go rust
+      - name: Java library
+        run: |
+          JAVA_HOME=${JAVA_HOME_21_arm64:-${JAVA_HOME_21_X64:-$JAVA_HOME}}
+          mkdir -p natives/macos-${{ matrix.arch }}
+          cc -std=c11 -O2 -fPIC -shared -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/darwin" \
+            -o natives/macos-${{ matrix.arch }}/libfactory_jni.dylib bindings/java/factory_jni.c build/libfactory.a
+      - run: strip build/factory && scripts/package.sh macos-${{ matrix.arch }}
+      - name: Python wheel
+        run: |
+          cp build/libfactory.dylib bindings/python/factory_lang/
+          python3 -m venv venv && . venv/bin/activate && pip -q install wheel
+          pip wheel --no-deps -w wheel bindings/python
+          python3 -m wheel tags --platform-tag macosx_11_0_${{ matrix.arch }} wheel/*.whl
+          rm wheel/*-none-any.whl && mv wheel/*.whl dist/
+      - uses: actions/upload-artifact@v4
+        with: { name: "dist-macos-${{ matrix.arch }}", path: dist }
+      - uses: actions/upload-artifact@v4
+        with: { name: "natives-macos-${{ matrix.arch }}", path: natives }
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, arch: x86_64, msystem: UCRT64, wheel: win_amd64 }
+          - { runner: windows-11-arm, arch: arm64, msystem: CLANGARM64, wheel: win_arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    defaults:
+      run: { shell: "msys2 {0}" }
+    env:
+      MSYS: winsymlinks:nativestrict
+      CC: ${{ matrix.arch == 'arm64' && 'clang' || 'gcc' }}
+      CXX: ${{ matrix.arch == 'arm64' && 'clang++' || 'g++' }}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: pwsh
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          install: make zip diffutils
+          pacboy: cc:p python:p python-pip:p python-wheel:p python-setuptools:p
+      - run: make -j4 CFLAGS=-O2 all lib
+      - run: make test CFLAGS=-O2
+      - run: sh tests/bindings.sh c cpp python
+      - name: Java library
+        run: |
+          mkdir -p natives/windows-${{ matrix.arch }}
+          home=$(cygpath "$(env | sed -n 's/^JAVA_HOME_21_[^=]*=//p' | head -1)")
+          $CC -std=c11 -O2 -shared -static -I"$home/include" -I"$home/include/win32" \
+            -o natives/windows-${{ matrix.arch }}/factory_jni.dll bindings/java/factory_jni.c build/libfactory.a -lpthread -lbcrypt -lwinhttp
+          "$home/bin/javac" -d java bindings/java/src/com/vernallworks/factory/*.java bindings/java/test/Test.java
+          "$home/bin/java" "-Dfactory.library=$(cygpath -m "$PWD")/natives/windows-${{ matrix.arch }}/factory_jni.dll" -cp java Test tests/embed
+      - run: strip build/factory.exe && scripts/package.sh windows-${{ matrix.arch }}
+      - name: Python wheel
+        run: |
+          cp build/libfactory.dll bindings/python/factory_lang/factory.dll
+          python -m pip wheel --no-deps --no-build-isolation -w wheel bindings/python
+          python -m wheel tags --platform-tag ${{ matrix.wheel }} wheel/*.whl
+          rm wheel/*-none-any.whl && mv wheel/*.whl dist/
+      - uses: actions/upload-artifact@v4
+        with: { name: "dist-windows-${{ matrix.arch }}", path: dist }
+      - uses: actions/upload-artifact@v4
+        with: { name: "natives-windows-${{ matrix.arch }}", path: natives }
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/android.sh
+      - name: Allow the emulator to use the processor
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Test on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          script: sh tests/android.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: dist-android, path: dist }
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ios.sh
+      - run: sh tests/ios.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: dist-ios, path: dist }
+
+  jar:
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: natives-*, path: jar/natives, merge-multiple: true }
+      - name: One jar for every desktop system
+        run: |
+          version=$(sed -n 's/#define FACTORY_VERSION "\(.*\)"/\1/p' src/ast.h)
+          mkdir -p dist && cp LICENSE jar/
+          "$JAVA_HOME_17_X64/bin/javac" --release 11 -d jar bindings/java/src/com/vernallworks/factory/*.java
+          "$JAVA_HOME_17_X64/bin/jar" --create --file dist/factory-java-$version.jar -C jar .
+          mkdir t && "$JAVA_HOME_17_X64/bin/javac" -cp dist/factory-java-$version.jar -d t bindings/java/test/Test.java
+          "$JAVA_HOME_17_X64/bin/java" -cp dist/factory-java-$version.jar:t Test tests/embed
+      - uses: actions/upload-artifact@v4
+        with: { name: dist-java, path: dist }
