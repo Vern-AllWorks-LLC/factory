@@ -133,7 +133,7 @@ LANGUAGES = {
 PLAIN = [
     ("bottles", ["3"]), ("bottles", ["1"]), ("bottles", ["0"]), ("bottles", []), ("bottles", ["1000"]), ("bottles", ["x"]),
     ("passwords", ["11"]), ("passwords", ["129"]), ("todo", ["list"]), ("todo", ["add", " water", 'the "plants" ']), ("todo", ["add", "Zoë <3 \\ 🙂"]), ("todo", ["done", "2"]), ("todo", ["done", "99"]),
-    ("todo", ["done", "x"]), ("todo", ["add", " "]), ("todo", ["fly"]), ("page", ["small.txt", "out.html"]), ("page", ["none.txt", "out.html"]), ("page", ["bad.txt", "out.html"]), ("page", ["small.txt"]),
+    ("todo", ["done", "x"]), ("todo", ["add", " "]), ("todo", ["fly"]), ("todo-none", ["list"]), ("todo-none", ["add", "first"]), ("page", ["small.txt", "out.html"]), ("page", ["none.txt", "out.html"]), ("page", ["bad.txt", "out.html"]), ("page", ["small.txt"]),
     ("words", ["small.txt", "w0.txt"]), ("words", ["none.txt", "small.txt"]), ("words", ["bad.txt"]), ("words", []),
     ("weather", ["00007"]), ("weather", ["Exampleton,", "maine"]), ("weather", ["Exampleton, Exampleton"]), ("weather", ["Exampleton, Utah"]), ("weather", ["Nowhere"]), ("weather", []),
     ("headlines", ["3"]), ("headlines", []), ("headlines", ["0"]), ("links", [f"{web}/links"]),
@@ -168,9 +168,14 @@ def check():
     wrong = checks = 0
     for language, programs in commands.items():
         for sample, args in PLAIN:
+            sample, _, none = sample.partition("-")  # todo-none: without a file to start from
             prepare()
+            if none:
+                (work / "todo.json").unlink()
             want = run(commands["factory"][sample], args)
             prepare()
+            if none:
+                (work / "todo.json").unlink()
             got = run(programs[sample], args)
             checks += 1
             if got != want:

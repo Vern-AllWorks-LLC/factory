@@ -9,7 +9,7 @@ The nine [samples](../samples) were written again in C++, Rust, Go, Java, TypeSc
 - **Work on every character is slow in Factory.** Counting the words of 486 KB takes 318 ms: 33 times as long as in Rust, and twice as long as in Python. Making a page from 5,000 lines takes 25 ms, against 6 to 8 in the compiled languages.
 - **A native program is not much faster** than `factory run`, at most by a third here. It uses the same runtime. What it saves is having to install Factory.
 - **Memory is low**: 2 to 10 MB, like C++, and 21 MB for the word count.
-- **Factory code is the longest.** It has more than twice the lines of TypeScript and Python, and a fifth more than Go. Writing it took about 11,100 tokens for all nine, against 7,500 to 9,000 in the compiled languages and Java, and 5,800 in Python and TypeScript.
+- **Factory code is the longest.** It has more than twice the lines of TypeScript and Python, and a fifth more than Go. Writing it took about 11,100 tokens for all nine, against 7,500 to 9,000 in the compiled languages and Java, and 5,800 to 5,900 in Python and TypeScript.
 
 ![Run time of each sample in each language](images/run-time.svg)
 
@@ -128,7 +128,7 @@ Lines of code, without blank lines, comments and tests:
 | Rust | 33 | 29 | 14 | 54 | 58 | 39 | 104 | 96 | 69 |
 | Go | 45 | 41 | 29 | 76 | 57 | 61 | 128 | 103 | 94 |
 | Java | 30 | 32 | 20 | 47 | 37 | 49 | 82 | 96 | 81 |
-| TypeScript | 19 | 27 | 9 | 30 | 31 | 15 | 72 | 59 | 44 |
+| TypeScript | 19 | 27 | 9 | 38 | 31 | 15 | 72 | 59 | 44 |
 | Python | 27 | 27 | 15 | 34 | 42 | 27 | 74 | 57 | 52 |
 <!-- end -->
 
@@ -169,7 +169,7 @@ All programs were written by Claude Opus 5.6 in one session, whose log has the t
 | Rust | 8,900 | 54 | $0.18 | 1 of 9: weather |
 | Go | 7,500 | 46 | $0.15 | 0 of 9 |
 | Java | 8,800 | 56 | $0.18 | 0 of 9 |
-| TypeScript | 5,800 | 36 | $0.12 | 0 of 9 |
+| TypeScript | 5,900 | 36 | $0.12 | 0 of 9 |
 | Python | 5,800 | 36 | $0.12 | 0 of 9 |
 <!-- end -->
 
@@ -183,8 +183,8 @@ Tokens for each program:
 | Rust | 550 | 430 | 320 | 910 | 940 | 720 | 1,800 | 1,800 | 1,400 |
 | Go | 490 | 400 | 300 | 770 | 760 | 670 | 1,700 | 1,200 | 1,100 |
 | Java | 500 | 490 | 310 | 890 | 690 | 810 | 1,900 | 1,600 | 1,300 |
-| TypeScript | 370 | 360 | 180 | 500 | 630 | 350 | 1,400 | 1,200 | 840 |
-| Python | 420 | 320 | 210 | 570 | 680 | 440 | 1,300 | 990 | 880 |
+| TypeScript | 360 | 350 | 180 | 560 | 620 | 350 | 1,400 | 1,200 | 830 |
+| Python | 410 | 320 | 210 | 570 | 670 | 440 | 1,300 | 990 | 880 |
 <!-- end -->
 
 These are approximations:
@@ -204,7 +204,7 @@ How well other models write Factory is described in [MODELS.md](MODELS.md).
 - Tools: factory 0.4.2; g++ (GCC) 14.4.1 20260724 (Red Hat 14.4.1-5); rustc 1.100.0 (0ef1bc386 2026-11-09) (Red Hat 1.100.0-1.el10); go version go1.27.4 (Red Hat 1.27.4-3.el10) linux/amd64; openjdk 21.0.12.1 2026-08-18 LTS; Node.js v22.23.5; 3.12.16.
 - Each program ran 10 times after one run to warm up, in changing order, with nothing else running. The tables show medians.
 <!-- end -->
-- Before measuring, every program was given 34 inputs, right and wrong, and had to match the Factory sample in output, exit status and written files. The password generator and the game are random, so only the form of their output is checked.
+- Before measuring, every program was given 36 inputs, right and wrong, and had to match the Factory sample in output, exit status and written files. The password generator and the game are random, so only the form of their output is checked.
 - The input: 99 bottles; ten guesses; a password of 20 letters; one task added to a list of 1,000; notes of 5,000 lines; four files with 486 KB; a page with 40 links, checked eight at a time.
 - Time and memory are what the system reports for each process. Processes, threads and system calls were counted with `strace` in separate runs.
 

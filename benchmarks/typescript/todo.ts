@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 interface Task {
   title: string;
@@ -7,8 +7,17 @@ interface Task {
 
 const store = "todo.json";
 
+function load(): Task[] {
+  try {
+    return JSON.parse(readFileSync(store, "utf8"));
+  } catch (problem) {
+    if ((problem as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw problem;
+  }
+}
+
 function act(args: string[]): Task[] {
-  const tasks: Task[] = existsSync(store) ? JSON.parse(readFileSync(store, "utf8")) : [];
+  const tasks = load();
   const command = args[0] ?? "list";
   if (command === "list") return tasks;
   if (command === "add") {

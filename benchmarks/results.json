@@ -808,7 +808,7 @@
    "processes": 1,
    "threads": 7,
    "system_calls": 2249,
-   "lines": 30,
+   "lines": 38,
    "ms": 283.51,
    "ms_low": 273.43,
    "ms_high": 297.61,
