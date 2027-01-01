@@ -1,6 +1,6 @@
 [package]
 name = "factory-lang"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 description = "Use programs written in Factory, a language for code that AI agents write"
 license = "MIT"
