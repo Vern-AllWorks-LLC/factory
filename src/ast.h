@@ -5,7 +5,7 @@
 
 #include "util.h"
 
-#define FACTORY_VERSION "0.5.1"
+#define FACTORY_VERSION "0.6.0"
 
 typedef struct Decl Decl;
 typedef struct Module Module;
