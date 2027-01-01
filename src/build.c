@@ -36,10 +36,20 @@ typedef struct {
     Buf *b;
     Decl *d;
     int indent, temps, hidden;
+    bool local;   /* steps and location are in local variables: see native.h */
+    int steps;    /* how many are written down in the function */
     Type **slots; /* type of each local, or NULL */
     Buf top;      /* declarations at the start of the function */
     Buf release;  /* what to let go of at its end */
 } Gen;
+
+/* Whether a line of C calls the runtime or another function, which then need the
+ * steps and the location. Releasing a value needs neither. */
+static bool calls_out(const char *s) {
+    for (const char *p = s; (p = strstr(p, "(in, ")); p++)
+        if (p - s < 6 || strncmp(p - 6, "n_drop", 6) != 0) return true;
+    return false;
+}
 
 static void line(Gen *g, const char *fmt, ...) PRINTF_LIKE(2, 3);
 static void line(Gen *g, const char *fmt, ...) {
@@ -56,9 +66,14 @@ static void line(Gen *g, const char *fmt, ...) {
         va_end(ap);
     }
     if (s[0] == '}') g->indent--;
+    bool out = g->local && calls_out(s);
+    const char *fault = out && strncmp(s, "if (N_RARE(", 11) == 0 ? strstr(s, ") native_") : NULL;
+    if (out && !fault) buf_indent(g->b, g->indent), buf_printf(g->b, "N_OUT(in, D[%d]);\n", g->d->number);
     buf_indent(g->b, g->indent);
-    buf_puts(g->b, s);
+    if (fault) buf_printf(g->b, "%.*s) { N_OUT(in, D[%d]); %s }", (int)(fault - s), s, g->d->number, fault + 2);
+    else buf_puts(g->b, s);
     buf_putc(g->b, '\n');
+    if (out && !fault) buf_indent(g->b, g->indent), buf_puts(g->b, "N_BACK(in);\n");
     if (n && s[n - 1] == '{') g->indent++;
     if (s != small) free(s);
 }
@@ -66,7 +81,21 @@ static void line(Gen *g, const char *fmt, ...) {
 #define S(...) arena_printf(__VA_ARGS__)
 
 /* What follows belongs to this expression, should it fail. */
-static void at(Gen *g, int number) { line(g, "N_AT(in, X[%d], D[%d]);", number, g->d->number); }
+static void at(Gen *g, int number) {
+    if (g->local) line(g, "last = %d;", number);
+    else line(g, "N_AT(in, X[%d], D[%d]);", number, g->d->number);
+}
+
+static void step(Gen *g) {
+    g->steps++;
+    if (g->local) line(g, "N_COUNT(1, D[%d]);", g->d->number);
+    else line(g, "N_STEP(in, 1);");
+}
+
+/* Where a loop begins another round, and where it is over. */
+static void round_begins(Gen *g) {
+    if (g->local) line(g, "N_ROUND(D[%d]);", g->d->number);
+}
 
 /* ---- types ---- */
 
@@ -142,7 +171,7 @@ static const char *gen_compare(Gen *g, Op op, const char *a, const char *b, Type
     bool eq = op == OP_EQ || op == OP_NE;
     if (eq && counted(t)) return temp(g, "bool", S("%svalue_equal(in, %s, %s)", op == OP_NE ? "!" : "", a, b));
     /* value_equal counts a step, and so must its replacement. */
-    if (eq && (counts || shape(t) != TY_INT)) line(g, "N_STEP(in, 1);");
+    if (eq && (counts || shape(t) != TY_INT)) step(g);
     static const char *const sym[] = {[OP_EQ] = "==", [OP_NE] = "!=", [OP_LT] = "<", [OP_LE] = "<=", [OP_GT] = ">", [OP_GE] = ">="};
     return temp(g, "bool", S("%s %s %s", a, sym[op], b));
 }
@@ -191,7 +220,7 @@ static bool plain(Expr *e) {
 /* Where a builtin begins: its location and its step. */
 static void begin(Gen *g, Expr *e) {
     at(g, e->number);
-    line(g, "N_STEP(in, 1);");
+    step(g);
 }
 
 /* list.set and list.push change a list that nobody else has, if there is room.
@@ -366,12 +395,14 @@ static const char *gen_parallel(Gen *g, Expr *e) {
     line(g, "int64_t n%d = %s.u.o->n;", id, xs);
     line(g, "Value a%d = native_task_arguments(in, n%d, %d);", id, id, call->nargs);
     line(g, "for (int64_t i%d = 0; i%d < n%d; i%d++) {", id, id, id, id);
+    round_begins(g);
     if (e->index >= 0) set_local(g, e->index, keep(item_of(xs, S("i%d", id), item), item), item);
     for (int j = 0; j < call->nargs; j++) {
         const char *v = gen(g, call->args[j]);
         line(g, "a%d.u.o->u.v[i%d * %d + %d] = %s;", id, id, call->nargs, j, box(v, call->args[j]->type));
     }
     line(g, "}");
+    round_begins(g);
     line(g, "n_drop(in, %s);", xs);
     at(g, e->number);
     const char *r = temp(g, "Value", S("run_tasks(in, &X[%d], true, a%d.u.o->u.v, NULL, n%d, %s)", call->number, id, id, within));
@@ -492,6 +523,7 @@ static void gen_while(Gen *g, Stmt *s) {
     if (s->measure.n) line(g, "int64_t last%d[%d];", id, MAX_MEASURE);
     if (s->measure.n) line(g, "bool first%d = true;", id);
     line(g, "for (;;) {");
+    round_begins(g);
     gen_invariants(g, s);
     const char *c = gen(g, s->e);
     line(g, "if (!%s) break;", c);
@@ -504,9 +536,10 @@ static void gen_while(Gen *g, Stmt *s) {
         line(g, "check_loop_measure(in, Z[%d], now%d, last%d, first%d);", s->number, id, id, id);
         line(g, "first%d = false;", id);
     }
-    line(g, "N_STEP(in, 1);");
+    step(g);
     gen_block(g, &s->body);
     line(g, "}");
+    round_begins(g);
 }
 
 static void gen_for(Gen *g, Stmt *s) {
@@ -529,6 +562,7 @@ static void gen_for(Gen *g, Stmt *s) {
         const char *from = gen(g, s->e->args[0]), *to = gen(g, s->e->args[1]);
         line(g, "int64_t n%d = %s;", id, to);
         line(g, "for (int64_t i%d = %s;; i%d++) {", id, from, id);
+        round_begins(g);
         line(g, "if (i%d >= n%d) {", id, id);
         value = S("i%d", id);
     } else if (which == B_TEXT_CHARS) {
@@ -537,6 +571,7 @@ static void gen_for(Gen *g, Stmt *s) {
         line(g, "%s = %s;", list, t);
         line(g, "size_t at%d = 0;", id);
         line(g, "for (int64_t i%d = 0;; i%d++) {", id, id);
+        round_begins(g);
         line(g, "if (i%d >= %s.u.o->chars) {", id, list);
         value = S("native_letter(in, %s, &at%d)", list, id);
     } else {
@@ -544,18 +579,20 @@ static void gen_for(Gen *g, Stmt *s) {
         const char *xs = gen(g, s->e);
         line(g, "%s = %s;", list, xs);
         line(g, "for (int64_t i%d = 0;; i%d++) {", id, id);
+        round_begins(g);
         line(g, "if (i%d >= %s.u.o->n) {", id, list);
         value = keep(item_of(list, S("i%d", id), item), item);
     }
     gen_invariants(g, s);
     line(g, "break;");
     line(g, "}");
-    line(g, "N_STEP(in, 1);");
+    step(g);
     gen_invariants(g, s);
     if (s->slot >= 0) set_local(g, s->slot, value, item);
     else if (which == B_NET_STREAM) line(g, "n_drop(in, %s);", value);
     gen_block(g, &s->body);
     line(g, "}");
+    round_begins(g);
     if (which == B_NET_STREAM) {
         line(g, "stream_close(in, s%d);", id);
         line(g, "s%d = NULL;", id);
@@ -646,7 +683,7 @@ static void gen_tasks(Gen *g, Stmt *s) {
 
 static void gen_stmt(Gen *g, Stmt *s) {
     line(g, "{");
-    line(g, "N_STEP(in, 1);");
+    step(g);
     switch (s->kind) {
     case S_LET: case S_VAR: {
         if (!s->e) {
@@ -723,6 +760,21 @@ static void block_slots(Type **slots, Block *b) {
     }
 }
 
+/* Loops are where it pays to keep steps and location at hand. The events of a
+ * stream come from calls inside conditions, which are left as they are. */
+static bool has_loop(Block *b, bool *stream) {
+    bool found = false;
+    for (int i = 0; i < b->n; i++) {
+        Stmt *s = b->v[i];
+        found |= s->kind == S_WHILE || s->kind == S_FOR;
+        *stream |= s->kind == S_FOR && calls(s->e, B_NET_STREAM);
+        found |= has_loop(&s->body, stream);
+        found |= has_loop(&s->els, stream);
+        for (int j = 0; j < s->arms.n; j++) found |= has_loop(&s->arms.v[j]->body, stream);
+    }
+    return found;
+}
+
 static const char *result_type(Decl *d) { return d->te ? ctype(d->te->type) : "Value"; }
 
 static void gen_head(Buf *b, Decl *d) {
@@ -735,6 +787,8 @@ static void gen_function(Buf *out, Decl *d) {
     Buf body = {0};
     int nslots = d->nslots > d->params.n + 1 ? d->nslots : d->params.n + 1, n = d->number;
     Gen g = {.b = &body, .d = d, .indent = 1, .slots = arena((size_t)nslots * sizeof(Type *))};
+    bool stream = false;
+    g.local = has_loop(&d->body, &stream) && !stream;
     block_slots(g.slots, &d->body);
     for (int i = 0; i < d->params.n; i++) {
         Type *t = d->params.v[i].te->type;
@@ -762,7 +816,9 @@ static void gen_function(Buf *out, Decl *d) {
     buf_printf(out, "    N_STEP(in, 1);\n    Value *args = n_enter(in, D[%d], site, %d);\n", n, d->params.n);
     /* A measure of the innermost call is compared before it is known. */
     if (d->measure.n) buf_puts(out, "    memset(in->frames[in->depth - 1].measure, 0, sizeof in->frames->measure);\n");
+    if (g.local) buf_printf(out, "    N_LOCAL(in, %d);\n", g.steps);
     buf_puts(out, buf_str(&body));
+    if (g.local) buf_printf(out, "    N_OUT(in, D[%d]);\n", n);
     for (int i = d->params.n; i < nslots; i++)
         if (g.slots[i] && counted(g.slots[i])) buf_printf(out, "    n_drop(in, v%d);\n", i);
     buf_puts(out, buf_str(&g.release));
