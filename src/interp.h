@@ -22,7 +22,7 @@ typedef struct {
     } u;
 } Value;
 
-typedef enum { O_TEXT, O_LIST, O_MAP, O_AGG, O_CAP, O_BYTES, O_MARK } ObjKind;
+typedef enum { O_TEXT, O_LIST, O_INTS, O_FLOATS, O_BOOLS, O_MAP, O_AGG, O_CAP, O_BYTES, O_MARK } ObjKind;
 
 /* Values are immutable and therefore acyclic, so reference counting is exact.
  * An object with one reference may be updated in place. */
@@ -36,6 +36,12 @@ struct Obj {
     union {
         Value *v;     /* maps hold sorted key/value pairs */
         char *s;
+        /* Lists of numbers and truth values hold just these: O_INTS, O_FLOATS
+         * and O_BOOLS. Compiled programs rely on it. Only a list that never had
+         * an item may be an O_LIST whatever its type; the first one decides. */
+        int64_t *i;
+        double *f;
+        bool *b;
     } u;
 };
 
@@ -159,6 +165,9 @@ Value v_tag(int tag);
 Value new_text(Interp *in, const char *s, size_t n);
 Value new_bytes(Interp *in, const char *s, size_t n);
 Value new_list(Interp *in, int64_t n);
+/* How a list with items of this type keeps them, and such a list, filled with zeros. */
+ObjKind list_kind(Type *item);
+Value new_items(Interp *in, ObjKind kind, int64_t n);
 Value new_map(Interp *in);
 Value new_agg(Interp *in, int tag, int n);
 Value new_cap(Interp *in, int cap, const char *prefix);
@@ -168,6 +177,26 @@ Value v_err(Interp *in, const char *msg);
 Value incref(Value v);
 void decref(Interp *in, Value v);
 void list_push(Interp *in, Obj *list, Value item);
+
+/* An item of any list, or a field. It still belongs to the object. */
+static inline Value list_item(const Obj *o, int64_t i) {
+    switch (o->kind) {
+    case O_INTS: return (Value){.k = V_INT, .u.i = o->u.i[i]};
+    case O_FLOATS: return (Value){.k = V_FLOAT, .u.f = o->u.f[i]};
+    case O_BOOLS: return (Value){.k = V_BOOL, .u.i = o->u.b[i]};
+    default: return o->u.v[i];
+    }
+}
+
+/* Takes ownership of the item, but does not release what was there. */
+static inline void list_put(Obj *o, int64_t i, Value item) {
+    switch (o->kind) {
+    case O_INTS: o->u.i[i] = item.u.i; break;
+    case O_FLOATS: o->u.f[i] = item.u.f; break;
+    case O_BOOLS: o->u.b[i] = item.u.i != 0; break;
+    default: o->u.v[i] = item;
+    }
+}
 /* The key must be greater than every key in the map. */
 void map_append(Interp *in, Obj *map, Value key, Value val);
 void map_put(Interp *in, Obj *map, Value key, Value val);

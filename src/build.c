@@ -88,6 +88,15 @@ static const char *unbox(const char *x, Type *t) {
     TypeKind k = shape(t);
     return k == TY_INT ? S("(%s).u.i", x) : k == TY_BOOL ? S("((%s).u.i != 0)", x) : k == TY_FLOAT ? S("(%s).u.f", x) : x;
 }
+static const char *kind_name(Type *item) {
+    TypeKind k = shape(item);
+    return k == TY_INT ? "O_INTS" : k == TY_FLOAT ? "O_FLOATS" : k == TY_BOOL ? "O_BOOLS" : "O_LIST";
+}
+/* Item i of a list, where it is. Numbers and truth values are not boxed there. */
+static const char *item_of(const char *list, const char *i, Type *item) {
+    TypeKind k = shape(item);
+    return S("%s.u.o->u.%s[%s]", list, k == TY_INT ? "i" : k == TY_FLOAT ? "f" : k == TY_BOOL ? "b" : "v", i);
+}
 static const char *keep(const char *x, Type *t) { return counted(t) ? S("n_keep(%s)", x) : x; }
 
 static Type *arm_type(Type *t, int tag, int i) {
@@ -193,24 +202,20 @@ static const char *gen_list_change(Gen *g, Expr *e) {
     for (int i = e->first_last; i < e->nargs; i++) a[i] = gen(g, e->args[i]);
     if (e->first_last) a[0] = gen(g, e->args[0]);
     Type *item = e->type->a;
-    const char *xs = a[0], *x = box(a[set ? 2 : 1], item), *r = S("t%d", g->temps++);
+    const char *xs = a[0], *x = a[set ? 2 : 1], *r = S("t%d", g->temps++);
     line(g, "Value %s;", r);
     line(g, "if (%s.u.o->rc == 1 && %s) {", xs,
          set ? S("(uint64_t)(%s) < (uint64_t)%s.u.o->n", a[1], xs) : S("%s.u.o->n < %s.u.o->cap", xs, xs));
     begin(g, e);
-    if (!set) {
-        line(g, "%s.u.o->u.v[%s.u.o->n++] = %s;", xs, xs, x);
-    } else if (counted(item)) {
-        line(g, "Value old = %s.u.o->u.v[%s];", xs, a[1]);
-        line(g, "%s.u.o->u.v[%s] = %s;", xs, a[1], x);
-        line(g, "n_drop(in, old);");
-    } else {
-        line(g, "%s.u.o->u.v[%s] = %s;", xs, a[1], x);
-    }
+    const char *place = item_of(xs, set ? a[1] : S("%s.u.o->n++", xs), item);
+    bool replaces = set && counted(item);
+    if (replaces) line(g, "Value old = %s;", place);
+    line(g, "%s = %s;", place, x);
+    if (replaces) line(g, "n_drop(in, old);");
     line(g, "%s = %s;", r, xs);
     line(g, "}");
     line(g, "else {");
-    line(g, "Value a[] = {%s, %s%s};", xs, set ? S("N_INT(%s), ", a[1]) : "", x);
+    line(g, "Value a[] = {%s, %s%s};", xs, set ? S("N_INT(%s), ", a[1]) : "", box(x, item));
     line(g, "%s = apply_call(in, X[%d], a);", r, e->number);
     line(g, "}");
     return r;
@@ -279,7 +284,7 @@ static const char *gen_quick(Gen *g, Expr *e) {
         begin(g, e);
         line(g, "if (N_RARE((uint64_t)(%s) >= (uint64_t)%s.u.o->n)) native_index(in, X[%d], %s, %s.u.o->n);", i, a, e->number, i, a);
         const char *t = id == B_BYTES_AT ? temp(g, "int64_t", S("(unsigned char)%s.u.o->u.s[%s]", a, i))
-                                         : temp(g, ctype(e->type), keep(unbox(S("%s.u.o->u.v[%s]", a, i), e->type), e->type));
+                                         : temp(g, ctype(e->type), keep(item_of(a, i, e->type), e->type));
         if (owned) drop(g, a, e->args[0]->type);
         return t;
     }
@@ -361,8 +366,7 @@ static const char *gen_parallel(Gen *g, Expr *e) {
     line(g, "int64_t n%d = %s.u.o->n;", id, xs);
     line(g, "Value a%d = native_task_arguments(in, n%d, %d);", id, id, call->nargs);
     line(g, "for (int64_t i%d = 0; i%d < n%d; i%d++) {", id, id, id, id);
-    const char *x = S("%s.u.o->u.v[i%d]", xs, id);
-    if (e->index >= 0) set_local(g, e->index, keep(unbox(x, item), item), item);
+    if (e->index >= 0) set_local(g, e->index, keep(item_of(xs, S("i%d", id), item), item), item);
     for (int j = 0; j < call->nargs; j++) {
         const char *v = gen(g, call->args[j]);
         line(g, "a%d.u.o->u.v[i%d * %d + %d] = %s;", id, id, call->nargs, j, box(v, call->args[j]->type));
@@ -397,10 +401,12 @@ static const char *gen(Gen *g, Expr *e) {
         bool list = e->kind == E_LIST;
         int tag = e->kind == E_VARIANT ? e->index : 0;
         at(g, e->number);
-        const char *r = temp(g, "Value", list ? S("new_list(in, %d)", e->nargs) : S("new_agg(in, %d, %d)", tag, e->nargs));
+        const char *r = temp(g, "Value", !list ? S("new_agg(in, %d, %d)", tag, e->nargs)
+                                                : S("new_items(in, %s, %d)", e->nargs ? kind_name(e->args[0]->type) : "O_LIST", e->nargs));
         for (int i = 0; i < e->nargs; i++) {
             const char *v = gen(g, e->args[i]);
-            line(g, "%s.u.o->u.v[%d] = %s;", r, list ? i : e->order[i], box(v, e->args[i]->type));
+            if (list) line(g, "%s = %s;", item_of(r, S("%d", i), e->args[i]->type), v);
+            else line(g, "%s.u.o->u.v[%d] = %s;", r, e->order[i], box(v, e->args[i]->type));
         }
         return r;
     }
@@ -539,7 +545,7 @@ static void gen_for(Gen *g, Stmt *s) {
         line(g, "%s = %s;", list, xs);
         line(g, "for (int64_t i%d = 0;; i%d++) {", id, id);
         line(g, "if (i%d >= %s.u.o->n) {", id, list);
-        value = keep(unbox(S("%s.u.o->u.v[i%d]", list, id), item), item);
+        value = keep(item_of(list, S("i%d", id), item), item);
     }
     gen_invariants(g, s);
     line(g, "break;");

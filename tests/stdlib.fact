@@ -287,3 +287,42 @@ test "text and floats survive their textual forms" (t: Text, f: Float) {
     let back: Result<Text, Text> = json.decode(json.encode(t));
     expect back == Ok(t);
 }
+
+enum Light {
+    Off,
+    On(level: Int),
+}
+
+type Digit = Int where value >= 0 && value <= 9;
+
+fn is_even(n: Int) -> Bool {
+    return n % 2 == 0;
+}
+
+fn round_trip(xs: List<Float>) -> List<Float> {
+    let back: Result<List<Float>, Text> = json.decode(json.encode(xs));
+    return result.or(back, []);
+}
+
+test "lists of numbers and truth values, which are packed" {
+    var flags: List<Bool> = [];
+    for i in int.range(0, 20) { set flags = list.push(flags, is_even(i)); }
+    let before: List<Bool> = flags;
+    set flags = list.set(flags, 1, true);
+    expect list.at(flags, 1) && !list.at(before, 1) && flags != before;
+    expect json.encode(list.slice(flags, 0, 4)) == "[true,true,true,false]";
+    let found: List<Bool> = parallel is_even(n) for n in [1, 2, 4];
+    expect found == [false, true, true] && list.contains(found, false);
+    expect round_trip([0.5, -0.0, 1.0e+300]) == [0.5, 0.0, 1.0e+300];
+    expect list.reverse([1.5, 2.5, 3.5]) == [3.5, 2.5, 1.5];
+    expect list.concat([], [7, 8]) == [7, 8] && list.concat([7], []) == [7];
+    expect list.sort_int([9223372036854775807, -1, -9223372036854775808]) == [
+        -9223372036854775808, -1, 9223372036854775807,
+    ];
+    expect list.at(map.keys(map.set(map.empty(), 5, "five")), 0) == 5;
+    expect list.at([Digit(4), Digit(2)], 1).value == 2;
+    expect [Light.Off, Light.On(level: 2)] == list.reverse([Light.On(level: 2), Light.Off]);
+    expect option.or(list.get([true], 0), false) && list.get([1.5], 1) == None;
+    let none: List<Int> = list.slice([1, 2], 1, 1);
+    expect none == [] && list.push(none, 3) == [3] && [none, [1]] == [[], [1]];
+}
