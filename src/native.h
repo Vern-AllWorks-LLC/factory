@@ -84,6 +84,40 @@ NORETURN void native_expect(Interp *in, Stmt *s, Value a, Value b);
  * is in has the innermost frame. */
 #define N_AT(in, e, d) ((in)->cur = (e), (in)->cur_mod = (d)->mod)
 
+/* A function with loops keeps the steps and the location in variables of its own,
+ * and looks at the limit only once in each round of a loop: if what is left is
+ * more than all steps that are written in the function, no step before the next
+ * round can reach it. Otherwise it is `tight`, and every step is checked, so that
+ * the limit is reached in the same place as in the interpreter. Whoever is called
+ * needs the true numbers and may change them: N_OUT before, N_BACK after. */
+#define N_LOCAL(in, written)                                                                         \
+    uint64_t steps = (in)->steps;                                                                    \
+    const uint64_t calm = (in)->max_steps > (written) ? (in)->max_steps - (written) : 0;             \
+    bool tight = steps > calm;                                                                       \
+    int last = -1 /* the expression in progress, if it is one of this function */
+#define N_OUT(in, d)                                                                                 \
+    do {                                                                                             \
+        (in)->steps = steps;                                                                         \
+        if (last >= 0) N_AT(in, X[last], d);                                                         \
+    } while (0)
+#define N_BACK(in) (steps = (in)->steps, tight = steps > calm, last = -1)
+#define N_COUNT(n, d)                                                                                \
+    do {                                                                                             \
+        steps += (n);                                                                                \
+        if (N_RARE(tight) && steps > in->max_steps) {                                                \
+            N_OUT(in, d);                                                                            \
+            native_charge(in);                                                                       \
+        }                                                                                            \
+    } while (0)
+#define N_ROUND(d)                                                                                   \
+    do {                                                                                             \
+        tight = steps > calm;                                                                        \
+        if (N_RARE(in->cancel != NULL)) {                                                            \
+            N_OUT(in, d);                                                                            \
+            native_charge(in);                                                                       \
+        }                                                                                            \
+    } while (0)
+
 /* The frame of a call, for limits and traces. Its slots hold the arguments,
  * which the caller of this fills in at once; they still belong to the function. */
 static inline Value *n_enter(Interp *in, Decl *d, Expr *site, int slots) {
