@@ -22,10 +22,11 @@ typedef struct {
     const char *const *options;
     int noptions;
     bool tests;
-    /* Where the compiled code expects its tables. */
-    Decl ***decls;
-    Expr ***exprs;
-    Stmt ***stmts;
+    /* Where the compiled code expects its tables, and how long they are. */
+    Decl **decls;
+    Expr **exprs;
+    Stmt **stmts;
+    int nexprs, nstmts;
 } NativeImage;
 
 int native_main(const NativeImage *image, int argc, char **argv);
@@ -42,12 +43,14 @@ typedef struct {
 void native_tables(Program *p, bool tests, NativeTables *t);
 
 void native_charge(Interp *in);
-Value *native_enter(Interp *in, Decl *d, Expr *site);
-void native_leave(Interp *in);
-void native_at(Interp *in, Expr *e);
+void native_room(Interp *in, int slots);
 Value native_const(Interp *in, Expr *e);
 Value native_concat(Interp *in, Expr *e, Value a, Value b);
 Value native_refine(Interp *in, Expr *e, Value v);
+bool native_map_has(Interp *in, Expr *e, Value m, Value key);
+Value native_map_get(Interp *in, Expr *e, Value m, Value key);
+bool native_map_find(Interp *in, Expr *e, Value m, Value key, Value *value);
+Value native_map_set(Interp *in, Expr *e, Value m, Value key, Value value);
 bool native_is_text(Value v, const char *s, int64_t n);
 Value native_letter(Interp *in, Value text, size_t *at);
 int64_t native_within(Interp *in, Expr *e, int64_t ms);
@@ -76,6 +79,30 @@ NORETURN void native_expect(Interp *in, Stmt *s, Value a, Value b);
         (in)->steps += (n);                                                                    \
         if (N_RARE((in)->steps > (in)->max_steps || (in)->cancel != NULL)) native_charge(in);  \
     } while (0)
+
+/* The operation in progress, for the location of a fault. The function that it
+ * is in has the innermost frame. */
+#define N_AT(in, e, d) ((in)->cur = (e), (in)->cur_mod = (d)->mod)
+
+/* The frame of a call, for limits and traces. Its slots hold the arguments,
+ * which the caller of this fills in at once; they still belong to the function. */
+static inline Value *n_enter(Interp *in, Decl *d, Expr *site, int slots) {
+    if (N_RARE((uintptr_t)__builtin_frame_address(0) < in->stack_limit || in->depth >= in->max_depth ||
+               in->depth >= in->frames_cap || slots > in->stack_cap - in->sp))
+        native_room(in, slots);
+    Frame *f = &in->frames[in->depth++];
+    Value *args = in->stack + in->sp;
+    f->d = d;
+    f->base = in->sp;
+    f->site = site;
+    in->sp += slots;
+    return args;
+}
+
+static inline void n_leave(Interp *in, int slots) {
+    in->depth--;
+    in->sp -= slots;
+}
 
 static inline Value n_keep(Value v) {
     if (v.k == V_OBJ) v.u.o->rc++;

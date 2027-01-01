@@ -55,14 +55,15 @@ static int start(int argc, char **argv) {
     char hash[65];
     if (!p->errors) native_tables(p, image->tests, &t);
     program_hash(p, hash);
-    if (p->errors || t.decls.n != image->nfunctions || strcmp(hash, image->program_hash) != 0) {
+    if (p->errors || t.decls.n != image->nfunctions || t.exprs.n != image->nexprs || t.stmts.n != image->nstmts ||
+        strcmp(hash, image->program_hash) != 0) {
         fputs("factory: this program does not match its own source; build it again\n", stderr);
         return 70;
     }
     for (int i = 0; i < t.decls.n; i++) t.decls.v[i]->native = image->functions[i];
-    *image->decls = t.decls.v;
-    *image->exprs = t.exprs.v;
-    *image->stmts = t.stmts.v;
+    for (int i = 0; i < t.decls.n; i++) image->decls[i] = t.decls.v[i];
+    for (int i = 0; i < t.exprs.n; i++) image->exprs[i] = t.exprs.v[i];
+    for (int i = 0; i < t.stmts.n; i++) image->stmts[i] = t.stmts.v[i];
     Options o = {.cases = 100, .quiet = true};
     host_init(&o.host);
     if (image->tests) {
