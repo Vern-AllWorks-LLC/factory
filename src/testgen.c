@@ -330,14 +330,33 @@ static bool attempt(Interp *in, Case *c) {
     return interp_protect(in, run_case, c);
 }
 
+typedef struct {
+    Type *t;
+    Value v;
+    Values out;
+} Simpler;
+
+static void run_simpler(Interp *in, void *arg) {
+    Simpler *s = arg;
+    simpler(in, s->t, s->v, &s->out, 0);
+}
+
+/* Making values costs steps and memory too, and the run before may have used
+ * them up. After a fault the values made so far are gone, so there are none. */
+static Values simpler_values(Interp *in, Type *t, Value v) {
+    Simpler s = {.t = t, .v = v};
+    in->steps = 0;
+    if (!interp_protect(in, run_simpler, &s)) s.out.n = 0;
+    return s.out;
+}
+
 static void reduce(Interp *in, Case *c, Fault *f) {
     int budget = 3000;
     uint64_t steps = 20 * (uint64_t)CASE_STEPS; /* a counterexample soon beats a smaller one late */
     for (bool progress = true; progress && budget > 0;) {
         progress = false;
         for (int p = 0; p < c->d->params.n && budget > 0; p++) {
-            Values cand = {0};
-            simpler(in, c->d->params.v[p].te->type, c->args[p], &cand, 0);
+            Values cand = simpler_values(in, c->d->params.v[p].te->type, c->args[p]);
             Value old = c->args[p];
             for (int i = 0; i < cand.n && budget-- > 0; i++) {
                 c->args[p] = cand.v[i];

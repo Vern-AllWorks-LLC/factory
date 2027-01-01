@@ -217,6 +217,18 @@ has contract '"kind":"ensures_failed"'
 first=$out
 run 1 repeatable "$F" test --json worst.fact
 [ "$out" = "$first" ] && good || bad "tests are not repeatable"
+# The run that found it has no steps left, which must not stop the search for a smaller one.
+cat > endless.fact <<'END'
+fn endless(t: Text) -> Int
+    ensures result >= 0
+{
+    while text.length(t) > 0 { }
+    return 0;
+}
+END
+run 1 reduce-after-limit "$F" test --json endless.fact
+has reduce-after-limit '"kind":"step_limit"'
+has reduce-after-limit '"counterexample":{"t":"\"a\""}'
 
 # --- proofs
 run 0 proofs-proved "$F" prove "$HERE/proofs.fact"
