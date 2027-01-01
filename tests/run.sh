@@ -700,6 +700,11 @@ else
     same par-fault par.fact "--allow-clock --allow-random --seed=9" fail
     same report "$HERE/../examples/report.fact" "--allow-read=$HERE/../examples" order.json
     same report-denied "$HERE/../examples/report.fact" "--allow-read=$HERE/../examples" ../README.md
+    # wherever the steps end, the same place is reported
+    for steps in 17 39 74 82 95 138; do
+        "$F" build limits.fact --output native-limits --json --max-steps $steps
+        [ "$(./native-limits)" = "$("$F" run limits.fact --json --max-steps $steps)" ] && good || bad "native differs after $steps steps"
+    done
     for t in stdlib generics parallel proofs endings bytes; do
         run 0 "build $t" "$F" build "$HERE/$t.fact" --tests --output "native-$t"
         [ "$("./native-$t" --json --seed 5)" = "$("$F" test "$HERE/$t.fact" --json --seed 5)" ] && good || bad "native tests of $t differ"

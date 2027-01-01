@@ -491,10 +491,17 @@ void list_push(Interp *in, Obj *l, Value item) {
 static int64_t map_find(Interp *in, Obj *m, Value key, bool *found) {
     int64_t lo = 0, hi = m->n;
     *found = false;
+    if (key.k == V_INT) {
+        while (lo < hi) {
+            int64_t mid = lo + (hi - lo) / 2, k = m->u.v[2 * mid].u.i;
+            if (k == key.u.i) return *found = true, mid;
+            if (k < key.u.i) lo = mid + 1;
+            else hi = mid;
+        }
+    }
     while (lo < hi) {
         int64_t mid = lo + (hi - lo) / 2;
-        Value k = m->u.v[2 * mid];
-        int c = key.k == V_INT ? (k.u.i > key.u.i) - (k.u.i < key.u.i) : text_cmp(k.u.o, key.u.o);
+        int c = text_cmp(m->u.v[2 * mid].u.o, key.u.o);
         if (c == 0) return *found = true, mid;
         if (c < 0) lo = mid + 1;
         else hi = mid;
@@ -1210,7 +1217,8 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
 
 static Value eval(Interp *in, Expr *e);
 
-static void push_slots(Interp *in, Decl *d, Expr *site, int slots) {
+/* Room for one more call, or a fault. */
+static inline void make_room(Interp *in, int slots) {
     guard_stack(in);
     if (in->depth >= in->max_depth)
         raise_fault(in, "call_depth", NULL, 0, 0, "calls are nested more than %d deep", in->max_depth);
@@ -1223,12 +1231,15 @@ static void push_slots(Interp *in, Decl *d, Expr *site, int slots) {
         while (in->stack_cap < need) in->stack_cap = in->stack_cap ? in->stack_cap * 2 : 256;
         in->stack = xrealloc(in->stack, (size_t)in->stack_cap * sizeof *in->stack);
     }
-    for (int i = in->sp; i < need; i++) in->stack[i] = v_unit();
-    in->frames[in->depth++] = (Frame){.d = d, .base = in->sp, .site = site};
-    in->sp = need;
 }
 
-static void push_frame(Interp *in, Decl *d, Expr *site) { push_slots(in, d, site, d->nslots); }
+static void push_frame(Interp *in, Decl *d, Expr *site) {
+    make_room(in, d->nslots);
+    int end = in->sp + d->nslots;
+    for (int i = in->sp; i < end; i++) in->stack[i] = v_unit();
+    in->frames[in->depth++] = (Frame){.d = d, .base = in->sp, .site = site};
+    in->sp = end;
+}
 
 static void pop_frame(Interp *in) {
     int base = in->frames[--in->depth].base;
@@ -1774,19 +1785,55 @@ static Flow exec_block(Interp *in, Block *b) {
 
 void native_charge(Interp *in) { charge(in, 0); }
 
-Value *native_enter(Interp *in, Decl *d, Expr *site) {
-    push_slots(in, d, site, d->params.n);
-    return &in->stack[in->frames[in->depth - 1].base];
-}
-
-void native_leave(Interp *in) { pop_frame(in); }
-void native_at(Interp *in, Expr *e) { at_expr(in, e); }
+void native_room(Interp *in, int slots) { make_room(in, slots); }
 Value native_const(Interp *in, Expr *e) { return eval(in, e); }
 Value native_concat(Interp *in, Expr *e, Value a, Value b) {
     at_expr(in, e);
     return concat(in, a, b);
 }
 Value native_refine(Interp *in, Expr *e, Value v) { return refine(in, e, v); }
+
+/* Calls of map functions, as apply_call does them. Maps and keys are borrowed
+ * here, but native_map_set consumes its arguments. */
+static int64_t native_lookup(Interp *in, Expr *e, Obj *m, Value key, bool *found) {
+    at_expr(in, e);
+    charge(in, 1);
+    return map_find(in, m, key, found);
+}
+
+bool native_map_has(Interp *in, Expr *e, Value m, Value key) {
+    bool found;
+    native_lookup(in, e, m.u.o, key, &found);
+    return found;
+}
+
+Value native_map_get(Interp *in, Expr *e, Value m, Value key) {
+    bool found;
+    int64_t i = native_lookup(in, e, m.u.o, key, &found);
+    return found ? v_some(in, incref(m.u.o->u.v[2 * i + 1])) : v_tag(0);
+}
+
+/* The same without the option, which would be taken apart at once. It counts
+ * against the limits as if it had been there. */
+bool native_map_find(Interp *in, Expr *e, Value m, Value key, Value *value) {
+    bool found;
+    int64_t i = native_lookup(in, e, m.u.o, key, &found);
+    if (!found) return false;
+    take_mem(in, sizeof(Obj));
+    take_mem(in, sizeof(Value));
+    in->mem -= sizeof(Obj) + sizeof(Value);
+    *value = incref(m.u.o->u.v[2 * i + 1]);
+    return true;
+}
+
+Value native_map_set(Interp *in, Expr *e, Value m, Value key, Value value) {
+    at_expr(in, e);
+    charge(in, 1);
+    Obj *o = own(in, m);
+    map_put(in, o, key, value);
+    return v_obj(o);
+}
+
 int64_t native_within(Interp *in, Expr *e, int64_t ms) { return check_within(in, e, ms); }
 Value native_task_arguments(Interp *in, int64_t n, int nargs) { return task_arguments(in, n, nargs); }
 

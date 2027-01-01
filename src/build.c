@@ -65,6 +65,9 @@ static void line(Gen *g, const char *fmt, ...) {
 
 #define S(...) arena_printf(__VA_ARGS__)
 
+/* What follows belongs to this expression, should it fail. */
+static void at(Gen *g, int number) { line(g, "N_AT(in, X[%d], D[%d]);", number, g->d->number); }
+
 /* ---- types ---- */
 
 static TypeKind shape(Type *t) {
@@ -169,21 +172,111 @@ static const char *gen_binary(Gen *g, Expr *e) {
     return t;
 }
 
+static bool calls(Expr *e, int id) { return e->kind == E_CALL && e->builtin && (int)e->builtin->id == id; }
+
+/* Neither allocates nor fails, and takes no step. */
+static bool plain(Expr *e) {
+    return e->kind == E_INT || e->kind == E_BOOL || e->kind == E_FLOAT || (e->kind == E_LOCAL && !counted(e->type));
+}
+
+/* Where a builtin begins: its location and its step. */
+static void begin(Gen *g, Expr *e) {
+    at(g, e->number);
+    line(g, "N_STEP(in, 1);");
+}
+
+/* list.set and list.push change a list that nobody else has, if there is room.
+ * Everything else is left to the runtime. */
+static const char *gen_list_change(Gen *g, Expr *e) {
+    bool set = e->builtin->id == B_LIST_SET;
+    const char *a[3] = {"", "", ""};
+    for (int i = e->first_last; i < e->nargs; i++) a[i] = gen(g, e->args[i]);
+    if (e->first_last) a[0] = gen(g, e->args[0]);
+    Type *item = e->type->a;
+    const char *xs = a[0], *x = box(a[set ? 2 : 1], item), *r = S("t%d", g->temps++);
+    line(g, "Value %s;", r);
+    line(g, "if (%s.u.o->rc == 1 && %s) {", xs,
+         set ? S("(uint64_t)(%s) < (uint64_t)%s.u.o->n", a[1], xs) : S("%s.u.o->n < %s.u.o->cap", xs, xs));
+    begin(g, e);
+    if (!set) {
+        line(g, "%s.u.o->u.v[%s.u.o->n++] = %s;", xs, xs, x);
+    } else if (counted(item)) {
+        line(g, "Value old = %s.u.o->u.v[%s];", xs, a[1]);
+        line(g, "%s.u.o->u.v[%s] = %s;", xs, a[1], x);
+        line(g, "n_drop(in, old);");
+    } else {
+        line(g, "%s.u.o->u.v[%s] = %s;", xs, a[1], x);
+    }
+    line(g, "%s = %s;", r, xs);
+    line(g, "}");
+    line(g, "else {");
+    line(g, "Value a[] = {%s, %s%s};", xs, set ? S("N_INT(%s), ", a[1]) : "", x);
+    line(g, "%s = apply_call(in, X[%d], a);", r, e->number);
+    line(g, "}");
+    return r;
+}
+
+/* option.or and result.or, where `full` is the tag that has the value. */
+static const char *gen_or(Gen *g, Expr *e, int full) {
+    Expr *from = e->args[0];
+    Type *t = e->type;
+    const char *r = S("t%d", g->temps++);
+    bool owned;
+    if (calls(from, B_MAP_GET) && plain(e->args[1])) {
+        bool om, ok;
+        const char *m = peek(g, from->args[0], &om), *k = peek(g, from->args[1], &ok);
+        line(g, "Value %s;", r);
+        const char *found = temp(g, "bool", S("native_map_find(in, X[%d], %s, %s, &%s)", from->number, m, box(k, from->args[1]->type), r));
+        if (om) drop(g, m, from->args[0]->type);
+        if (ok) drop(g, k, from->args[1]->type);
+        const char *other = gen(g, e->args[1]);
+        begin(g, e);
+        return temp(g, ctype(t), S("%s ? %s : %s", found, unbox(r, t), other));
+    }
+    const char *o = peek(g, from, &owned), *other = gen(g, e->args[1]);
+    begin(g, e);
+    line(g, "%s %s = %s;", ctype(t), r, other);
+    line(g, "if (n_tag(%s) == %d) {", o, full);
+    drop(g, r, t);
+    line(g, "%s = %s;", r, keep(unbox(S("%s.u.o->u.v[0]", o), t), t));
+    line(g, "}");
+    if (owned) line(g, "n_drop(in, %s);", o);
+    return r;
+}
+
 /* Builtins that are worth doing in place. Returns NULL for the others. */
 static const char *gen_quick(Gen *g, Expr *e) {
     int id = e->builtin->id;
     bool owned;
     switch (id) {
+    case B_LIST_SET: case B_LIST_PUSH: return gen_list_change(g, e);
+    case B_OPTION_OR: return gen_or(g, e, 1);
+    case B_RESULT_OR: return gen_or(g, e, 0);
+    case B_MAP_GET: case B_MAP_HAS: {
+        bool ok;
+        Type *t = e->args[1]->type;
+        const char *m = peek(g, e->args[0], &owned), *k = peek(g, e->args[1], &ok);
+        const char *r = temp(g, ctype(e->type), S("native_map_%s(in, X[%d], %s, %s)", id == B_MAP_GET ? "get" : "has", e->number, m, box(k, t)));
+        if (owned) drop(g, m, e->args[0]->type);
+        if (ok) drop(g, k, t);
+        return r;
+    }
+    case B_MAP_SET: {
+        const char *a[3] = {"", "", ""};
+        for (int i = e->first_last; i < 3; i++) a[i] = gen(g, e->args[i]);
+        if (e->first_last) a[0] = gen(g, e->args[0]);
+        return temp(g, "Value", S("native_map_set(in, X[%d], %s, %s, %s)", e->number, a[0], box(a[1], e->args[1]->type), box(a[2], e->args[2]->type)));
+    }
     case B_LIST_LENGTH: case B_MAP_LENGTH: case B_BYTES_LENGTH: case B_TEXT_LENGTH: {
         const char *a = peek(g, e->args[0], &owned);
-        line(g, "N_STEP(in, 1);");
+        begin(g, e);
         const char *t = temp(g, "int64_t", S("%s.u.o->%s", a, id == B_TEXT_LENGTH ? "chars" : "n"));
         if (owned) drop(g, a, e->args[0]->type);
         return t;
     }
     case B_LIST_AT: case B_BYTES_AT: {
         const char *a = peek(g, e->args[0], &owned), *i = gen(g, e->args[1]);
-        line(g, "N_STEP(in, 1);");
+        begin(g, e);
         line(g, "if (N_RARE((uint64_t)(%s) >= (uint64_t)%s.u.o->n)) native_index(in, X[%d], %s, %s.u.o->n);", i, a, e->number, i, a);
         const char *t = id == B_BYTES_AT ? temp(g, "int64_t", S("(unsigned char)%s.u.o->u.s[%s]", a, i))
                                          : temp(g, ctype(e->type), keep(unbox(S("%s.u.o->u.v[%s]", a, i), e->type), e->type));
@@ -192,12 +285,12 @@ static const char *gen_quick(Gen *g, Expr *e) {
     }
     case B_INT_MIN: case B_INT_MAX: {
         const char *a = gen(g, e->args[0]), *b = gen(g, e->args[1]);
-        line(g, "N_STEP(in, 1);");
+        begin(g, e);
         return temp(g, "int64_t", S("%s %s %s ? %s : %s", a, id == B_INT_MIN ? "<" : ">", b, a, b));
     }
     case B_FLOAT_LESS: {
         const char *a = gen(g, e->args[0]), *b = gen(g, e->args[1]);
-        line(g, "N_STEP(in, 1);");
+        begin(g, e);
         return temp(g, "bool", S("%s < %s", a, b));
     }
     case B_FLOAT_ADD: case B_FLOAT_SUB: case B_FLOAT_MUL: {
@@ -207,7 +300,7 @@ static const char *gen_quick(Gen *g, Expr *e) {
         line(g, "Value a[] = {N_FLOAT(%s), N_FLOAT(%s)};", a, b);
         line(g, "apply_call(in, X[%d], a);", e->number); /* raises the fault */
         line(g, "}");
-        line(g, "N_STEP(in, 1);");
+        begin(g, e);
         return t;
     }
     default: return NULL;
@@ -226,7 +319,7 @@ static const char *gen_call(Gen *g, Expr *e) {
     const char *r;
     if (e->decl && !e->decl->foreign) {
         for (int i = 0; i < e->nargs; i++) buf_printf(&args, "%s, ", a[i]);
-        line(g, "native_at(in, X[%d]);", e->number);
+        at(g, e->number);
         r = temp(g, ctype(e->type), S("f%d(in, %sX[%d])", e->decl->number, buf_str(&args), e->number));
     } else {
         for (int i = 0; i < e->nargs; i++) buf_printf(&args, "%s%s", i ? ", " : "", box(a[i], e->args[i]->type));
@@ -276,7 +369,7 @@ static const char *gen_parallel(Gen *g, Expr *e) {
     }
     line(g, "}");
     line(g, "n_drop(in, %s);", xs);
-    line(g, "native_at(in, X[%d]);", e->number);
+    at(g, e->number);
     const char *r = temp(g, "Value", S("run_tasks(in, &X[%d], true, a%d.u.o->u.v, NULL, n%d, %s)", call->number, id, id, within));
     line(g, "n_drop(in, a%d);", id);
     return r;
@@ -289,7 +382,7 @@ static const char *gen(Gen *g, Expr *e) {
     case E_BOOL: return e->ival ? "true" : "false";
     case E_UNIT: return "N_UNIT";
     case E_TEXT:
-        line(g, "native_at(in, X[%d]);", e->number);
+        at(g, e->number);
         return temp(g, "Value", S("new_text(in, X[%d]->text, %d)", e->number, e->text_len));
     case E_CONST: return temp(g, ctype(e->type), unbox(S("native_const(in, X[%d])", e->number), e->type));
     case E_LOCAL: {
@@ -303,7 +396,7 @@ static const char *gen(Gen *g, Expr *e) {
     case E_LIST: case E_RECORD: case E_VARIANT: {
         bool list = e->kind == E_LIST;
         int tag = e->kind == E_VARIANT ? e->index : 0;
-        line(g, "native_at(in, X[%d]);", e->number);
+        at(g, e->number);
         const char *r = temp(g, "Value", list ? S("new_list(in, %d)", e->nargs) : S("new_agg(in, %d, %d)", tag, e->nargs));
         for (int i = 0; i < e->nargs; i++) {
             const char *v = gen(g, e->args[i]);
@@ -419,11 +512,11 @@ static void gen_for(Gen *g, Stmt *s) {
         buf_printf(&g->release, "    if (s%d) stream_close(in, s%d);\n", id, id);
         const char *net = gen(g, s->e->args[0]), *request = gen(g, s->e->args[1]);
         line(g, "Value a%d[] = {%s, %s};", id, net, request);
-        line(g, "native_at(in, X[%d]);", s->e->number);
+        at(g, s->e->number);
         line(g, "s%d = stream_open(in, X[%d], a%d);", id, s->e->number, id);
         line(g, "for (;;) {");
         line(g, "Value e%d;", id);
-        line(g, "native_at(in, X[%d]);", s->e->number);
+        at(g, s->e->number);
         line(g, "if (!stream_next(in, s%d, &e%d)) {", id, id);
         value = S("e%d", id);
     } else if (which == B_INT_RANGE) {
@@ -533,7 +626,7 @@ static void gen_tasks(Gen *g, Stmt *s) {
             const char *v = gen(g, x);
             line(g, "a%d.u.o->u.v[%d] = %s;", id, at++, box(v, x->type));
         }
-    line(g, "native_at(in, c%d[0]);", id);
+    at(g, b->v[0]->e->number);
     line(g, "Value r%d = run_tasks(in, c%d, false, a%d.u.o->u.v, first%d, %d, %s);", id, id, id, id, b->n, within);
     line(g, "n_drop(in, a%d);", id);
     for (int i = 0; i < b->n; i++) {
@@ -639,7 +732,7 @@ static void gen_function(Buf *out, Decl *d) {
     block_slots(g.slots, &d->body);
     for (int i = 0; i < d->params.n; i++) {
         Type *t = d->params.v[i].te->type;
-        line(&g, "frame[%d] = %s;", i, box(S("v%d", i), t));
+        line(&g, "args[%d] = %s;", i, box(S("v%d", i), t));
     }
     for (int i = 0; i < d->contracts.n; i++)
         if (!d->contracts.v[i].ensures) gen_condition(&g, d->contracts.v[i].e, S("native_requires(in, D[%d], %d, site", n, i));
@@ -660,12 +753,17 @@ static void gen_function(Buf *out, Decl *d) {
     for (int i = d->params.n; i < nslots; i++)
         if (g.slots[i]) buf_printf(out, "    %s v%d = %s;\n", ctype(g.slots[i]), i, counted(g.slots[i]) ? "N_UNIT" : "0");
     buf_puts(out, buf_str(&g.top));
-    buf_printf(out, "    N_STEP(in, 1);\n    Value *frame = native_enter(in, D[%d], site);\n", n);
+    buf_printf(out, "    N_STEP(in, 1);\n    Value *args = n_enter(in, D[%d], site, %d);\n", n, d->params.n);
+    /* A measure of the innermost call is compared before it is known. */
+    if (d->measure.n) buf_puts(out, "    memset(in->frames[in->depth - 1].measure, 0, sizeof in->frames->measure);\n");
     buf_puts(out, buf_str(&body));
     for (int i = d->params.n; i < nslots; i++)
         if (g.slots[i] && counted(g.slots[i])) buf_printf(out, "    n_drop(in, v%d);\n", i);
     buf_puts(out, buf_str(&g.release));
-    buf_puts(out, "    native_leave(in);\n    return ret;\n}\n");
+    buf_printf(out, "    n_leave(in, %d);\n", d->params.n);
+    for (int i = 0; i < d->params.n; i++)
+        if (counted(d->params.v[i].te->type)) buf_printf(out, "    n_drop(in, v%d);\n", i);
+    buf_puts(out, "    return ret;\n}\n");
 
     /* The form that the runtime calls. */
     buf_printf(out, "static Value w%d(Interp *in, Value *a, Expr *site) {\n    ", n);
@@ -695,8 +793,8 @@ static void gen_program(Buf *out, Program *p, bool tests, int argc, char **argv)
     NativeTables t = {0};
     char hash[65];
     native_tables(p, tests, &t);
-    buf_puts(out, "/* Generated by factory " FACTORY_VERSION ". */\n#include \"factory_native.h\"\n\n"
-                  "static Decl **D;\nstatic Expr **X;\nstatic Stmt **Z;\n\n");
+    buf_printf(out, "/* Generated by factory " FACTORY_VERSION ". */\n#include \"factory_native.h\"\n\n"
+                    "static Decl *D[%d];\nstatic Expr *X[%d];\nstatic Stmt *Z[%d];\n\n", t.decls.n + 1, t.exprs.n + 1, t.stmts.n + 1);
     for (int i = 0; i < t.decls.n; i++) {
         gen_head(out, t.decls.v[i]);
         buf_puts(out, ";\n");
@@ -721,9 +819,9 @@ static void gen_program(Buf *out, Program *p, bool tests, int argc, char **argv)
     }
     program_hash(p, hash);
     buf_printf(out, "NULL};\n\nint main(int argc, char **argv) {\n"
-                    "    static const NativeImage image = {files, %d, functions, %d, \"%s\", options, %d, %s, &D, &X, &Z};\n"
+                    "    static const NativeImage image = {files, %d, functions, %d, \"%s\", options, %d, %s, D, X, Z, %d, %d};\n"
                     "    return native_main(&image, argc, argv);\n}\n",
-               nfiles, t.decls.n, hash, argc, tests ? "true" : "false");
+               nfiles, t.decls.n, hash, argc, tests ? "true" : "false", t.exprs.n, t.stmts.n);
 }
 
 /* ---- the C compiler ---- */

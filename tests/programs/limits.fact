@@ -1,0 +1,26 @@
+// Calls, lists and maps, to be stopped after any number of steps.
+fn walk(n: Int, seen: Map<Int, Int>) -> Int
+    requires n >= 0
+    ensures result >= 0
+    decreases n
+{
+    if n == 0 { return map.length(seen); }
+    let m: Map<Int, Int> = map.set(seen, n % 2, option.or(map.get(seen, n % 2), 0) + 1);
+    return walk(n - 1, m) + option.or(map.get(m, 7), 0);
+}
+
+fn fill(n: Int) -> List<Int> {
+    var xs: List<Int> = [];
+    for i in int.range(0, n) { set xs = list.push(xs, i * i); }
+    let kept: List<Int> = xs;
+    for i in int.range(0, n) {
+        set xs = list.set(xs, i, int.max(list.at(xs, i), list.at(kept, n - 1 - i)));
+    }
+    return list.push(xs, list.length(kept));
+}
+
+fn main(console: Console) -> Int {
+    console.print(console, int.to_text(walk(3, map.empty())));
+    console.print(console, json.encode(fill(4)));
+    return list.at(fill(2), 5);
+}
