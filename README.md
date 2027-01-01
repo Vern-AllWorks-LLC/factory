@@ -185,6 +185,13 @@ The program needs neither Factory nor a compiler to run. Its grants are fixed wh
 - [samples/](samples) has small projects: a weather forecast, news headlines, a to-do list and more.
 - [examples/](examples) has single programs that show a feature each.
 
+## Related projects
+
+These are separate from Factory, which never calls a model itself.
+
+- [factory-faster](https://github.com/Vern-AllWorks-LLC/factory-faster) asks a language model to make a function faster, and takes the answer only if it returns the same on generated inputs and needs less time.
+- [factory-improve](https://github.com/Vern-AllWorks-LLC/factory-improve) is the experiment behind it, with the plan and all results: whether a loop that proposes, verifies and measures does better than one plain request. It did not.
+
 ## Status
 
 Version 0.5.0. The language may still change. A passing search for counterexamples is evidence, not a guarantee. `factory prove` covers every input and shows that the code finishes, as set out in [docs/DESIGN.md](docs/DESIGN.md#what-a-proof-means). It often answers "unknown". The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
