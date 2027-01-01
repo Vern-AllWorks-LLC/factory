@@ -95,7 +95,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: make -j4 CFLAGS=-O2 all lib
-      - run: make test CFLAGS=-O2
+      # This takes less than 20 seconds. Once it hung, and nothing showed where.
+      - run: bash scripts/watch.sh 300 make test CFLAGS=-O2
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version: stable, cache: false }
       - run: brew install perl > /dev/null && PATH="$(brew --prefix perl)/bin:$PATH" sh tests/bindings.sh
