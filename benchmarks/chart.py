@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws the charts and fills the tables of docs/BENCHMARKS.md from results.json.
+"""Draws the charts and fills the tables of docs/BENCHMARKS.md from results.json and compute.json.
 Usage: benchmarks/chart.py
 Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License."""
 import json, re, statistics
@@ -127,6 +127,11 @@ TABLES = {
     "setup": f"- Machine: {about['machine']}, a virtual server.\n- Tools: " + "; ".join(about["tools"].values()) + ".\n"
              f"- Each program ran {about['runs']} times after one run to warm up, in changing order, with nothing else running. The tables show medians.",
 }
+compute = json.loads((HERE / "compute.json").read_text("utf-8"))
+COMPUTED = {(r["language"], r["computation"]): r for r in compute["results"]}
+for name, key in (("compute", "ms"), ("compute-memory", "memory_mb")):
+    TABLES[name] = "| | " + " | ".join(c.capitalize() for c in compute["about"]["sizes"]) + " |\n|" + " --- |" + " ---: |" * len(compute["about"]["sizes"]) + "\n" + "\n".join(
+        f"| {NAMES[l]} | " + " | ".join(number(COMPUTED[l, c][key]) for c in compute["about"]["sizes"]) + " |" for l in dict.fromkeys(l for l, _ in COMPUTED))
 print({l: (round(w["tokens"]), round(w["seconds"]), round(w["tests"])) for l, w in WRITTEN.items()})
 page = DOCS / "BENCHMARKS.md"
 text = page.read_text("utf-8")

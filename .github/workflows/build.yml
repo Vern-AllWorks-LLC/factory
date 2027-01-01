@@ -78,6 +78,8 @@ jobs:
       - run: make -j4
       - name: They do the same as the samples
         run: PATH="$JAVA_HOME_21_X64/bin:$PATH" GSON="$RUNNER_TEMP/gson.jar" python3 benchmarks/bench.py build/factory --check
+      - name: Programs that compute, in all languages
+        run: python3 benchmarks/compute.py build/factory --check
       - name: The tasks for language models can be solved
         run: python3 evals/run.py build/factory --check
 

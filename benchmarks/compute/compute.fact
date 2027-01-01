@@ -1,0 +1,133 @@
+// Seven small computations. Usage: compute.fact -- NAME SIZE
+fn main(args: List<Text>, console: Console) -> Int {
+    let name: Text = option.or(list.get(args, 0), "");
+    let n: Int = option.or(int.parse(option.or(list.get(args, 1), "")), 0);
+    let answer: Int = match name {
+        "calls" => fib(n),
+        "loop" => longest_collatz(n),
+        "primes" => count_primes(n),
+        "distance" => distance(letters(n, 7), letters(n, 11)),
+        "products" => products(n),
+        "map" => tally(n),
+        "sort" => sort(n),
+        _ => -1,
+    };
+    if answer < 0 {
+        console.error(console, "there is no computation `" ++ name ++ "`");
+        return 2;
+    }
+    console.print(console, int.to_text(answer));
+    return 0;
+}
+
+// Calls: the nth Fibonacci number, the slow way.
+fn fib(n: Int) -> Int {
+    if n < 2 { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+
+// A loop over numbers: where the longest Collatz sequence below the limit starts.
+fn longest_collatz(limit: Int) -> Int {
+    var best: Int = 0;
+    var most: Int = 0;
+    for start in int.range(1, limit) {
+        var n: Int = start;
+        var length: Int = 1;
+        while n != 1 {
+            if n % 2 == 0 { set n = n / 2; } else { set n = 3 * n + 1; }
+            set length = length + 1;
+        }
+        if length > most {
+            set most = length;
+            set best = start;
+        }
+    }
+    return best;
+}
+
+// A list of truth values: how many primes are below the limit.
+fn count_primes(limit: Int) -> Int {
+    var composite: List<Bool> = [];
+    for _ in int.range(0, limit) { set composite = list.push(composite, false); }
+    var count: Int = 0;
+    for i in int.range(2, limit) {
+        if !list.at(composite, i) {
+            set count = count + 1;
+            var multiple: Int = i * i;
+            while multiple < limit {
+                set composite = list.set(composite, multiple, true);
+                set multiple = multiple + i;
+            }
+        }
+    }
+    return count;
+}
+
+// Lists of numbers: how many changes turn one into the other.
+fn distance(a: List<Int>, b: List<Int>) -> Int {
+    var row: List<Int> = [];
+    for j in int.range(0, list.length(b) + 1) { set row = list.push(row, j); }
+    for i in int.range(0, list.length(a)) {
+        var left: Int = i + 1;
+        var corner: Int = i;
+        for j in int.range(0, list.length(b)) {
+            let above: Int = list.at(row, j + 1);
+            let cost: Int = if list.at(a, i) == list.at(b, j) { 0 } else { 1 };
+            set row = list.set(row, j, left);
+            set left = int.min(int.min(left, above) + 1, corner + cost);
+            set corner = above;
+        }
+        set row = list.set(row, list.length(b), left);
+    }
+    return list.at(row, list.length(b));
+}
+
+fn letters(n: Int, step: Int) -> List<Int> {
+    var out: List<Int> = [];
+    for i in int.range(0, n) { set out = list.push(out, i * step % 26); }
+    return out;
+}
+
+// Decimal numbers: ten times the sum of the squares in a list.
+fn products(n: Int) -> Int {
+    var xs: List<Float> = [];
+    for i in int.range(0, n) { set xs = list.push(xs, int.to_float(i % 10)); }
+    var total: Float = 0.0;
+    for _ in int.range(0, 10) {
+        for i in int.range(0, list.length(xs)) {
+            set total = float.add(total, float.mul(list.at(xs, i), list.at(xs, i)));
+        }
+    }
+    return option.or(float.to_int(total), 0);
+}
+
+// A map: how often the most common of a thousand keys occurs.
+fn tally(n: Int) -> Int {
+    var counts: Map<Int, Int> = map.empty();
+    var x: Int = 1;
+    for _ in int.range(0, n) {
+        set x = x * 16807 % 2147483647;
+        set counts = map.set(counts, x % 1000, option.or(map.get(counts, x % 1000), 0) + 1);
+    }
+    var most: Int = 0;
+    for key in map.keys(counts) { set most = int.max(most, option.or(map.get(counts, key), 0)); }
+    return most;
+}
+
+// Sorting: a checksum over sorted numbers.
+fn sort(n: Int) -> Int {
+    var xs: List<Int> = [];
+    var x: Int = 1;
+    for _ in int.range(0, n) {
+        set x = x * 16807 % 2147483647;
+        set xs = list.push(xs, x);
+    }
+    var sum: Int = 0;
+    for y in list.sort_int(xs) { set sum = (sum * 31 + y) % 1000003; }
+    return sum;
+}
+
+test "small sizes" {
+    expect fib(10) == 55 && longest_collatz(10) == 9 && count_primes(100) == 25;
+    expect distance([1, 2, 3], [2, 3, 4]) == 2 && products(10) == 2850 && tally(1) == 1;
+}
