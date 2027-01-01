@@ -7,7 +7,8 @@ The nine [samples](../samples) were written again in C++, Rust, Go, Java, TypeSc
 - **Short programs start and end in 3 to 8 ms**, about as fast as in C++ and Go. Rust needs 2 to 3 ms, Python 18 to 41, Java about 100 to 240 and TypeScript about 250 to 280, because their runtimes take that long to start.
 - **With the network, waiting decides.** Factory, C++, Rust and Go are within 25 ms of each other.
 - **Work on much text is slower in Factory** than in the compiled languages. Counting the words of 486 KB takes 128 ms: 14 times as long as in Rust, and a little less than in Python. Making a page from 5,000 lines takes 23 ms, against 6 to 8 in the compiled languages.
-- **A native program is not much faster** than `factory run`, at most by a sixth here. It uses the same runtime. What it saves is having to install Factory.
+- **For such programs, a native one is not much faster** than `factory run`, at most by a sixth: they spend their time in the library and waiting, which are the same in both. What it saves is having to install Factory.
+- **For programs that compute, it is**: 2 to 54 times as fast as `factory run`. It takes 2.5 to 8 times as long as Rust, and less time than Java, TypeScript and Python, which also have to start. See [Programs that compute](#programs-that-compute).
 - **Memory is low**: 2 to 10 MB, like C++.
 - **Factory code is long.** It has about twice the lines of TypeScript and Python, and as many as Go. Writing all nine takes about 10,300 tokens, against 7,500 to 9,000 in the compiled languages and Java, and 5,800 to 5,900 in Python and TypeScript.
 
@@ -114,6 +115,55 @@ System calls:
 | TypeScript | 1,270 | 1,271 | 1,191 | 2,227 | 1,235 | 1,713 | 1,365 | 1,384 | 2,770 |
 | Python | 407 | 871 | 870 | 842 | 775 | 1,442 | 1,778 | 2,861 | 4,929 |
 <!-- end -->
+
+## Programs that compute
+
+The samples mostly read, write and wait. These seven computations do neither. Each language has them in one program, in [benchmarks/compute/](../benchmarks/compute):
+
+- **Calls**: the 32nd Fibonacci number, with a function that calls itself twice
+- **Loop**: the longest Collatz sequence that starts below 200,000
+- **Primes**: how many there are below 2 million, with a list of truth values
+- **Distance**: how many changes turn one list of 2,000 numbers into another
+- **Products**: ten times the sum of the squares of a million decimal numbers
+- **Map**: counting 500,000 numbers by a thousand keys
+- **Sort**: 500,000 numbers
+
+Milliseconds from start to end, with Factory 0.6.0:
+
+<!-- compute -->
+| | Calls | Loop | Primes | Distance | Products | Map | Sort |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Factory, run | 674 | 2,910 | 779 | 1,481 | 1,628 | 203 | 169 |
+| Factory, native | 52 | 68 | 28 | 27 | 46 | 83 | 84 |
+| C++ | 8.4 | 40 | 11.3 | 9.8 | 21 | 7.5 | 47 |
+| Rust | 11.2 | 25 | 11.4 | 8.9 | 14.3 | 10.6 | 25 |
+| Go | 16.6 | 50 | 9.1 | 10.1 | 40 | 11.8 | 60 |
+| Java | 72 | 118 | 74 | 80 | 84 | 114 | 232 |
+| TypeScript | 272 | 454 | 273 | 261 | 378 | 279 | 644 |
+| Python | 352 | 1,825 | 249 | 1,330 | 456 | 240 | 479 |
+<!-- end -->
+
+Peak memory in MB:
+
+<!-- compute-memory -->
+| | Calls | Loop | Primes | Distance | Products | Map | Sort |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Factory, run | 2.5 | 2.5 | 4.2 | 2.5 | 10 | 2.5 | 13.7 |
+| Factory, native | 2.4 | 2.4 | 4 | 2.4 | 9.8 | 2.4 | 13.6 |
+| C++ | 3.2 | 3.2 | 4.7 | 3.3 | 12.3 | 3.2 | 8.3 |
+| Rust | 1.9 | 1.9 | 3.8 | 2 | 9.5 | 2 | 9.5 |
+| Go | 5.5 | 5.5 | 5.6 | 3.5 | 34 | 3.5 | 19.7 |
+| Java | 41 | 42 | 44 | 42 | 50 | 58 | 49 |
+| TypeScript | 71 | 71 | 87 | 72 | 86 | 73 | 99 |
+| Python | 9.1 | 9.1 | 24 | 9.1 | 47 | 9.1 | 35 |
+<!-- end -->
+
+- **Starting is included.** Java needs about 70 ms of each number for that, TypeScript 250 and Python 18.
+- **Factory checks more.** It stops if a number gets too large, which the others do not notice, except Python, whose numbers have no limit. It counts steps, so that a program that never ends can be stopped, and knows at each point where it is, for the report if something fails.
+- **Maps are the weakest point.** A map in Factory keeps its keys in order. The other programs use the usual map of their language, which does not.
+- **`factory run` is an interpreter** and is often slower than that of Python. For work like this, build the program.
+
+The programs are as one would normally write them. Compared with 0.5.1, native programs are 6 times as fast for the primes, 5 times for the distance, 2.6 for the calls and 1.5 to 1.9 for the others. Most of that came from counting steps without looking at the limit each time, and from lists that keep a number in 8 bytes and a truth value in one, instead of 16.
 
 ## Size and building
 

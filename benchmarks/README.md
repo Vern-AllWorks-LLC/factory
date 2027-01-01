@@ -28,4 +28,15 @@ benchmarks/chart.py                                     draw the charts and fill
 - `measure.c` starts each program and reads from the system what it used. `strace` counts processes, threads and system calls in a run of its own, which is not timed.
 - `results.json` has all numbers.
 
+## Programs that compute
+
+[compute/](compute) has seven small computations, in one program for each language. `compute.py` builds them, checks that the answers are the same, and measures them:
+
+```
+benchmarks/compute.py build/factory --check             small sizes, only the answers
+benchmarks/compute.py build/factory                     writes compute.json, for chart.py
+```
+
+They need nothing besides the standard library of each language.
+
 The programs were written for this comparison in the usual style of each language, by the same author as the samples: an AI model. Improvements are welcome if they keep the programs as someone would normally write them.
