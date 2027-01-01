@@ -92,7 +92,7 @@ void json_encode(Interp *in, Buf *b, Value v, Type *t) {
         buf_putc(b, '[');
         for (int64_t i = 0; i < v.u.o->n; i++) {
             if (i) buf_putc(b, ',');
-            json_encode(in, b, v.u.o->u.v[i], t->a);
+            json_encode(in, b, list_item(v.u.o, i), t->a);
         }
         buf_putc(b, ']');
         break;

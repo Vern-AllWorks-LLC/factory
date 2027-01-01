@@ -46,6 +46,10 @@ static Value copy_value(Interp *to, Value v) {
             r.u.o->u.v[i] = c;
         }
         return r;
+    case O_INTS: case O_FLOATS: case O_BOOLS:
+        r = new_items(to, o->kind, o->n);
+        if (o->n) memcpy(r.u.o->u.s, o->u.s, (size_t)o->n * (o->kind == O_BOOLS ? sizeof *o->u.b : sizeof *o->u.i));
+        return r;
     case O_LIST:
         r = new_list(to, o->n);
         for (int64_t i = 0; i < o->n; i++) {
@@ -135,11 +139,12 @@ static void take_result(Interp *in, void *arg) {
     pass_output(in, &k->t->in);
     Value v = copy_value(in, k->t->result);
     if (k->option) v = v_some(in, v);
-    k->list.u.o->u.v[k->index] = v;
+    list_put(k->list.u.o, k->index, v);
 }
 
 Value run_tasks(Interp *in, Expr **calls, bool single, Value *args, const int *first, int64_t n, int64_t within) {
-    Value results = new_list(in, n);
+    /* The results of one call for many items are a list of the program. */
+    Value results = new_items(in, single && !within ? list_kind(calls[0]->type) : O_LIST, n);
     if (n == 0) return results;
     Task *live[WINDOW];
     int64_t started = 0, joined = 0;

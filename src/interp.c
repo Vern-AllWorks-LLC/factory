@@ -19,6 +19,17 @@ _Thread_local uintptr_t main_stack_limit;
 
 /* Objects that hold bytes rather than values. */
 static bool raw(Obj *o) { return o->kind == O_TEXT || o->kind == O_CAP || o->kind == O_BYTES; }
+/* Lists that hold plain numbers or truth values. */
+static bool packed(Obj *o) { return o->kind == O_INTS || o->kind == O_FLOATS || o->kind == O_BOOLS; }
+
+static size_t item_size(Obj *o) {
+    switch (o->kind) {
+    case O_TEXT: case O_CAP: case O_BYTES: case O_BOOLS: return 1;
+    case O_INTS: case O_FLOATS: return 8;
+    case O_MAP: return 2 * sizeof(Value);
+    default: return sizeof(Value);
+    }
+}
 
 /* ---- limits and faults ---- */
 
@@ -219,11 +230,8 @@ bool interp_protect(Interp *in, void (*fn)(Interp *, void *), void *arg) {
         while (in->objs != mark) {
             Obj *o = in->objs;
             in->objs = o->next;
-            size_t item = raw(o) ? 1
-                          : o->kind == O_MAP ? 2 * sizeof(Value) : sizeof(Value);
-            if (o->kind != O_MARK) in->mem -= sizeof *o + (size_t)o->cap * item;
-            if (raw(o)) free(o->u.s);
-            else free(o->u.v);
+            if (o->kind != O_MARK) in->mem -= sizeof *o + (size_t)o->cap * item_size(o);
+            free(o->u.s);
             free(o);
         }
         mark->prev = NULL;
@@ -252,8 +260,7 @@ void interp_init(Interp *in, Program *p, Host *host) {
 }
 
 static void obj_free_storage(Obj *o) {
-    if (raw(o)) free(o->u.s);
-    else free(o->u.v);
+    free(o->u.s);
     free(o);
 }
 
@@ -286,10 +293,6 @@ Value v_float(double f) { return (Value){.k = V_FLOAT, .u.f = f}; }
 Value v_tag(int tag) { return (Value){.k = V_TAG, .u.i = tag}; }
 static Value v_obj(Obj *o) { return (Value){.k = V_OBJ, .u.o = o}; }
 
-static size_t item_size(Obj *o) {
-    return raw(o) ? 1 : o->kind == O_MAP ? 2 * sizeof(Value) : sizeof(Value);
-}
-
 static void take_mem(Interp *in, size_t n) {
     if (n > in->max_mem || in->mem > in->max_mem - n)
         raise_fault(in, "memory_limit", NULL, 0, 0, "the run needs more than its %llu MB of memory",
@@ -304,8 +307,7 @@ static void obj_reserve(Interp *in, Obj *o, int64_t cap) {
     size_t item = item_size(o);
     if ((uint64_t)cap > SIZE_MAX / item / 2) take_mem(in, SIZE_MAX);
     take_mem(in, (size_t)(cap - o->cap) * item);
-    if (item == 1) o->u.s = xrealloc(o->u.s, (size_t)cap);
-    else o->u.v = xrealloc(o->u.v, (size_t)cap * item);
+    o->u.s = xrealloc(o->u.s, (size_t)cap * item);
     o->cap = cap;
 }
 
@@ -369,6 +371,19 @@ Value new_list(Interp *in, int64_t n) {
     return v_obj(o);
 }
 
+ObjKind list_kind(Type *item) {
+    while (item->kind == TY_NAMED && item->decl->kind == D_REFINE) item = item->decl->te->type;
+    return item->kind == TY_INT ? O_INTS : item->kind == TY_FLOAT ? O_FLOATS : item->kind == TY_BOOL ? O_BOOLS : O_LIST;
+}
+
+Value new_items(Interp *in, ObjKind kind, int64_t n) {
+    if (kind == O_LIST) return new_list(in, n);
+    Obj *o = new_obj(in, kind, n);
+    if (n) memset(o->u.s, 0, (size_t)n * item_size(o));
+    o->n = n;
+    return v_obj(o);
+}
+
 Value new_map(Interp *in) { return v_obj(new_obj(in, O_MAP, 0)); }
 
 Value new_agg(Interp *in, int tag, int n) {
@@ -419,7 +434,7 @@ void decref(Interp *in, Value v) {
     while (dead) {
         Obj *o = dead;
         dead = o->next;
-        if (!raw(o)) {
+        if (!raw(o) && !packed(o)) {
             int64_t n = o->kind == O_MAP ? 2 * o->n : o->n;
             for (int64_t i = 0; i < n; i++) {
                 Value c = o->u.v[i];
@@ -437,6 +452,15 @@ void decref(Interp *in, Value v) {
 
 int value_tag(Value v) { return v.k == V_OBJ ? v.u.o->tag : (int)v.u.i; }
 Value variant_field(Value v, int i) { return v.u.o->u.v[i]; }
+
+/* The first item that two packed lists of one length do not share, or the length. */
+static int64_t first_difference(Obj *x, Obj *y) {
+    int64_t i = 0;
+    if (x->kind == O_INTS) while (i < x->n && x->u.i[i] == y->u.i[i]) i++;
+    else if (x->kind == O_FLOATS) while (i < x->n && x->u.f[i] == y->u.f[i]) i++;
+    else while (i < x->n && x->u.b[i] == y->u.b[i]) i++;
+    return i;
+}
 
 static int text_cmp(Obj *a, Obj *b) {
     int64_t n = a->n < b->n ? a->n : b->n;
@@ -457,6 +481,12 @@ bool value_equal(Interp *in, Value a, Value b) {
         charge(in, (uint64_t)x->n / 64);
         return memcmp(x->u.s, y->u.s, (size_t)x->n) == 0;
     }
+    if (x->n == 0) return true;
+    if (packed(x)) {
+        int64_t i = first_difference(x, y);
+        charge(in, (uint64_t)(i < x->n ? i + 1 : i)); /* a step for each item, as below */
+        return i == x->n;
+    }
     int64_t n = x->kind == O_MAP ? 2 * x->n : x->n;
     for (int64_t i = 0; i < n; i++)
         if (!value_equal(in, x->u.v[i], y->u.v[i])) return false;
@@ -473,6 +503,8 @@ static Obj *own(Interp *in, Value v) {
     c->chars = o->chars;
     if (raw(o)) {
         memcpy(c->u.s, o->u.s, (size_t)o->n + 1);
+    } else if (packed(o)) {
+        if (o->n) memcpy(c->u.s, o->u.s, (size_t)o->n * item_size(o));
     } else {
         int64_t n = o->kind == O_MAP ? 2 * o->n : o->n;
         for (int64_t i = 0; i < n; i++) c->u.v[i] = incref(o->u.v[i]);
@@ -483,8 +515,9 @@ static Obj *own(Interp *in, Value v) {
 }
 
 void list_push(Interp *in, Obj *l, Value item) {
+    if (l->cap == 0) l->kind = item.k == V_INT ? O_INTS : item.k == V_FLOAT ? O_FLOATS : item.k == V_BOOL ? O_BOOLS : O_LIST;
     obj_reserve(in, l, l->n + 1);
-    l->u.v[l->n++] = item;
+    list_put(l, l->n++, item);
 }
 
 /* Index of the key, or of the place to insert it. */
@@ -579,7 +612,7 @@ static void show(Buf *b, Value v, Type *t, size_t limit, int depth) {
         buf_putc(b, '[');
         for (int64_t i = 0; i < v.u.o->n && b->len <= limit; i++) {
             if (i) buf_puts(b, ", ");
-            show(b, v.u.o->u.v[i], t->a, limit, depth);
+            show(b, list_item(v.u.o, i), t->a, limit, depth);
         }
         buf_putc(b, ']');
         break;
@@ -664,7 +697,7 @@ static int64_t text_find(Obj *t, Obj *part, int64_t from) {
 }
 
 static int cmp_int(const void *a, const void *b) {
-    int64_t x = ((const Value *)a)->u.i, y = ((const Value *)b)->u.i;
+    int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
     return (x > y) - (x < y);
 }
 static int cmp_text(const void *a, const void *b) {
@@ -897,9 +930,9 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
     case B_INT_RANGE: {
         int64_t n = 0;
         if (INT(1) > INT(0) && !sub_i64(INT(1), INT(0), &n)) take_mem(in, SIZE_MAX);
-        if ((uint64_t)n > in->max_mem / sizeof(Value)) take_mem(in, SIZE_MAX);
-        Value r = new_list(in, n);
-        for (int64_t i = 0; i < n; i++) r.u.o->u.v[i] = v_int(INT(0) + i);
+        if ((uint64_t)n > in->max_mem / sizeof(int64_t)) take_mem(in, SIZE_MAX);
+        Value r = new_items(in, O_INTS, n);
+        for (int64_t i = 0; i < n; i++) r.u.o->u.i[i] = INT(0) + i;
         return r;
     }
     case B_INT_MIN: return v_int(INT(0) < INT(1) ? INT(0) : INT(1));
@@ -1031,7 +1064,7 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
         Value r = new_bytes(in, "", 0);
         obj_reserve(in, r.u.o, TXT(0)->n + 1);
         for (int64_t i = 0; i < TXT(0)->n; i++) {
-            int64_t x = TXT(0)->u.v[i].u.i;
+            int64_t x = TXT(0)->u.i[i];
             if (x < 0 || x > 255) bad_argument(in, "bytes.from_list needs items from 0 to 255");
             r.u.o->u.s[i] = (char)x;
         }
@@ -1077,10 +1110,10 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
     case B_MAP_LENGTH: return v_int(TXT(0)->n);
     case B_LIST_AT:
         check_index(in, INT(1), TXT(0)->n);
-        return incref(TXT(0)->u.v[INT(1)]);
+        return incref(list_item(TXT(0), INT(1)));
     case B_LIST_GET:
         if (INT(1) < 0 || INT(1) >= TXT(0)->n) return v_tag(0);
-        return v_some(in, incref(TXT(0)->u.v[INT(1)]));
+        return v_some(in, incref(list_item(TXT(0), INT(1))));
     case B_LIST_PUSH: {
         Obj *l = own(in, taken(a, 0));
         list_push(in, l, taken(a, 1));
@@ -1089,34 +1122,39 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
     case B_LIST_SET: {
         check_index(in, INT(1), TXT(0)->n);
         Obj *l = own(in, taken(a, 0));
-        decref(in, l->u.v[INT(1)]);
-        l->u.v[INT(1)] = taken(a, 2);
+        decref(in, list_item(l, INT(1)));
+        list_put(l, INT(1), taken(a, 2));
         return v_obj(l);
     }
     case B_LIST_SLICE: {
         check_range(in, INT(1), INT(2), TXT(0)->n);
-        Value r = new_list(in, INT(2) - INT(1));
+        Value r = new_items(in, TXT(0)->kind, INT(2) - INT(1));
+        if (packed(r.u.o)) {
+            size_t size = item_size(r.u.o);
+            if (r.u.o->n) memcpy(r.u.o->u.s, TXT(0)->u.s + (size_t)INT(1) * size, (size_t)r.u.o->n * size);
+            return r;
+        }
         for (int64_t i = INT(1); i < INT(2); i++) r.u.o->u.v[i - INT(1)] = incref(TXT(0)->u.v[i]);
         return r;
     }
     case B_LIST_CONCAT: {
         Obj *l = own(in, taken(a, 0));
-        for (int64_t i = 0; i < TXT(1)->n; i++) list_push(in, l, incref(TXT(1)->u.v[i]));
+        for (int64_t i = 0; i < TXT(1)->n; i++) list_push(in, l, incref(list_item(TXT(1), i)));
         return v_obj(l);
     }
     case B_LIST_REVERSE: {
         Obj *l = own(in, taken(a, 0));
         charge(in, (uint64_t)l->n / 4);
         for (int64_t i = 0, j = l->n - 1; i < j; i++, j--) {
-            Value t = l->u.v[i];
-            l->u.v[i] = l->u.v[j];
-            l->u.v[j] = t;
+            Value t = list_item(l, i);
+            list_put(l, i, list_item(l, j));
+            list_put(l, j, t);
         }
         return v_obj(l);
     }
     case B_LIST_CONTAINS:
         for (int64_t i = 0; i < TXT(0)->n; i++)
-            if (value_equal(in, TXT(0)->u.v[i], a[1])) return v_bool(true);
+            if (value_equal(in, list_item(TXT(0), i), a[1])) return v_bool(true);
         return v_bool(false);
     case B_LIST_SORT_INT:
     case B_LIST_SORT_TEXT: {
@@ -1124,8 +1162,8 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
         uint64_t log = 1;
         while (l->n >> log) log++;
         charge(in, (uint64_t)l->n * log / 4);
-        if (l->n > 1)
-            qsort(l->u.v, (size_t)l->n, sizeof(Value), e->builtin->id == B_LIST_SORT_INT ? cmp_int : cmp_text);
+        if (l->n > 1 && e->builtin->id == B_LIST_SORT_INT) qsort(l->u.i, (size_t)l->n, sizeof *l->u.i, cmp_int);
+        else if (l->n > 1) qsort(l->u.v, (size_t)l->n, sizeof *l->u.v, cmp_text);
         return v_obj(l);
     }
 
@@ -1156,8 +1194,9 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
         return v_obj(m);
     }
     case B_MAP_KEYS: {
-        Value r = new_list(in, TXT(0)->n);
-        for (int64_t i = 0; i < TXT(0)->n; i++) r.u.o->u.v[i] = incref(TXT(0)->u.v[2 * i]);
+        int64_t n = TXT(0)->n;
+        Value r = new_items(in, n && TXT(0)->u.v[0].k == V_INT ? O_INTS : O_LIST, n);
+        for (int64_t i = 0; i < n; i++) list_put(r.u.o, i, incref(TXT(0)->u.v[2 * i]));
         return r;
     }
     case B_OPTION_OR: return value_tag(a[0]) == 1 ? incref(variant_field(a[0], 0)) : taken(a, 1);
@@ -1464,7 +1503,7 @@ static Value eval_parallel(Interp *in, Expr *e) {
     int64_t n = xs.u.o->n;
     Value args = task_arguments(in, n, call->nargs);
     for (int64_t i = 0; i < n; i++) {
-        set_slot(in, e->index, incref(xs.u.o->u.v[i]));
+        set_slot(in, e->index, incref(list_item(xs.u.o, i)));
         for (int j = 0; j < call->nargs; j++) {
             Value v = eval(in, call->args[j]);
             args.u.o->u.v[i * call->nargs + j] = v;
@@ -1559,10 +1598,10 @@ static Value eval(Interp *in, Expr *e) {
     }
     case E_LIST: {
         at_expr(in, e);
-        Value r = new_list(in, e->nargs);
+        Value r = new_items(in, e->nargs ? list_kind(e->args[0]->type) : O_LIST, e->nargs);
         for (int i = 0; i < e->nargs; i++) {
             Value v = eval(in, e->args[i]);
-            r.u.o->u.v[i] = v;
+            list_put(r.u.o, i, v);
         }
         return r;
     }
@@ -1682,7 +1721,7 @@ static Flow exec_for(Interp *in, Stmt *s) {
         }
         charge(in, 1);
         check_invariants(in, s);
-        set_slot(in, s->slot, stream ? item : range ? v_int(i) : letters ? next_letter(in, list.u.o, &at) : incref(list.u.o->u.v[i]));
+        set_slot(in, s->slot, stream ? item : range ? v_int(i) : letters ? next_letter(in, list.u.o, &at) : incref(list_item(list.u.o, i)));
         f = exec_block(in, &s->body);
         if (f == FLOW_BREAK || f == FLOW_RETURN) break;
     }

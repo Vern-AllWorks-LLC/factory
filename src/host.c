@@ -748,7 +748,7 @@ bool recall_late(Interp *in, int64_t within, int64_t n, bool *late) {
         raise_fault(in, r.kind, NULL, 0, 0, "%s", r.message);
     }
     for (int64_t i = 0; i < n; i++) {
-        late[i] = r.v.u.o->u.v[i].u.i;
+        late[i] = list_item(r.v.u.o, i).u.i;
         if (!late[i]) continue;
         /* What a late task did before it was stopped is not replayed. */
         const char *task = arena_printf("%s%s%d.%lld", in->task, *in->task ? "/" : "", in->groups, (long long)i);

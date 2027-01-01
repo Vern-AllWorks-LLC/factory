@@ -170,15 +170,15 @@ static bool gen(Gen *g, Type *t, int depth, Value *out) {
 typedef VEC(Value) Values;
 
 static Value with_item(Interp *in, Obj *o, int64_t at, Value item) {
-    Value r = o->kind == O_LIST ? new_list(in, o->n) : new_agg(in, o->tag, (int)o->n);
-    for (int64_t i = 0; i < o->n; i++) r.u.o->u.v[i] = i == at ? item : incref(o->u.v[i]);
+    Value r = o->kind == O_AGG ? new_agg(in, o->tag, (int)o->n) : new_items(in, o->kind, o->n);
+    for (int64_t i = 0; i < o->n; i++) list_put(r.u.o, i, i == at ? item : incref(list_item(o, i)));
     return r;
 }
 
 static Value without_items(Interp *in, Obj *o, int64_t from, int64_t to) {
     Value r = new_list(in, 0);
     for (int64_t i = 0; i < o->n; i++)
-        if (i < from || i >= to) list_push(in, r.u.o, incref(o->u.v[i]));
+        if (i < from || i >= to) list_push(in, r.u.o, incref(list_item(o, i)));
     return r;
 }
 
@@ -187,7 +187,7 @@ static void simpler(Interp *in, Type *t, Value v, Values *out, int depth);
 static void simpler_items(Interp *in, Obj *o, Type *(*type_of)(void *, int64_t), void *ctx, Values *out, int depth) {
     for (int64_t i = 0; i < o->n && i < 20; i++) {
         Values inner = {0};
-        simpler(in, type_of(ctx, i), o->u.v[i], &inner, depth + 1);
+        simpler(in, type_of(ctx, i), list_item(o, i), &inner, depth + 1);
         for (int j = 0; j < inner.n; j++) vec_push(*out, with_item(in, o, i, inner.v[j]));
         free(inner.v);
     }
