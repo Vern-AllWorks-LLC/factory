@@ -35,7 +35,7 @@ rust() { have cargo rust && (cd bindings/rust && CARGO_TARGET_DIR="$T/rust" carg
 perl_() { mk="make"; [ $so != dll ] || mk="mingw32-make"; have perl perl && have $mk perl || return 0; (cd bindings/perl && perl Makefile.PL MAKE=$mk > "$T/perl.log" 2>&1 && $mk >> "$T/perl.log" 2>&1 || { tail -20 "$T/perl.log"; exit 1; }) && (cd bindings/perl && $mk -s test 2>&1 | tail -3 | tee "$T/perl.out" && grep -q 'Result: PASS' "$T/perl.out"); r=$?; (cd bindings/perl && $mk -s veryclean > /dev/null 2>&1); return $r; }
 
 bash_() { have bash bash && FACTORY=$tool bash bindings/bash/test.sh; }
-powershell() {
+powershell_() { # not by the name of the program, which is looked for
     for p in "${PWSH:-pwsh}" powershell; do
         command -v "$p" > /dev/null || continue
         FACTORY=$(native "$tool") "$p" -NoLogo -NoProfile -ExecutionPolicy Bypass -File bindings/powershell/test.ps1
@@ -58,7 +58,7 @@ php_() {
 all="c cpp python java go rust perl bash powershell typescript php"
 [ $# -gt 0 ] || set -- $all
 for l in "$@"; do
-    case $l in java | go | perl | bash | php) f=${l}_ ;; *) f=$l ;; esac
+    case $l in java | go | perl | bash | powershell | php) f=${l}_ ;; *) f=$l ;; esac
     ($f > "$T/$l.log.out" 2>&1; echo $? > "$T/$l.status") &
     n=$((n + 1))
     [ $((n % 3)) = 0 ] && wait

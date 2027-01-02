@@ -6,7 +6,7 @@ use warnings;
 use JSON::PP ();
 use XSLoader;
 
-our $VERSION = '0.6.0';
+our $VERSION = '0.6.1';
 XSLoader::load('Factory::Lang', $VERSION);
 
 my $json = JSON::PP->new->utf8->canonical->allow_nonref;

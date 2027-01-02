@@ -1,6 +1,6 @@
 {
  "about": {
-  "factory": "factory 0.6.0",
+  "factory": "factory 0.6.1",
   "runs": 10,
   "machine": "x86_64",
   "sizes": {

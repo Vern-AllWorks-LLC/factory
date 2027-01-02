@@ -1,6 +1,6 @@
 @{
     RootModule = 'Factory.psm1'
-    ModuleVersion = '0.6.0'
+    ModuleVersion = '0.6.1'
     GUID = '5f0c2a86-6d0b-4c8b-9a35-0c6f7c0b41d2'
     Author = 'levyn cabanero'
     CompanyName = 'Vern AllWorks LLC'
