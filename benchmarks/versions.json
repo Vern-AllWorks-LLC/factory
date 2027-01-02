@@ -122,61 +122,61 @@
    "memory_mb": 4.6
   },
   {
-   "version": "next",
+   "version": "0.6.1",
    "task": "calls",
    "ms": 55.74,
    "memory_mb": 2.4
   },
   {
-   "version": "next",
+   "version": "0.6.1",
    "task": "loop",
    "ms": 77.13,
    "memory_mb": 2.4
   },
   {
-   "version": "next",
+   "version": "0.6.1",
    "task": "primes",
    "ms": 26.3,
    "memory_mb": 4.2
   },
   {
-   "version": "next",
+   "version": "0.6.1",
    "task": "distance",
    "ms": 30.82,
    "memory_mb": 2.4
   },
   {
-   "version": "next",
+   "version": "0.6.1",
    "task": "products",
    "ms": 54.69,
    "memory_mb": 10.1
   },
   {
-   "version": "next",
+   "version": "0.6.1",
    "task": "map",
    "ms": 51.57,
    "memory_mb": 2.3
   },
   {
-   "version": "next",
+   "version": "0.6.1",
    "task": "keys",
    "ms": 40.33,
    "memory_mb": 6.3
   },
   {
-   "version": "next",
+   "version": "0.6.1",
    "task": "sort",
    "ms": 87.88,
    "memory_mb": 13.6
   },
   {
-   "version": "next",
+   "version": "0.6.1",
    "task": "words",
    "ms": 63.93,
    "memory_mb": 8.8
   },
   {
-   "version": "next",
+   "version": "0.6.1",
    "task": "page",
    "ms": 17.55,
    "memory_mb": 4.6

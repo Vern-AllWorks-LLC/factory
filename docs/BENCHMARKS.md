@@ -130,7 +130,7 @@ The samples mostly read, write and wait. These eight computations do neither. Ea
 - **Keys**: a map of 100,000 different numbers
 - **Sort**: 500,000 numbers
 
-Milliseconds from start to end, with the version of Factory that comes after 0.6.0:
+Milliseconds from start to end, with Factory 0.6.1:
 
 <!-- compute -->
 | | Calls | Loop | Primes | Distance | Products | Map | Keys | Sort |
@@ -169,10 +169,10 @@ The programs are as one would normally write them.
 
 ## Factory and Rust
 
-How native programs have come closer to Rust, with the computations above and two of the samples. "Next" is the version after 0.6.0. Milliseconds from start to end, and how many times as long as Rust that is:
+How native programs have come closer to Rust, with the computations above and two of the samples. Milliseconds from start to end, and how many times as long as Rust that is:
 
 <!-- versions -->
-| | 0.5.1 | 0.6.0 | Next | Rust |
+| | 0.5.1 | 0.6.0 | 0.6.1 | Rust |
 | --- | ---: | ---: | ---: | ---: |
 | Calls | 156 (14.9x) | 58 (5.6x) | 56 (5.3x) | 10.4 |
 | Loop | 93 (3.6x) | 66 (2.5x) | 77 (3.0x) | 26 |
@@ -189,7 +189,7 @@ How native programs have come closer to Rust, with the computations above and tw
 Peak memory in MB:
 
 <!-- versions-memory -->
-| | 0.5.1 | 0.6.0 | Next | Rust |
+| | 0.5.1 | 0.6.0 | 0.6.1 | Rust |
 | --- | ---: | ---: | ---: | ---: |
 | Calls | 2.4 | 2.4 | 2.4 | 1.9 |
 | Loop | 2.4 | 2.4 | 2.4 | 1.9 |
@@ -203,7 +203,7 @@ Peak memory in MB:
 | Notes to a page | 4.6 | 4.6 | 4.6 | 2.6 |
 <!-- end -->
 
-Differences below a fifth say little. Loop, for one, is the same C code in 0.6.0 and the next version, and only lies elsewhere in memory.
+Differences below a fifth say little. Loop, for one, is the same C code in 0.6.0 and 0.6.1, and only lies elsewhere in memory.
 
 What made the difference:
 
@@ -212,10 +212,10 @@ What made the difference:
 | 0.6.0 | Calls, and changes to lists, no longer take a detour through the runtime | Calls, Distance |
 | 0.6.0 | A list keeps a number in 8 bytes and a truth value in one, instead of 16 | Primes, and the memory of Primes, Products and Sort |
 | 0.6.0 | Loops look at the step limit once a round while it is far away, instead of at every step | Distance, Products, Loop |
-| Next | Large maps consist of blocks, so a new key no longer moves all entries after it | Keys |
-| Next | Maps try the last place first, and look at the start of a text before all of it | Map, Word count |
-| Next | Simple patterns such as `[a-z]+` have a path of their own, and others skip what no match can begin with | Word count |
-| Next | ASCII text is counted eight bytes at a time | Notes to a page, Word count |
+| 0.6.1 | Large maps consist of blocks, so a new key no longer moves all entries after it | Keys |
+| 0.6.1 | Maps try the last place first, and look at the start of a text before all of it | Map, Word count |
+| 0.6.1 | Simple patterns such as `[a-z]+` have a path of their own, and others skip what no match can begin with | Word count |
+| 0.6.1 | ASCII text is counted eight bytes at a time | Notes to a page, Word count |
 
 What still costs time, and is meant to stay:
 

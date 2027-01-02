@@ -194,7 +194,7 @@ These are separate from Factory, which never calls a model itself.
 
 ## Status
 
-Version 0.6.0. The language may still change. A passing search for counterexamples is evidence, not a guarantee. `factory prove` covers every input and shows that the code finishes, as set out in [docs/DESIGN.md](docs/DESIGN.md#what-a-proof-means). It often answers "unknown". The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
+Version 0.6.1. The language may still change. A passing search for counterexamples is evidence, not a guarantee. `factory prove` covers every input and shows that the code finishes, as set out in [docs/DESIGN.md](docs/DESIGN.md#what-a-proof-means). It often answers "unknown". The capability system restricts Factory programs, but a program granted with `--allow-run` runs outside it with your own authority.
 
 ## Authors
 
