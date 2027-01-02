@@ -1,0 +1,52 @@
+// Calls of every shape, to be stopped after any number of steps.
+type Small = Int where value < 9;
+
+fn nothing() -> Int {
+    return 2;
+}
+
+// More arguments than a frame has room for.
+fn many(a: Int, b: Bool, c: Float, d: Text, e: List<Int>, f: Small) -> Text
+    requires a >= 0
+{
+    if a == 0 { return d ++ int.to_text(list.length(e) + f.value); }
+    return many(a - 1, !b, float.mul(c, 0.5), d ++ "x", list.push(e, a), f);
+}
+
+fn even(n: Int) -> Bool
+    decreases n
+{
+    return n == 0 || odd(n - 1);
+}
+
+fn odd(n: Int) -> Bool
+    decreases n
+{
+    if n == 0 { return false; }
+    return even(n - 1);
+}
+
+fn sum(xs: List<Int>, label: Text) -> Int
+    ensures result < 100
+{
+    var total: Int = 0;
+    for x in xs { set total = total + x * nothing(); }
+    return total + text.length(label);
+}
+
+// The measure grows in the last call.
+fn wrong(n: Int, a: Int, b: Text, c: Int, d: Bool) -> Int
+    decreases n
+{
+    if n == 1 { return wrong(n + a, a, b ++ "!", c, d); }
+    return wrong(n - 1, a, b, c, !d);
+}
+
+fn main(console: Console) -> Int {
+    let kept: Text = "k";
+    console.print(console, many(3, true, 1.5, kept, [7], Small(4)) ++ kept);
+    let parity: Text = if even(5) { "even" } else { "odd" };
+    console.print(console, parity);
+    console.print(console, int.to_text(sum([1, 2, 3], kept)));
+    return wrong(3, 1, kept, 4, true);
+}

@@ -9,23 +9,24 @@
 #include "query.h"
 #include "testgen.h"
 
-static void number_expr(NativeTables *t, Expr *e) {
+static void number_expr(NativeTables *t, Module *m, Expr *e) {
+    e->home = m;
     e->number = t->exprs.n;
     vec_push(t->exprs, e);
-    for (int i = 0; i < e->nargs; i++) number_expr(t, e->args[i]);
+    for (int i = 0; i < e->nargs; i++) number_expr(t, m, e->args[i]);
 }
 
-static void number_block(NativeTables *t, Block *b) {
+static void number_block(NativeTables *t, Module *m, Block *b) {
     for (int i = 0; i < b->n; i++) {
         Stmt *s = b->v[i];
         s->number = t->stmts.n;
         vec_push(t->stmts, s);
-        if (s->e) number_expr(t, s->e);
-        for (int j = 0; j < s->invariants.n; j++) number_expr(t, s->invariants.v[j].e);
-        for (int j = 0; j < s->measure.n; j++) number_expr(t, s->measure.v[j]);
-        number_block(t, &s->body);
-        number_block(t, &s->els);
-        for (int j = 0; j < s->arms.n; j++) number_block(t, &s->arms.v[j]->body);
+        if (s->e) number_expr(t, m, s->e);
+        for (int j = 0; j < s->invariants.n; j++) number_expr(t, m, s->invariants.v[j].e);
+        for (int j = 0; j < s->measure.n; j++) number_expr(t, m, s->measure.v[j]);
+        number_block(t, m, &s->body);
+        number_block(t, m, &s->els);
+        for (int j = 0; j < s->arms.n; j++) number_block(t, m, &s->arms.v[j]->body);
     }
 }
 
@@ -34,8 +35,8 @@ static void number_decl(NativeTables *t, Decl *d, bool tests) {
     if (d->kind != D_FN && !(tests && d->kind == D_TEST)) return;
     d->number = t->decls.n;
     vec_push(t->decls, d);
-    for (int i = 0; i < d->contracts.n; i++) number_expr(t, d->contracts.v[i].e);
-    number_block(t, &d->body);
+    for (int i = 0; i < d->contracts.n; i++) number_expr(t, d->mod, d->contracts.v[i].e);
+    number_block(t, d->mod, &d->body);
 }
 
 void native_tables(Program *p, bool tests, NativeTables *t) {

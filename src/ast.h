@@ -89,6 +89,7 @@ struct Expr {
     bool first_last; /* a call that evaluates its first argument, a local, after the others */
     int index;       /* slot, field index or variant tag */
     int number;      /* position in the tables of a compiled program */
+    Module *home;    /* where it is, in a compiled program */
     Decl *decl;
     const struct Builtin *builtin;
 };

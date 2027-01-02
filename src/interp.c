@@ -35,10 +35,82 @@ static size_t item_size(Obj *o) {
 /* What an object takes besides itself. */
 static size_t content_size(Obj *o) { return o->kind == O_MAP && o->tree ? tree_size(o) : (size_t)o->cap * item_size(o); }
 
-static void obj_free(Obj *o) {
+/* ---- memory ----
+ *
+ * Every object is a cell of one size with some room behind it, where short
+ * texts, lists and records have their contents. Others have them elsewhere.
+ * This does not change what is counted. Maps never use the room. */
+
+typedef struct Cell {
+    union {
+        Obj o;
+        struct Cell *next; /* while it is free */
+    };
+    char room[32];
+} Cell;
+
+typedef struct Slab {
+    struct Slab *next;
+    size_t n;
+    Cell v[];
+} Slab;
+
+enum { SLAB_FIRST = 32, SLAB_MOST = 672 /* about 64 KB */ };
+
+/* For tools that look for mistakes with memory, every object is on its own. */
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define SEPARATE_CELLS
+#endif
+
+static bool in_room(const Obj *o) { return o->u.s == ((const Cell *)o)->room; }
+
+static Obj *cell_new(Interp *in) {
+    Cell *b = in->cells;
+#ifdef SEPARATE_CELLS
+    b = xmalloc(sizeof *b);
+#else
+    if (b) {
+        in->cells = b->next;
+    } else {
+        if (!in->slab_left) {
+            size_t n = !in->slabs ? SLAB_FIRST : in->slabs->n * 2 < SLAB_MOST ? in->slabs->n * 2 : SLAB_MOST;
+            Slab *s = xmalloc(sizeof *s + n * sizeof *s->v);
+            s->next = in->slabs;
+            s->n = in->slab_left = n;
+            in->slabs = s;
+        }
+        b = &in->slabs->v[in->slabs->n - in->slab_left--];
+    }
+#endif
+    memset(&b->o, 0, sizeof b->o);
+    return &b->o;
+}
+
+static void cell_free(Interp *in, Obj *o) {
+    Cell *b = (Cell *)o;
+#ifdef SEPARATE_CELLS
+    (void)in;
+    free(b);
+#else
+    b->next = in->cells;
+    in->cells = b;
+#endif
+}
+
+static void cells_free(Interp *in) {
+    for (Slab *s = in->slabs, *next; s; s = next) {
+        next = s->next;
+        free(s);
+    }
+    in->slabs = NULL;
+    in->cells = NULL;
+    in->slab_left = 0;
+}
+
+static void obj_free(Interp *in, Obj *o) {
     if (o->kind == O_MAP && o->tree) tree_free(o);
-    else free(o->u.s);
-    free(o);
+    else if (!in_room(o)) free(o->u.s);
+    cell_free(in, o);
 }
 
 /* ---- limits and faults ---- */
@@ -95,17 +167,23 @@ static const char *shown(Value v, Type *t) {
 
 #define TRACE_FRAMES 20
 
+/* What the function was called with. */
+static const Value *frame_args(Interp *in, const Frame *f) {
+    return f->base >= 0 ? in->stack + f->base : f->d->params.n <= FRAME_ARGS ? f->a : f->more;
+}
+
 static void build_trace(Interp *in, Fault *f) {
     Buf b = {0};
     buf_putc(&b, '[');
     int shown_frames = 0;
-    for (int i = in->depth - 1; i >= 0 && shown_frames < TRACE_FRAMES; i--) {
-        Frame *fr = &in->frames[i];
+    for (Frame *fr = in->top; fr > in->frames && shown_frames < TRACE_FRAMES;) {
+        fr--;
         if (fr->d->kind != D_FN && fr->d->kind != D_TEST) continue;
         buf_puts(&b, shown_frames++ ? ",{\"function\":" : "{\"function\":");
         json_cstr(&b, fr->d->name);
         buf_puts(&b, ",\"arguments\":{");
         bool first = true;
+        const Value *args = frame_args(in, fr);
         for (int j = 0; j < fr->d->params.n; j++) {
             Param *p = &fr->d->params.v[j];
             if (p->te->type->kind == TY_CAP) continue;
@@ -113,11 +191,11 @@ static void build_trace(Interp *in, Fault *f) {
             first = false;
             json_cstr(&b, p->name);
             buf_putc(&b, ':');
-            json_cstr(&b, shown(in->stack[fr->base + j], p->te->type));
+            json_cstr(&b, shown(args[j], p->te->type));
         }
         buf_putc(&b, '}');
-        if (fr->site && (i > 0 || in->root_mod)) {
-            Module *m = i > 0 ? in->frames[i - 1].d->mod : in->root_mod;
+        Module *m = fr > in->frames ? fr[-1].d->mod : in->root_mod;
+        if (fr->site && m) {
             int line, col;
             line_col(m->src, m->len, fr->site->start, &line, &col);
             buf_puts(&b, ",\"called_from\":");
@@ -139,7 +217,7 @@ NORETURN void raise_fault(Interp *in, const char *kind, Module *m, int start, in
     size_t n = strlen(msg);
     while (n > 0 && utf8_count(msg, n) < 0) n--;
     if (!m && in->cur) {
-        m = in->cur_mod;
+        m = in->cur->home ? in->cur->home : in->cur_mod;
         start = in->cur->start;
         end = in->cur->end;
     }
@@ -161,7 +239,7 @@ NORETURN void pass_fault(Interp *in, Fault *f) {
     const char *inner = f->trace;
     in->fault = *f;
     if (!in->fault.mod && in->cur) {
-        in->fault.mod = in->cur_mod;
+        in->fault.mod = in->cur->home ? in->cur->home : in->cur_mod;
         in->fault.start = in->cur->start;
         in->fault.end = in->cur->end;
     }
@@ -217,16 +295,17 @@ void fault_text(Buf *b, Fault *f) {
 bool interp_protect(Interp *in, void (*fn)(Interp *, void *), void *arg) {
     jmp_buf here;
     jmp_buf *volatile outer = in->handler;
-    volatile int sp = in->sp, depth = in->depth;
+    volatile int sp = in->sp;
+    volatile ptrdiff_t depth = in->top - in->frames;
     Stream *volatile streams = in->streams;
     /* Everything allocated after the mark belongs to fn. */
-    Obj *mark = xmalloc(sizeof *mark);
-    memset(mark, 0, sizeof *mark);
+    Obj *mark = cell_new(in);
     mark->kind = O_MARK;
     mark->next = in->objs;
     if (in->objs) in->objs->prev = mark;
     in->objs = mark;
     memset(&in->fault, 0, sizeof in->fault);
+    in->limit = in->cancel ? 0 : in->max_steps;
     volatile bool ok = false;
     if (setjmp(here) == 0) {
         in->handler = &here;
@@ -241,18 +320,18 @@ bool interp_protect(Interp *in, void (*fn)(Interp *, void *), void *arg) {
             Obj *o = in->objs;
             in->objs = o->next;
             if (o->kind != O_MARK) in->mem -= sizeof *o + content_size(o);
-            obj_free(o);
+            obj_free(in, o);
         }
         mark->prev = NULL;
         in->sp = sp;
-        in->depth = depth;
+        in->top = in->frames + depth;
         in->ret = v_unit();
         in->cur = NULL;
     }
     if (mark->prev) mark->prev->next = mark->next;
     else in->objs = mark->next;
     if (mark->next) mark->next->prev = mark->prev;
-    free(mark);
+    cell_free(in, mark);
     return ok;
 }
 
@@ -272,12 +351,14 @@ void interp_reset(Interp *in) {
     while (in->objs) {
         Obj *o = in->objs;
         in->objs = o->next;
-        obj_free(o);
+        obj_free(in, o);
     }
+    cells_free(in);
     memset(in->letters, 0, sizeof in->letters);
     in->mem = 0;
     in->steps = 0;
-    in->sp = in->depth = 0;
+    in->sp = 0;
+    in->top = in->frames;
     in->ret = v_unit();
 }
 
@@ -311,14 +392,23 @@ void obj_reserve(Interp *in, Obj *o, int64_t cap) {
     size_t item = item_size(o);
     if ((uint64_t)cap > SIZE_MAX / item / 2) take_mem(in, SIZE_MAX);
     take_mem(in, (size_t)(cap - o->cap) * item);
-    o->u.s = xrealloc(o->u.s, (size_t)cap * item);
+    size_t size = (size_t)cap * item;
+    bool room = o->cap ? in_room(o) : o->kind != O_MAP;
+    if (room && size <= sizeof((Cell *)o)->room) {
+        o->u.s = ((Cell *)o)->room;
+    } else if (room && o->cap) {
+        char *s = xmalloc(size);
+        memcpy(s, o->u.s, (size_t)o->cap * item);
+        o->u.s = s;
+    } else {
+        o->u.s = xrealloc(o->u.s, size);
+    }
     o->cap = cap;
 }
 
 static Obj *new_obj(Interp *in, ObjKind k, int64_t cap) {
     take_mem(in, sizeof(Obj));
-    Obj *o = xmalloc(sizeof *o);
-    memset(o, 0, sizeof *o);
+    Obj *o = cell_new(in);
     o->rc = 1;
     o->kind = k;
     o->next = in->objs;
@@ -455,7 +545,7 @@ void decref(Interp *in, Value v) {
         }
 #undef RELEASE
         in->mem -= sizeof *o + content_size(o);
-        obj_free(o);
+        obj_free(in, o);
     }
 #undef UNLINK
 }
@@ -1237,14 +1327,20 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
 static Value eval(Interp *in, Expr *e);
 
 /* Room for one more call, or a fault. */
-static inline void make_room(Interp *in, int slots) {
+static void make_room(Interp *in) {
     guard_stack(in);
-    if (in->depth >= in->max_depth)
+    if (in->top < in->frames_end) return;
+    int depth = (int)(in->top - in->frames);
+    if (depth >= in->max_depth)
         raise_fault(in, "call_depth", NULL, 0, 0, "calls are nested more than %d deep", in->max_depth);
-    if (in->depth == in->frames_cap) {
-        in->frames_cap = in->frames_cap ? in->frames_cap * 2 : 64;
-        in->frames = xrealloc(in->frames, (size_t)in->frames_cap * sizeof *in->frames);
-    }
+    int cap = depth ? depth : 32;
+    cap = cap > in->max_depth - cap ? in->max_depth : cap * 2;
+    in->frames = xrealloc(in->frames, (size_t)cap * sizeof *in->frames);
+    in->top = in->frames + depth;
+    in->frames_end = in->frames + cap;
+}
+
+static inline void make_slots(Interp *in, int slots) {
     int need = in->sp + slots;
     if (need > in->stack_cap) {
         while (in->stack_cap < need) in->stack_cap = in->stack_cap ? in->stack_cap * 2 : 256;
@@ -1253,28 +1349,33 @@ static inline void make_room(Interp *in, int slots) {
 }
 
 static void push_frame(Interp *in, Decl *d, Expr *site) {
-    make_room(in, d->nslots);
+    make_room(in);
+    make_slots(in, d->nslots);
     int end = in->sp + d->nslots;
     for (int i = in->sp; i < end; i++) in->stack[i] = v_unit();
-    in->frames[in->depth++] = (Frame){.d = d, .base = in->sp, .site = site};
+    Frame *f = in->top++;
+    f->d = d;
+    f->site = site;
+    f->base = in->sp;
+    memset(f->measure, 0, sizeof f->measure);
     in->sp = end;
 }
 
 static void pop_frame(Interp *in) {
-    int base = in->frames[--in->depth].base;
+    int base = (--in->top)->base;
     while (in->sp > base) {
         Value v = in->stack[--in->sp];
         decref(in, v);
     }
 }
 
+static Value *slot(Interp *in, int i) { return &in->stack[in->top[-1].base + i]; }
+static Module *cur_mod(Interp *in) { return in->top > in->frames ? in->top[-1].d->mod : in->root_mod; }
+
 static void at_expr(Interp *in, Expr *e) {
     in->cur = e;
-    in->cur_mod = in->depth ? in->frames[in->depth - 1].d->mod : in->root_mod;
+    in->cur_mod = cur_mod(in);
 }
-
-static Value *slot(Interp *in, int i) { return &in->stack[in->frames[in->depth - 1].base + i]; }
-static Module *cur_mod(Interp *in) { return in->depth ? in->frames[in->depth - 1].d->mod : in->root_mod; }
 
 static void set_slot(Interp *in, int i, Value v) {
     if (i < 0) {
@@ -1347,12 +1448,22 @@ static bool measure_less(const int64_t *a, const int64_t *b, int n) {
 
 /* A recursive call must have a smaller measure than the call that makes it. */
 void check_call_measure(Interp *in, Decl *d, Expr *site) {
-    Frame *f = &in->frames[in->depth - 1];
     int64_t now[MAX_MEASURE] = {0};
+    bool native = in->top[-1].base < 0;
+    if (native) { /* the measure is interpreted, and looks for the arguments on the stack */
+        make_slots(in, d->nslots);
+        for (int i = 0; i < d->nslots; i++) in->stack[in->sp + i] = i < d->params.n ? frame_args(in, in->top - 1)[i] : v_unit();
+        in->top[-1].base = in->sp;
+        in->sp += d->nslots;
+    }
     for (int i = 0; i < d->measure.n; i++) now[i] = eval(in, d->measure.v[i]).u.i;
-    f = &in->frames[in->depth - 1];
+    Frame *f = in->top - 1;
+    if (native) {
+        in->sp = f->base;
+        f->base = -1;
+    }
     memcpy(f->measure, now, sizeof now);
-    if (in->depth < 2 || !site) return;
+    if (f == in->frames || !site) return;
     Frame *up = f - 1;
     if (decl_origin(up->d)->group != decl_origin(d)->group || up->d->measure.n != d->measure.n) return;
     bool ok = measure_less(now, up->measure, d->measure.n);
@@ -1368,7 +1479,7 @@ static Flow exec_block(Interp *in, Block *b);
 /* A precondition is broken by the caller, so the call is what gets reported. */
 static NORETURN void requires_fault(Interp *in, Decl *d, Contract *bad, Expr *site) {
     in->fault.contract = expr_source(bad->e);
-    Module *caller = in->depth > 1 ? in->frames[in->depth - 2].d->mod : in->root_mod;
+    Module *caller = in->top - in->frames > 1 ? in->top[-2].d->mod : in->root_mod;
     bool has_caller = site && caller;
     raise_fault(in, "requires_failed", has_caller ? caller : d->mod, has_caller ? site->start : bad->start,
                 has_caller ? site->end : bad->end, "a precondition of `%s` does not hold", d->name);
@@ -1804,7 +1915,24 @@ static Flow exec_block(Interp *in, Block *b) {
 
 void native_charge(Interp *in) { charge(in, 0); }
 
-void native_room(Interp *in, int slots) { make_room(in, slots); }
+/* A function that cannot just begin. The step for the call comes before anything
+ * that can fail; if nothing does, N_BEGIN counts it. */
+void native_room(Interp *in) {
+    charge(in, 1);
+    make_room(in);
+    in->steps--;
+}
+
+/* The first n steps of a function were counted at once, and the limit may be
+ * among them. The first step is the call itself, which has no frame yet. */
+void native_begin(Interp *in, int n) {
+    in->steps -= (uint64_t)n;
+    in->top--;
+    charge(in, 1);
+    in->top++;
+    if (n > 1) charge(in, (uint64_t)n - 1);
+}
+
 Value native_const(Interp *in, Expr *e) { return eval(in, e); }
 Value native_concat(Interp *in, Expr *e, Value a, Value b) {
     at_expr(in, e);
