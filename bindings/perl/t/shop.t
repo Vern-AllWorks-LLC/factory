@@ -7,7 +7,7 @@ use Factory::Lang;
 
 my $folder = '../../tests/embed';
 my $shop = Factory::Lang->load("$folder/shop.fact");
-is(Factory::Lang::version(), '0.6.1', 'version');
+is(Factory::Lang::version(), '0.6.2', 'version');
 is($shop->call('divide', { a => 7, b => 2 }), 3, 'result');
 ok(!eval { $shop->call('divide', { a => 7, b => 0 }); 1 }, 'a fault dies');
 is($@->kind, 'requires_failed', 'and says why');

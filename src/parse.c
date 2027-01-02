@@ -324,6 +324,14 @@ static Token *need(Parser *p, Tok k, const char *wanted) {
     return advance(p);
 }
 
+/* A name or path in quotes. What follows a zero in it would be lost, unseen. */
+static Token *need_quoted(Parser *p, const char *wanted) {
+    Token *t = need(p, T_TEXT, wanted);
+    if (memchr(t->text, 0, (size_t)t->text_len))
+        diag(p->m, SEV_ERROR, "SYNTAX", t->start, t->end, "%s cannot contain `\\u{0}`", wanted);
+    return t;
+}
+
 static void need_semi(Parser *p) {
     if (accept(p, T_SEMI)) return;
     Token *t = cur(p);
@@ -1237,7 +1245,7 @@ static void parse_decl(Parser *p) {
     } else if (at_word(p, "test") && peek(p, 1)->kind == T_TEXT) {
         advance(p);
         d->kind = D_TEST;
-        Token *t = advance(p);
+        Token *t = need_quoted(p, "a test name");
         d->name = intern(t->text, (size_t)t->text_len);
         d->name_start = t->start;
         d->name_end = t->end;
@@ -1305,11 +1313,11 @@ static void parse_import(Parser *p) {
     im.alias = need(p, T_LOWER, "a module alias")->text;
     if (!at_word(p, "from")) fail(p, "`from` and a path");
     advance(p);
-    im.path = need(p, T_TEXT, "a path in quotes")->text;
+    im.path = need_quoted(p, "a path in quotes")->text;
     im.hash_start = im.hash_end = prev(p)->end;
     if (at_word(p, "hash")) {
         advance(p);
-        im.hash = need(p, T_TEXT, "a hash in quotes")->text;
+        im.hash = need_quoted(p, "a hash in quotes")->text;
         im.hash_end = prev(p)->end;
     }
     need_semi(p);
