@@ -64,6 +64,15 @@ def tally(n):
     return max(counts.values(), default=0)
 
 
+def distinct_keys(n):
+    last = {}
+    x = 1
+    for i in range(n):
+        x = x * 16807 % 2147483647
+        last[x] = i
+    return len(last)
+
+
 def sort(n):
     xs = []
     x = 1
@@ -84,5 +93,6 @@ print({
     "distance": lambda: distance(letters(n, 7), letters(n, 11)),
     "products": lambda: products(n),
     "map": lambda: tally(n),
+    "keys": lambda: distinct_keys(n),
     "sort": lambda: sort(n),
 }[name]())

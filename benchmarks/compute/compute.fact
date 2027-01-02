@@ -1,4 +1,4 @@
-// Seven small computations. Usage: compute.fact -- NAME SIZE
+// Eight small computations. Usage: compute.fact -- NAME SIZE
 fn main(args: List<Text>, console: Console) -> Int {
     let name: Text = option.or(list.get(args, 0), "");
     let n: Int = option.or(int.parse(option.or(list.get(args, 1), "")), 0);
@@ -9,6 +9,7 @@ fn main(args: List<Text>, console: Console) -> Int {
         "distance" => distance(letters(n, 7), letters(n, 11)),
         "products" => products(n),
         "map" => tally(n),
+        "keys" => distinct_keys(n),
         "sort" => sort(n),
         _ => -1,
     };
@@ -114,6 +115,17 @@ fn tally(n: Int) -> Int {
     return most;
 }
 
+// A large map: how many different keys there are.
+fn distinct_keys(n: Int) -> Int {
+    var last: Map<Int, Int> = map.empty();
+    var x: Int = 1;
+    for i in int.range(0, n) {
+        set x = x * 16807 % 2147483647;
+        set last = map.set(last, x, i);
+    }
+    return map.length(last);
+}
+
 // Sorting: a checksum over sorted numbers.
 fn sort(n: Int) -> Int {
     var xs: List<Int> = [];
@@ -129,5 +141,8 @@ fn sort(n: Int) -> Int {
 
 test "small sizes" {
     expect fib(10) == 55 && longest_collatz(10) == 9 && count_primes(100) == 25;
-    expect distance([1, 2, 3], [2, 3, 4]) == 2 && products(10) == 2850 && tally(1) == 1;
+    expect distance([1, 2, 3], [2, 3, 4]) == 2
+        && products(10) == 2850
+        && tally(1) == 1
+        && distinct_keys(9) == 9;
 }

@@ -10,6 +10,7 @@
    "distance": 2000,
    "products": 1000000,
    "map": 500000,
+   "keys": 100000,
    "sort": 500000
   }
  },
@@ -17,393 +18,449 @@
   {
    "language": "factory",
    "computation": "calls",
-   "ms": 673.78,
-   "ms_least": 613.7,
-   "memory_mb": 2.5
+   "ms": 742.77,
+   "ms_least": 647.96,
+   "memory_mb": 2.6
   },
   {
    "language": "factory",
    "computation": "loop",
-   "ms": 2910.03,
-   "ms_least": 2724.9,
-   "memory_mb": 2.5
+   "ms": 3339.3,
+   "ms_least": 3089.39,
+   "memory_mb": 2.9
   },
   {
    "language": "factory",
    "computation": "primes",
-   "ms": 778.83,
-   "ms_least": 695.08,
+   "ms": 922.45,
+   "ms_least": 834.16,
+   "memory_mb": 4.6
+  },
+  {
+   "language": "factory",
+   "computation": "distance",
+   "ms": 1768.38,
+   "ms_least": 1644.99,
+   "memory_mb": 2.9
+  },
+  {
+   "language": "factory",
+   "computation": "products",
+   "ms": 2055.45,
+   "ms_least": 1761.09,
+   "memory_mb": 10.4
+  },
+  {
+   "language": "factory",
+   "computation": "map",
+   "ms": 197.96,
+   "ms_least": 159.88,
+   "memory_mb": 3.1
+  },
+  {
+   "language": "factory",
+   "computation": "keys",
+   "ms": 56.4,
+   "ms_least": 51.02,
+   "memory_mb": 6.9
+  },
+  {
+   "language": "factory",
+   "computation": "sort",
+   "ms": 187.57,
+   "ms_least": 166.92,
+   "memory_mb": 14.3
+  },
+  {
+   "language": "factory-native",
+   "computation": "calls",
+   "ms": 55.69,
+   "ms_least": 49.33,
+   "memory_mb": 2.4
+  },
+  {
+   "language": "factory-native",
+   "computation": "loop",
+   "ms": 88.01,
+   "ms_least": 64.87,
+   "memory_mb": 2.4
+  },
+  {
+   "language": "factory-native",
+   "computation": "primes",
+   "ms": 29.37,
+   "ms_least": 23.69,
    "memory_mb": 4.2
   },
   {
-   "language": "factory",
+   "language": "factory-native",
    "computation": "distance",
-   "ms": 1481.26,
-   "ms_least": 1320.61,
-   "memory_mb": 2.5
+   "ms": 28.84,
+   "ms_least": 22.37,
+   "memory_mb": 2.4
   },
   {
-   "language": "factory",
+   "language": "factory-native",
    "computation": "products",
-   "ms": 1627.92,
-   "ms_least": 1450.79,
-   "memory_mb": 10.0
+   "ms": 50.23,
+   "ms_least": 45.07,
+   "memory_mb": 9.9
   },
   {
-   "language": "factory",
+   "language": "factory-native",
    "computation": "map",
-   "ms": 202.67,
-   "ms_least": 187.46,
-   "memory_mb": 2.5
+   "ms": 45.01,
+   "ms_least": 37.07,
+   "memory_mb": 2.4
   },
   {
-   "language": "factory",
+   "language": "factory-native",
+   "computation": "keys",
+   "ms": 40.65,
+   "ms_least": 35.5,
+   "memory_mb": 6.3
+  },
+  {
+   "language": "factory-native",
    "computation": "sort",
-   "ms": 169.05,
-   "ms_least": 157.07,
+   "ms": 87.16,
+   "ms_least": 80.01,
    "memory_mb": 13.7
   },
   {
-   "language": "factory-native",
-   "computation": "calls",
-   "ms": 51.62,
-   "ms_least": 42.45,
-   "memory_mb": 2.4
-  },
-  {
-   "language": "factory-native",
-   "computation": "loop",
-   "ms": 68.23,
-   "ms_least": 58.96,
-   "memory_mb": 2.4
-  },
-  {
-   "language": "factory-native",
-   "computation": "primes",
-   "ms": 28.06,
-   "ms_least": 24.7,
-   "memory_mb": 4.0
-  },
-  {
-   "language": "factory-native",
-   "computation": "distance",
-   "ms": 27.28,
-   "ms_least": 23.6,
-   "memory_mb": 2.4
-  },
-  {
-   "language": "factory-native",
-   "computation": "products",
-   "ms": 46.08,
-   "ms_least": 43.88,
-   "memory_mb": 9.8
-  },
-  {
-   "language": "factory-native",
-   "computation": "map",
-   "ms": 83.25,
-   "ms_least": 74.23,
-   "memory_mb": 2.4
-  },
-  {
-   "language": "factory-native",
-   "computation": "sort",
-   "ms": 83.94,
-   "ms_least": 79.66,
-   "memory_mb": 13.6
-  },
-  {
    "language": "cpp",
    "computation": "calls",
-   "ms": 8.45,
-   "ms_least": 7.88,
+   "ms": 9.65,
+   "ms_least": 7.47,
    "memory_mb": 3.2
   },
   {
    "language": "cpp",
    "computation": "loop",
-   "ms": 39.55,
-   "ms_least": 35.42,
-   "memory_mb": 3.2
+   "ms": 39.69,
+   "ms_least": 38.43,
+   "memory_mb": 3.3
   },
   {
    "language": "cpp",
    "computation": "primes",
-   "ms": 11.32,
-   "ms_least": 8.96,
+   "ms": 13.33,
+   "ms_least": 10.29,
    "memory_mb": 4.7
   },
   {
    "language": "cpp",
    "computation": "distance",
-   "ms": 9.82,
-   "ms_least": 9.2,
-   "memory_mb": 3.3
+   "ms": 10.53,
+   "ms_least": 9.22,
+   "memory_mb": 3.4
   },
   {
    "language": "cpp",
    "computation": "products",
-   "ms": 21.48,
-   "ms_least": 19.06,
+   "ms": 26.07,
+   "ms_least": 21.62,
    "memory_mb": 12.3
   },
   {
    "language": "cpp",
    "computation": "map",
-   "ms": 7.48,
-   "ms_least": 5.88,
-   "memory_mb": 3.2
+   "ms": 7.93,
+   "ms_least": 6.33,
+   "memory_mb": 3.3
+  },
+  {
+   "language": "cpp",
+   "computation": "keys",
+   "ms": 28.32,
+   "ms_least": 21.55,
+   "memory_mb": 7.5
   },
   {
    "language": "cpp",
    "computation": "sort",
-   "ms": 47.15,
-   "ms_least": 43.73,
-   "memory_mb": 8.3
+   "ms": 48.9,
+   "ms_least": 44.54,
+   "memory_mb": 7.8
   },
   {
    "language": "rust",
    "computation": "calls",
-   "ms": 11.2,
-   "ms_least": 8.76,
-   "memory_mb": 1.9
+   "ms": 11.21,
+   "ms_least": 8.89,
+   "memory_mb": 1.8
   },
   {
    "language": "rust",
    "computation": "loop",
-   "ms": 24.87,
-   "ms_least": 24.21,
-   "memory_mb": 1.9
+   "ms": 26.85,
+   "ms_least": 25.5,
+   "memory_mb": 1.8
   },
   {
    "language": "rust",
    "computation": "primes",
-   "ms": 11.39,
-   "ms_least": 8.9,
-   "memory_mb": 3.8
+   "ms": 11.9,
+   "ms_least": 10.95,
+   "memory_mb": 3.7
   },
   {
    "language": "rust",
    "computation": "distance",
-   "ms": 8.95,
-   "ms_least": 7.91,
+   "ms": 10.85,
+   "ms_least": 9.29,
    "memory_mb": 2.0
   },
   {
    "language": "rust",
    "computation": "products",
-   "ms": 14.29,
-   "ms_least": 13.38,
+   "ms": 15.57,
+   "ms_least": 14.35,
    "memory_mb": 9.5
   },
   {
    "language": "rust",
    "computation": "map",
    "ms": 10.55,
-   "ms_least": 9.93,
+   "ms_least": 9.54,
    "memory_mb": 2.0
   },
   {
    "language": "rust",
+   "computation": "keys",
+   "ms": 11.32,
+   "ms_least": 9.74,
+   "memory_mb": 5.2
+  },
+  {
+   "language": "rust",
    "computation": "sort",
-   "ms": 25.18,
-   "ms_least": 24.29,
-   "memory_mb": 9.5
+   "ms": 26.45,
+   "ms_least": 24.57,
+   "memory_mb": 9.6
   },
   {
    "language": "go",
    "computation": "calls",
-   "ms": 16.65,
-   "ms_least": 15.68,
+   "ms": 17.46,
+   "ms_least": 15.86,
    "memory_mb": 5.5
   },
   {
    "language": "go",
    "computation": "loop",
-   "ms": 49.55,
-   "ms_least": 41.53,
-   "memory_mb": 5.5
+   "ms": 56.44,
+   "ms_least": 48.94,
+   "memory_mb": 3.5
   },
   {
    "language": "go",
    "computation": "primes",
-   "ms": 9.1,
-   "ms_least": 7.05,
+   "ms": 10.49,
+   "ms_least": 9.53,
    "memory_mb": 5.6
   },
   {
    "language": "go",
    "computation": "distance",
-   "ms": 10.13,
-   "ms_least": 8.49,
+   "ms": 10.52,
+   "ms_least": 9.33,
    "memory_mb": 3.5
   },
   {
    "language": "go",
    "computation": "products",
-   "ms": 40.07,
-   "ms_least": 27.03,
-   "memory_mb": 34.1
+   "ms": 50.06,
+   "ms_least": 32.72,
+   "memory_mb": 34.0
   },
   {
    "language": "go",
    "computation": "map",
-   "ms": 11.77,
-   "ms_least": 10.5,
-   "memory_mb": 3.5
+   "ms": 12.16,
+   "ms_least": 10.57,
+   "memory_mb": 5.5
+  },
+  {
+   "language": "go",
+   "computation": "keys",
+   "ms": 14.69,
+   "ms_least": 10.22,
+   "memory_mb": 7.7
   },
   {
    "language": "go",
    "computation": "sort",
-   "ms": 60.02,
-   "ms_least": 53.63,
-   "memory_mb": 19.7
+   "ms": 65.09,
+   "ms_least": 55.85,
+   "memory_mb": 18.7
   },
   {
    "language": "java",
    "computation": "calls",
-   "ms": 72.11,
-   "ms_least": 59.75,
-   "memory_mb": 41.3
+   "ms": 73.24,
+   "ms_least": 64.93,
+   "memory_mb": 41.4
   },
   {
    "language": "java",
    "computation": "loop",
-   "ms": 118.03,
-   "ms_least": 105.13,
-   "memory_mb": 41.5
+   "ms": 119.94,
+   "ms_least": 113.84,
+   "memory_mb": 41.7
   },
   {
    "language": "java",
    "computation": "primes",
-   "ms": 73.64,
-   "ms_least": 69.53,
+   "ms": 84.21,
+   "ms_least": 73.14,
    "memory_mb": 44.2
   },
   {
    "language": "java",
    "computation": "distance",
-   "ms": 80.31,
-   "ms_least": 70.3,
-   "memory_mb": 41.8
+   "ms": 84.25,
+   "ms_least": 63.52,
+   "memory_mb": 42.0
   },
   {
    "language": "java",
    "computation": "products",
-   "ms": 84.49,
-   "ms_least": 77.48,
-   "memory_mb": 50.1
+   "ms": 90.87,
+   "ms_least": 85.25,
+   "memory_mb": 50.2
   },
   {
    "language": "java",
    "computation": "map",
-   "ms": 113.85,
-   "ms_least": 93.92,
-   "memory_mb": 57.5
+   "ms": 114.44,
+   "ms_least": 106.83,
+   "memory_mb": 57.6
+  },
+  {
+   "language": "java",
+   "computation": "keys",
+   "ms": 135.61,
+   "ms_least": 111.19,
+   "memory_mb": 57.8
   },
   {
    "language": "java",
    "computation": "sort",
-   "ms": 231.51,
-   "ms_least": 160.09,
-   "memory_mb": 49.4
+   "ms": 230.01,
+   "ms_least": 198.1,
+   "memory_mb": 49.5
   },
   {
    "language": "typescript",
    "computation": "calls",
-   "ms": 271.8,
-   "ms_least": 242.85,
-   "memory_mb": 71.2
-  },
-  {
-   "language": "typescript",
-   "computation": "loop",
-   "ms": 453.74,
-   "ms_least": 419.22,
-   "memory_mb": 71.4
-  },
-  {
-   "language": "typescript",
-   "computation": "primes",
-   "ms": 273.26,
-   "ms_least": 261.45,
-   "memory_mb": 87.2
-  },
-  {
-   "language": "typescript",
-   "computation": "distance",
-   "ms": 260.52,
-   "ms_least": 235.84,
+   "ms": 299.77,
+   "ms_least": 256.73,
    "memory_mb": 71.7
   },
   {
    "language": "typescript",
+   "computation": "loop",
+   "ms": 460.43,
+   "ms_least": 447.4,
+   "memory_mb": 71.9
+  },
+  {
+   "language": "typescript",
+   "computation": "primes",
+   "ms": 303.88,
+   "ms_least": 282.02,
+   "memory_mb": 87.8
+  },
+  {
+   "language": "typescript",
+   "computation": "distance",
+   "ms": 289.03,
+   "ms_least": 263.05,
+   "memory_mb": 72.1
+  },
+  {
+   "language": "typescript",
    "computation": "products",
-   "ms": 378.0,
-   "ms_least": 350.11,
-   "memory_mb": 86.0
+   "ms": 376.52,
+   "ms_least": 365.56,
+   "memory_mb": 86.4
   },
   {
    "language": "typescript",
    "computation": "map",
-   "ms": 279.45,
-   "ms_least": 263.67,
-   "memory_mb": 72.7
+   "ms": 309.8,
+   "ms_least": 279.69,
+   "memory_mb": 73.3
+  },
+  {
+   "language": "typescript",
+   "computation": "keys",
+   "ms": 294.92,
+   "ms_least": 267.82,
+   "memory_mb": 79.0
   },
   {
    "language": "typescript",
    "computation": "sort",
-   "ms": 644.12,
-   "ms_least": 594.74,
-   "memory_mb": 99.4
+   "ms": 740.45,
+   "ms_least": 678.22,
+   "memory_mb": 99.5
   },
   {
    "language": "python",
    "computation": "calls",
-   "ms": 352.43,
-   "ms_least": 329.64,
+   "ms": 385.92,
+   "ms_least": 364.88,
    "memory_mb": 9.1
   },
   {
    "language": "python",
    "computation": "loop",
-   "ms": 1825.43,
-   "ms_least": 1592.07,
+   "ms": 1913.69,
+   "ms_least": 1749.54,
    "memory_mb": 9.1
   },
   {
    "language": "python",
    "computation": "primes",
-   "ms": 248.97,
-   "ms_least": 226.63,
+   "ms": 261.33,
+   "ms_least": 212.59,
    "memory_mb": 24.2
   },
   {
    "language": "python",
    "computation": "distance",
-   "ms": 1330.2,
-   "ms_least": 1207.95,
-   "memory_mb": 9.1
+   "ms": 1514.44,
+   "ms_least": 1275.52,
+   "memory_mb": 9.2
   },
   {
    "language": "python",
    "computation": "products",
-   "ms": 455.72,
-   "ms_least": 421.6,
+   "ms": 489.0,
+   "ms_least": 439.62,
    "memory_mb": 47.3
   },
   {
    "language": "python",
    "computation": "map",
-   "ms": 239.96,
-   "ms_least": 196.59,
-   "memory_mb": 9.1
+   "ms": 247.73,
+   "ms_least": 227.35,
+   "memory_mb": 9.2
+  },
+  {
+   "language": "python",
+   "computation": "keys",
+   "ms": 69.21,
+   "ms_least": 61.99,
+   "memory_mb": 21.9
   },
   {
    "language": "python",
    "computation": "sort",
-   "ms": 478.91,
-   "ms_least": 425.06,
+   "ms": 486.49,
+   "ms_least": 430.67,
    "memory_mb": 34.7
   }
  ]

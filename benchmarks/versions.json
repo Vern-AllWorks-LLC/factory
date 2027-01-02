@@ -1,0 +1,245 @@
+{
+ "runs": 10,
+ "results": [
+  {
+   "version": "0.5.1",
+   "task": "calls",
+   "ms": 155.59,
+   "memory_mb": 2.4
+  },
+  {
+   "version": "0.5.1",
+   "task": "loop",
+   "ms": 92.82,
+   "memory_mb": 2.4
+  },
+  {
+   "version": "0.5.1",
+   "task": "primes",
+   "ms": 203.33,
+   "memory_mb": 32.8
+  },
+  {
+   "version": "0.5.1",
+   "task": "distance",
+   "ms": 159.92,
+   "memory_mb": 2.5
+  },
+  {
+   "version": "0.5.1",
+   "task": "products",
+   "ms": 102.83,
+   "memory_mb": 17.5
+  },
+  {
+   "version": "0.5.1",
+   "task": "map",
+   "ms": 145.96,
+   "memory_mb": 2.4
+  },
+  {
+   "version": "0.5.1",
+   "task": "keys",
+   "ms": 1465.95,
+   "memory_mb": 5.2
+  },
+  {
+   "version": "0.5.1",
+   "task": "sort",
+   "ms": 138.87,
+   "memory_mb": 25.2
+  },
+  {
+   "version": "0.5.1",
+   "task": "words",
+   "ms": 114.18,
+   "memory_mb": 8.8
+  },
+  {
+   "version": "0.5.1",
+   "task": "page",
+   "ms": 22.48,
+   "memory_mb": 4.6
+  },
+  {
+   "version": "0.6.0",
+   "task": "calls",
+   "ms": 58.31,
+   "memory_mb": 2.4
+  },
+  {
+   "version": "0.6.0",
+   "task": "loop",
+   "ms": 66.21,
+   "memory_mb": 2.4
+  },
+  {
+   "version": "0.6.0",
+   "task": "primes",
+   "ms": 28.49,
+   "memory_mb": 4.2
+  },
+  {
+   "version": "0.6.0",
+   "task": "distance",
+   "ms": 30.73,
+   "memory_mb": 2.4
+  },
+  {
+   "version": "0.6.0",
+   "task": "products",
+   "ms": 49.51,
+   "memory_mb": 9.8
+  },
+  {
+   "version": "0.6.0",
+   "task": "map",
+   "ms": 89.39,
+   "memory_mb": 2.5
+  },
+  {
+   "version": "0.6.0",
+   "task": "keys",
+   "ms": 1517.76,
+   "memory_mb": 5.3
+  },
+  {
+   "version": "0.6.0",
+   "task": "sort",
+   "ms": 88.59,
+   "memory_mb": 13.6
+  },
+  {
+   "version": "0.6.0",
+   "task": "words",
+   "ms": 115.48,
+   "memory_mb": 8.8
+  },
+  {
+   "version": "0.6.0",
+   "task": "page",
+   "ms": 23.12,
+   "memory_mb": 4.6
+  },
+  {
+   "version": "next",
+   "task": "calls",
+   "ms": 55.74,
+   "memory_mb": 2.4
+  },
+  {
+   "version": "next",
+   "task": "loop",
+   "ms": 77.13,
+   "memory_mb": 2.4
+  },
+  {
+   "version": "next",
+   "task": "primes",
+   "ms": 26.3,
+   "memory_mb": 4.2
+  },
+  {
+   "version": "next",
+   "task": "distance",
+   "ms": 30.82,
+   "memory_mb": 2.4
+  },
+  {
+   "version": "next",
+   "task": "products",
+   "ms": 54.69,
+   "memory_mb": 10.1
+  },
+  {
+   "version": "next",
+   "task": "map",
+   "ms": 51.57,
+   "memory_mb": 2.3
+  },
+  {
+   "version": "next",
+   "task": "keys",
+   "ms": 40.33,
+   "memory_mb": 6.3
+  },
+  {
+   "version": "next",
+   "task": "sort",
+   "ms": 87.88,
+   "memory_mb": 13.6
+  },
+  {
+   "version": "next",
+   "task": "words",
+   "ms": 63.93,
+   "memory_mb": 8.8
+  },
+  {
+   "version": "next",
+   "task": "page",
+   "ms": 17.55,
+   "memory_mb": 4.6
+  },
+  {
+   "version": "rust",
+   "task": "calls",
+   "ms": 10.43,
+   "memory_mb": 1.9
+  },
+  {
+   "version": "rust",
+   "task": "loop",
+   "ms": 26.1,
+   "memory_mb": 1.9
+  },
+  {
+   "version": "rust",
+   "task": "primes",
+   "ms": 11.89,
+   "memory_mb": 3.8
+  },
+  {
+   "version": "rust",
+   "task": "distance",
+   "ms": 12.88,
+   "memory_mb": 2.0
+  },
+  {
+   "version": "rust",
+   "task": "products",
+   "ms": 15.67,
+   "memory_mb": 9.5
+  },
+  {
+   "version": "rust",
+   "task": "map",
+   "ms": 10.77,
+   "memory_mb": 2.0
+  },
+  {
+   "version": "rust",
+   "task": "keys",
+   "ms": 11.84,
+   "memory_mb": 5.3
+  },
+  {
+   "version": "rust",
+   "task": "sort",
+   "ms": 26.38,
+   "memory_mb": 9.6
+  },
+  {
+   "version": "rust",
+   "task": "words",
+   "ms": 11.09,
+   "memory_mb": 2.8
+  },
+  {
+   "version": "rust",
+   "task": "page",
+   "ms": 6.31,
+   "memory_mb": 2.6
+  }
+ ]
+}

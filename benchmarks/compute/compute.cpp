@@ -75,6 +75,16 @@ int64_t tally(int64_t n) {
     return most;
 }
 
+int64_t distinct_keys(int64_t n) {
+    std::unordered_map<int64_t, int64_t> last;
+    int64_t x = 1;
+    for (int64_t i = 0; i < n; i++) {
+        x = x * 16807 % 2147483647;
+        last[x] = i;
+    }
+    return last.size();
+}
+
 int64_t sort(int64_t n) {
     vector<int64_t> xs;
     int64_t x = 1, sum = 0;
@@ -96,6 +106,7 @@ int main(int argc, char **argv) {
                   : name == "distance" ? distance(letters(n, 7), letters(n, 11))
                   : name == "products" ? products(n)
                   : name == "map"      ? tally(n)
+                  : name == "keys"     ? distinct_keys(n)
                                        : sort(n))
               << "\n";
 }

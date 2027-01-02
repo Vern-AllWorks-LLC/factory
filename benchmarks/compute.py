@@ -14,7 +14,7 @@ from pathlib import Path
 
 SOURCES = Path(__file__).resolve().parent / "compute"
 # for each computation, its size when it is measured and when it is only checked
-SIZES = {"calls": (32, 15), "loop": (200_000, 2000), "primes": (2_000_000, 5000), "distance": (2000, 60), "products": (1_000_000, 1000), "map": (500_000, 5000), "sort": (500_000, 3000)}
+SIZES = {"calls": (32, 15), "loop": (200_000, 2000), "primes": (2_000_000, 5000), "distance": (2000, 60), "products": (1_000_000, 1000), "map": (500_000, 5000), "keys": (100_000, 2500), "sort": (500_000, 3000)}
 
 parser = argparse.ArgumentParser()
 parser.add_argument("factory")

@@ -181,7 +181,7 @@ The program needs neither Factory nor a compiler to run. Its grants are fixed wh
 - [docs/EMBEDDING.md](docs/EMBEDDING.md) covers use from other languages.
 - [docs/DESIGN.md](docs/DESIGN.md) explains the decisions, the limits, and what is not built yet.
 - [docs/MODELS.md](docs/MODELS.md) shows how well language models write Factory, and what was changed after testing it with them.
-- [docs/BENCHMARKS.md](docs/BENCHMARKS.md) compares the samples with the same programs in six other languages: time, memory, processes and size.
+- [docs/BENCHMARKS.md](docs/BENCHMARKS.md) compares the samples, and programs that compute, with the same programs in six other languages: time, memory, processes and size. It also shows how versions of Factory [compare with Rust](docs/BENCHMARKS.md#factory-and-rust).
 - [samples/](samples) has small projects: a weather forecast, news headlines, a to-do list and more.
 - [examples/](examples) has single programs that show a feature each.
 

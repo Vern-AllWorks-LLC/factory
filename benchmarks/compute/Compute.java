@@ -76,6 +76,16 @@ class Compute {
         return most;
     }
 
+    static long distinctKeys(int n) {
+        Map<Long, Long> last = new HashMap<>();
+        long x = 1;
+        for (long i = 0; i < n; i++) {
+            x = x * 16807 % 2147483647;
+            last.put(x, i);
+        }
+        return last.size();
+    }
+
     static long sort(int n) {
         long[] xs = new long[n];
         long x = 1, sum = 0;
@@ -97,6 +107,7 @@ class Compute {
             case "distance" -> distance(letters(n, 7), letters(n, 11));
             case "products" -> products(n);
             case "map" -> tally(n);
+            case "keys" -> distinctKeys(n);
             case "sort" -> sort(n);
             default -> throw new IllegalArgumentException(args[0]);
         });

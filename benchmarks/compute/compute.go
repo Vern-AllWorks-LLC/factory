@@ -104,6 +104,16 @@ func tally(n int) int {
 	return most
 }
 
+func distinctKeys(n int) int {
+	last := map[int]int{}
+	x := 1
+	for i := range n {
+		x = x * 16807 % 2147483647
+		last[x] = i
+	}
+	return len(last)
+}
+
 func sort(n int) int {
 	var xs []int
 	x, sum := 1, 0
@@ -127,6 +137,7 @@ func main() {
 		"distance": func() int { return distance(letters(n, 7), letters(n, 11)) },
 		"products": func() int { return products(n) },
 		"map":      func() int { return tally(n) },
+		"keys":     func() int { return distinctKeys(n) },
 		"sort":     func() int { return sort(n) },
 	}
 	fmt.Println(computations[os.Args[1]]())
