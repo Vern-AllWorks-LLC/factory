@@ -25,6 +25,8 @@ The programs are not signed by Apple or Microsoft. On macOS, clear the download 
 
 [docs/BENCHMARKS.md](https://github.com/Vern-AllWorks-LLC/factory/blob/main/docs/BENCHMARKS.md#factory-and-rust) shows how the versions since 0.5.1 compare with Rust. Native programs now take 2 to 4.5 times as long in this comparison, and all tables were measured again.
 
+**Repaired.** `\u{0}` in the name of a test or the path of an import is now an error. What followed it was ignored, and `factory fmt` removed it.
+
 **What can be noticed**
 
 - Programs have to be built again to become faster. Results, counted steps and limits are the same.

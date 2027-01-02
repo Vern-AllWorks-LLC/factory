@@ -194,6 +194,12 @@ habit reserved 'fn f(unit: Text) -> Int { return 1; }' '`unit` (a reserved word)
 habit no-braces 'fn f(a: Int) -> Int { if a > 0 return 1; return 2; }' 'always in braces'
 printf 'fn exists(xs: List<Int>, n: Int) -> Bool { return list.contains(xs, n); }\ntest "a" { expect exists([1], 1); let i: Int = 1; expect exists([i], i); }\n' > exists.fact
 run 0 habit-exists "$F" test exists.fact
+# what follows a zero in a name or path would be lost when formatting
+printf '%s\n' 'import a from "a.fact\u{0}b";' 'test "c\u{0}d" { expect "x\u{0}y" != "x"; }' > zero.fact
+run 1 zero-in-names "$F" fmt zero.fact
+has zero-in-names 'a path in quotes cannot contain'
+has zero-in-names 'a test name cannot contain'
+hasnt zero-in-names '2:24'
 printf '%s\n' "fn f() -> Text { let mut x: Text = 'say \"hi\"'; set x = x ++ 'it\\'s\\n' ++ ''; return x; }" 'test "f" { expect f() == "say \"hi\"it\u{27}s\n"; }' > quotes.fact
 run 0 habit-quotes-fix "$F" fix quotes.fact --write
 run 0 habit-quotes-test "$F" test quotes.fact
