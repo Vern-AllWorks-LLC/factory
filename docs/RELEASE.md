@@ -4,18 +4,31 @@ Factory is a small language for code that AI agents write and people audit.
 
 | System | File |
 | --- | --- |
-| Linux, glibc 2.28 or later | `factory-0.6.1-linux-x86_64.tar.gz`, `-arm64` |
-| macOS 11 or later | `factory-0.6.1-macos-arm64.tar.gz`, `-x86_64` |
-| Windows 10 1903 or later | `factory-0.6.1-windows-x86_64.zip`, `-arm64` |
-| Android 7 or later | `factory-0.6.1-android.tar.gz` for adb and Termux, `factory-0.6.1.aar` for apps (Android 8 or later) |
-| iOS 13 or later | `factory-0.6.1-ios.xcframework.zip` for apps |
-| Python 3.8 or later | `factory_lang-0.6.1-*.whl` |
-| Java 11 or later | `factory-java-0.6.1.jar` |
-| Node.js 18 or later | `factory-lang-0.6.1.tgz`, for `npm install` |
+| Linux, glibc 2.28 or later | `factory-0.6.2-linux-x86_64.tar.gz`, `-arm64` |
+| macOS 11 or later | `factory-0.6.2-macos-arm64.tar.gz`, `-x86_64` |
+| Windows 10 1903 or later | `factory-0.6.2-windows-x86_64.zip`, `-arm64` |
+| Android 7 or later | `factory-0.6.2-android.tar.gz` for adb and Termux, `factory-0.6.2.aar` for apps (Android 8 or later) |
+| iOS 13 or later | `factory-0.6.2-ios.xcframework.zip` for apps |
+| Python 3.8 or later | `factory_lang-0.6.2-*.whl` |
+| Java 11 or later | `factory-java-0.6.2.jar` |
+| Node.js 18 or later | `factory-lang-0.6.2.tgz`, for `npm install` |
 
 The archives have the `factory` program, the C library with headers, documentation, samples, and the interfaces for Bash, PowerShell and PHP. `SHA256SUMS` lists the checksums.
 
 The programs are not signed by Apple or Microsoft. On macOS, clear the download mark with `xattr -d com.apple.quarantine factory`. On Windows, choose "More info" and "Run anyway", or build from source.
+
+## New in 0.6.2
+
+**Faster work with small values.** Short texts, pairs and small records take one piece of memory instead of two. The word count sample takes a third less time, both in a native program and with `factory run`, and making a page from notes a little less.
+
+**Faster calls.** A native program that mostly calls functions, such as the Fibonacci numbers, takes a third less time.
+
+[docs/BENCHMARKS.md](https://github.com/Vern-AllWorks-LLC/factory/blob/main/docs/BENCHMARKS.md#factory-and-rust) shows how the versions since 0.5.1 compare with Rust. Native programs now take 2 to 4.5 times as long in this comparison, and all tables were measured again.
+
+**What can be noticed**
+
+- Programs have to be built again to become faster. Results, counted steps and limits are the same.
+- Memory for small values is used again within a run or task, but only returned to the system when that ends.
 
 ## New in 0.6.1
 
@@ -27,7 +40,7 @@ The programs are not signed by Apple or Microsoft. On macOS, clear the download 
 - Reading a key of a map and then writing it, as in counting, takes a little more than half the time.
 - Regular expressions skip what no match can begin with, and patterns such as `[a-z]+` or `\d+` have a path of their own.
 
-[docs/BENCHMARKS.md](https://github.com/Vern-AllWorks-LLC/factory/blob/main/docs/BENCHMARKS.md#factory-and-rust) shows how 0.5.1, 0.6.0 and 0.6.1 compare with Rust in time and memory.
+[docs/BENCHMARKS.md](https://github.com/Vern-AllWorks-LLC/factory/blob/main/docs/BENCHMARKS.md#factory-and-rust) shows how these versions compare with Rust in time and memory.
 
 Programs have to be built again to become faster. Changing large maps and searching text count fewer steps than before. Results are the same.
 
