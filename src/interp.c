@@ -11,6 +11,7 @@
 #include "foreign.h"
 #include "host.h"
 #include "json.h"
+#include "maps.h"
 #include "patterns.h"
 #include "parallel.h"
 #include "query.h"
@@ -29,6 +30,15 @@ static size_t item_size(Obj *o) {
     case O_MAP: return 2 * sizeof(Value);
     default: return sizeof(Value);
     }
+}
+
+/* What an object takes besides itself. */
+static size_t content_size(Obj *o) { return o->kind == O_MAP && o->tree ? tree_size(o) : (size_t)o->cap * item_size(o); }
+
+static void obj_free(Obj *o) {
+    if (o->kind == O_MAP && o->tree) tree_free(o);
+    else free(o->u.s);
+    free(o);
 }
 
 /* ---- limits and faults ---- */
@@ -230,9 +240,8 @@ bool interp_protect(Interp *in, void (*fn)(Interp *, void *), void *arg) {
         while (in->objs != mark) {
             Obj *o = in->objs;
             in->objs = o->next;
-            if (o->kind != O_MARK) in->mem -= sizeof *o + (size_t)o->cap * item_size(o);
-            free(o->u.s);
-            free(o);
+            if (o->kind != O_MARK) in->mem -= sizeof *o + content_size(o);
+            obj_free(o);
         }
         mark->prev = NULL;
         in->sp = sp;
@@ -259,16 +268,11 @@ void interp_init(Interp *in, Program *p, Host *host) {
     in->stack_limit = main_stack_limit;
 }
 
-static void obj_free_storage(Obj *o) {
-    free(o->u.s);
-    free(o);
-}
-
 void interp_reset(Interp *in) {
     while (in->objs) {
         Obj *o = in->objs;
         in->objs = o->next;
-        obj_free_storage(o);
+        obj_free(o);
     }
     memset(in->letters, 0, sizeof in->letters);
     in->mem = 0;
@@ -293,7 +297,7 @@ Value v_float(double f) { return (Value){.k = V_FLOAT, .u.f = f}; }
 Value v_tag(int tag) { return (Value){.k = V_TAG, .u.i = tag}; }
 static Value v_obj(Obj *o) { return (Value){.k = V_OBJ, .u.o = o}; }
 
-static void take_mem(Interp *in, size_t n) {
+void take_mem(Interp *in, size_t n) {
     if (n > in->max_mem || in->mem > in->max_mem - n)
         raise_fault(in, "memory_limit", NULL, 0, 0, "the run needs more than its %llu MB of memory",
                     (unsigned long long)(in->max_mem >> 20));
@@ -301,7 +305,7 @@ static void take_mem(Interp *in, size_t n) {
     charge(in, n / 64);
 }
 
-static void obj_reserve(Interp *in, Obj *o, int64_t cap) {
+void obj_reserve(Interp *in, Obj *o, int64_t cap) {
     if (cap <= o->cap) return;
     if (o->cap && cap < o->cap * 2) cap = o->cap * 2;
     size_t item = item_size(o);
@@ -434,18 +438,24 @@ void decref(Interp *in, Value v) {
     while (dead) {
         Obj *o = dead;
         dead = o->next;
-        if (!raw(o) && !packed(o)) {
-            int64_t n = o->kind == O_MAP ? 2 * o->n : o->n;
-            for (int64_t i = 0; i < n; i++) {
-                Value c = o->u.v[i];
-                if (c.k != V_OBJ || --c.u.o->rc > 0) continue;
-                UNLINK(c.u.o);
-                c.u.o->next = dead;
-                dead = c.u.o;
+#define RELEASE(c)                                                     \
+    if ((c).k == V_OBJ && --(c).u.o->rc == 0) {                        \
+        UNLINK((c).u.o);                                               \
+        (c).u.o->next = dead;                                          \
+        dead = (c).u.o;                                                \
+    }
+        if (o->kind == O_MAP) {
+            MapPlace at = {0, 0};
+            for (Value *e; (e = map_next(o, &at));) {
+                RELEASE(e[0])
+                RELEASE(e[1])
             }
+        } else if (!raw(o) && !packed(o)) {
+            for (int64_t i = 0; i < o->n; i++) RELEASE(o->u.v[i])
         }
-        in->mem -= sizeof *o + (size_t)o->cap * item_size(o);
-        obj_free_storage(o);
+#undef RELEASE
+        in->mem -= sizeof *o + content_size(o);
+        obj_free(o);
     }
 #undef UNLINK
 }
@@ -462,7 +472,7 @@ static int64_t first_difference(Obj *x, Obj *y) {
     return i;
 }
 
-static int text_cmp(Obj *a, Obj *b) {
+int text_cmp(Obj *a, Obj *b) {
     int64_t n = a->n < b->n ? a->n : b->n;
     int c = memcmp(a->u.s, b->u.s, (size_t)n);
     return c ? (c < 0 ? -1 : 1) : (a->n > b->n) - (a->n < b->n);
@@ -476,7 +486,14 @@ bool value_equal(Interp *in, Value a, Value b) {
     if (a.k != V_OBJ) return a.u.i == b.u.i;
     Obj *x = a.u.o, *y = b.u.o;
     if (x == y) return true;
-    if (x->n != y->n || x->tag != y->tag) return false;
+    if (x->n != y->n) return false;
+    if (x->kind == O_MAP) {
+        MapPlace i = {0, 0}, j = {0, 0};
+        for (Value *e, *f; (e = map_next(x, &i)) && (f = map_next(y, &j));)
+            if (!value_equal(in, e[0], f[0]) || !value_equal(in, e[1], f[1])) return false;
+        return true;
+    }
+    if (x->tag != y->tag) return false;
     if (raw(x)) {
         charge(in, (uint64_t)x->n / 64);
         return memcmp(x->u.s, y->u.s, (size_t)x->n) == 0;
@@ -487,8 +504,7 @@ bool value_equal(Interp *in, Value a, Value b) {
         charge(in, (uint64_t)(i < x->n ? i + 1 : i)); /* a step for each item, as below */
         return i == x->n;
     }
-    int64_t n = x->kind == O_MAP ? 2 * x->n : x->n;
-    for (int64_t i = 0; i < n; i++)
+    for (int64_t i = 0; i < x->n; i++)
         if (!value_equal(in, x->u.v[i], y->u.v[i])) return false;
     return true;
 }
@@ -498,6 +514,12 @@ bool value_equal(Interp *in, Value a, Value b) {
 static Obj *own(Interp *in, Value v) {
     Obj *o = v.u.o;
     if (o->rc == 1) return o;
+    if (o->kind == O_MAP && o->tree) {
+        Obj *copy = new_obj(in, O_MAP, 0);
+        tree_copy(in, copy, o);
+        o->rc--;
+        return copy;
+    }
     Obj *c = new_obj(in, o->kind, o->cap ? o->n + 1 : 0);
     c->tag = o->tag;
     c->chars = o->chars;
@@ -518,53 +540,6 @@ void list_push(Interp *in, Obj *l, Value item) {
     if (l->cap == 0) l->kind = item.k == V_INT ? O_INTS : item.k == V_FLOAT ? O_FLOATS : item.k == V_BOOL ? O_BOOLS : O_LIST;
     obj_reserve(in, l, l->n + 1);
     list_put(l, l->n++, item);
-}
-
-/* Index of the key, or of the place to insert it. */
-static int64_t map_find(Interp *in, Obj *m, Value key, bool *found) {
-    int64_t lo = 0, hi = m->n;
-    *found = false;
-    if (key.k == V_INT) {
-        while (lo < hi) {
-            int64_t mid = lo + (hi - lo) / 2, k = m->u.v[2 * mid].u.i;
-            if (k == key.u.i) return *found = true, mid;
-            if (k < key.u.i) lo = mid + 1;
-            else hi = mid;
-        }
-    }
-    while (lo < hi) {
-        int64_t mid = lo + (hi - lo) / 2;
-        int c = text_cmp(m->u.v[2 * mid].u.o, key.u.o);
-        if (c == 0) return *found = true, mid;
-        if (c < 0) lo = mid + 1;
-        else hi = mid;
-    }
-    charge(in, 1);
-    return lo;
-}
-
-void map_append(Interp *in, Obj *m, Value key, Value val) {
-    obj_reserve(in, m, m->n + 1);
-    m->u.v[2 * m->n] = key;
-    m->u.v[2 * m->n + 1] = val;
-    m->n++;
-}
-
-void map_put(Interp *in, Obj *m, Value key, Value val) {
-    bool found;
-    int64_t i = map_find(in, m, key, &found);
-    if (found) {
-        decref(in, m->u.v[2 * i + 1]);
-        decref(in, key);
-        m->u.v[2 * i + 1] = val;
-        return;
-    }
-    obj_reserve(in, m, m->n + 1);
-    charge(in, (uint64_t)(m->n - i) / 16);
-    memmove(m->u.v + 2 * i + 2, m->u.v + 2 * i, (size_t)(m->n - i) * 2 * sizeof(Value));
-    m->u.v[2 * i] = key;
-    m->u.v[2 * i + 1] = val;
-    m->n++;
 }
 
 /* ---- showing values ---- */
@@ -619,11 +594,14 @@ static void show(Buf *b, Value v, Type *t, size_t limit, int depth) {
     case TY_MAP:
         /* There is no map literal, so this is a description. */
         buf_puts(b, "map{");
-        for (int64_t i = 0; i < v.u.o->n && b->len <= limit; i++) {
-            if (i) buf_puts(b, ", ");
-            show(b, v.u.o->u.v[2 * i], t->a, limit, depth);
+        for (MapPlace at = {0, 0}; b->len <= limit;) {
+            bool first = !at.block && !at.i;
+            Value *e = map_next(v.u.o, &at);
+            if (!e) break;
+            if (!first) buf_puts(b, ", ");
+            show(b, e[0], t->a, limit, depth);
             buf_puts(b, ": ");
-            show(b, v.u.o->u.v[2 * i + 1], t->b, limit, depth);
+            show(b, e[1], t->b, limit, depth);
         }
         buf_putc(b, '}');
         break;
@@ -878,14 +856,17 @@ static const struct {
 } html_names[] = {{"amp", "&"}, {"lt", "<"}, {"gt", ">"}, {"quot", "\""}, {"apos", "'"}, {"nbsp", "\xc2\xa0"}};
 
 static void html_escape(Buf *b, Obj *t) {
+    int64_t from = 0;
     for (int64_t i = 0; i < t->n; i++) {
         char c = t->u.s[i];
+        if (c != '\'' && c != '&' && c != '<' && c != '>' && c != '"') continue;
+        buf_putn(b, t->u.s + from, (size_t)(i - from));
+        from = i + 1;
         if (c == '\'') buf_puts(b, "&#39;");
-        else if (c == '&' || c == '<' || c == '>' || c == '"') {
-            for (int k = 0; k < 4; k++)
-                if (html_names[k].text[0] == c) buf_printf(b, "&%s;", html_names[k].name);
-        } else buf_putc(b, c);
+        for (int k = 0; k < 4; k++)
+            if (html_names[k].text[0] == c) buf_printf(b, "&%s;", html_names[k].name);
     }
+    buf_putn(b, t->u.s + from, (size_t)(t->n - from));
 }
 
 static void html_unescape(Buf *b, Obj *t) {
@@ -1170,10 +1151,10 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
     case B_MAP_EMPTY: return new_map(in);
     case B_MAP_GET:
     case B_MAP_HAS: {
-        bool found;
-        int64_t i = map_find(in, TXT(0), a[1], &found);
-        if (e->builtin->id == B_MAP_HAS) return v_bool(found);
-        return found ? v_some(in, incref(TXT(0)->u.v[2 * i + 1])) : v_tag(0);
+        MapPlace at;
+        Value *entry = map_find(in, TXT(0), a[1], &at);
+        if (e->builtin->id == B_MAP_HAS) return v_bool(entry != NULL);
+        return entry ? v_some(in, incref(entry[1])) : v_tag(0);
     }
     case B_MAP_SET: {
         Obj *m = own(in, taken(a, 0));
@@ -1182,21 +1163,20 @@ static Value call_pure(Interp *in, Expr *e, Value *a) {
         return v_obj(m);
     }
     case B_MAP_REMOVE: {
-        bool found;
-        int64_t i = map_find(in, TXT(0), a[1], &found);
-        if (!found) return taken(a, 0);
+        MapPlace at;
+        if (!map_find(in, TXT(0), a[1], &at)) return taken(a, 0);
         Obj *m = own(in, taken(a, 0));
-        decref(in, m->u.v[2 * i]);
-        decref(in, m->u.v[2 * i + 1]);
-        charge(in, (uint64_t)(m->n - i) / 16);
-        memmove(m->u.v + 2 * i, m->u.v + 2 * i + 2, (size_t)(m->n - i - 1) * 2 * sizeof(Value));
-        m->n--;
+        Value *entry = map_entry(m, at), key = entry[0], val = entry[1];
+        map_cut(in, m, at);
+        decref(in, key);
+        decref(in, val);
         return v_obj(m);
     }
     case B_MAP_KEYS: {
         int64_t n = TXT(0)->n;
-        Value r = new_items(in, n && TXT(0)->u.v[0].k == V_INT ? O_INTS : O_LIST, n);
-        for (int64_t i = 0; i < n; i++) list_put(r.u.o, i, incref(TXT(0)->u.v[2 * i]));
+        MapPlace at = {0, 0};
+        Value *key = map_next(TXT(0), &at), r = new_items(in, key && key->k == V_INT ? O_INTS : O_LIST, n);
+        for (int64_t i = 0; key; key = map_next(TXT(0), &at)) list_put(r.u.o, i++, incref(*key));
         return r;
     }
     case B_OPTION_OR: return value_tag(a[0]) == 1 ? incref(variant_field(a[0], 0)) : taken(a, 1);
@@ -1834,34 +1814,31 @@ Value native_refine(Interp *in, Expr *e, Value v) { return refine(in, e, v); }
 
 /* Calls of map functions, as apply_call does them. Maps and keys are borrowed
  * here, but native_map_set consumes its arguments. */
-static int64_t native_lookup(Interp *in, Expr *e, Obj *m, Value key, bool *found) {
+static Value *native_lookup(Interp *in, Expr *e, Obj *m, Value key) {
+    MapPlace at;
     at_expr(in, e);
     charge(in, 1);
-    return map_find(in, m, key, found);
+    return map_find(in, m, key, &at);
 }
 
 bool native_map_has(Interp *in, Expr *e, Value m, Value key) {
-    bool found;
-    native_lookup(in, e, m.u.o, key, &found);
-    return found;
+    return native_lookup(in, e, m.u.o, key) != NULL;
 }
 
 Value native_map_get(Interp *in, Expr *e, Value m, Value key) {
-    bool found;
-    int64_t i = native_lookup(in, e, m.u.o, key, &found);
-    return found ? v_some(in, incref(m.u.o->u.v[2 * i + 1])) : v_tag(0);
+    Value *entry = native_lookup(in, e, m.u.o, key);
+    return entry ? v_some(in, incref(entry[1])) : v_tag(0);
 }
 
 /* The same without the option, which would be taken apart at once. It counts
  * against the limits as if it had been there. */
 bool native_map_find(Interp *in, Expr *e, Value m, Value key, Value *value) {
-    bool found;
-    int64_t i = native_lookup(in, e, m.u.o, key, &found);
-    if (!found) return false;
+    Value *entry = native_lookup(in, e, m.u.o, key);
+    if (!entry) return false;
     take_mem(in, sizeof(Obj));
     take_mem(in, sizeof(Value));
     in->mem -= sizeof(Obj) + sizeof(Value);
-    *value = incref(m.u.o->u.v[2 * i + 1]);
+    *value = incref(entry[1]);
     return true;
 }
 

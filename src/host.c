@@ -14,6 +14,7 @@
 
 #include "foreign.h"
 #include "json.h"
+#include "maps.h"
 #include "net.h"
 
 #define MAX_IO ((size_t)64 << 20)
@@ -186,8 +187,10 @@ static HttpCall read_request(Interp *in, Host *h, Value request, const char **ho
                   .cancelled = stop_waiting, .ctx = in};
     bool ok = plain(method) && plain(url);
     c.headers = arena(((size_t)headers->n + 1) * sizeof *c.headers);
+    MapPlace at = {0, 0};
     for (int i = 0; i < c.nheaders; i++) {
-        Obj *k = headers->u.v[2 * i].u.o, *v = headers->u.v[2 * i + 1].u.o;
+        Value *e = map_next(headers, &at);
+        Obj *k = e[0].u.o, *v = e[1].u.o;
         ok &= plain(k) && plain(v);
         c.headers[i] = (Header){k->u.s, v->u.s};
     }

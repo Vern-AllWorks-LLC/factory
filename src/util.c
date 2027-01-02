@@ -336,6 +336,12 @@ int64_t utf8_count(const char *s, size_t n) {
     int64_t count = 0;
     uint32_t cp;
     for (size_t i = 0; i < n; count++) {
+        /* Most text is ASCII, where eight bytes can be looked at together. */
+        for (uint64_t eight; n - i >= 8; i += 8, count += 8) {
+            memcpy(&eight, s + i, 8);
+            if (eight & 0x8080808080808080u) break;
+        }
+        if (i == n) break;
         int k = utf8_decode((const unsigned char *)s + i, n - i, &cp);
         if (!k) return -1;
         i += (size_t)k;

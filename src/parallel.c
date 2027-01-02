@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "host.h"
+#include "maps.h"
 
 #define WINDOW 8              /* tasks of one group alive at a time */
 #define THREAD_DEPTH 2        /* groups nested deeper run their tasks in turn */
@@ -59,11 +60,12 @@ static Value copy_value(Interp *to, Value v) {
         return r;
     default:
         r = new_map(to);
-        for (int64_t i = 0; i < o->n; i++) {
-            Value k = copy_value(to, o->u.v[2 * i]), x = copy_value(to, o->u.v[2 * i + 1]);
+        for (MapPlace at = {0, 0};;) {
+            Value *e = map_next(o, &at);
+            if (!e) return r;
+            Value k = copy_value(to, e[0]), x = copy_value(to, e[1]);
             map_append(to, r.u.o, k, x);
         }
-        return r;
     }
 }
 

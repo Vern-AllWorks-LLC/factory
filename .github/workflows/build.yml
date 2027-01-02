@@ -62,6 +62,7 @@ jobs:
           python3 tests/library_fuzz.py build/factory-san 30 $GITHUB_RUN_NUMBER
           python3 tests/values_fuzz.py build/factory 40 $GITHUB_RUN_NUMBER
           python3 tests/native_fuzz.py build/factory 40 $GITHUB_RUN_NUMBER
+          python3 tests/maps_fuzz.py build/factory-san 30 $GITHUB_RUN_NUMBER
 
   samples:
     runs-on: ubuntu-latest

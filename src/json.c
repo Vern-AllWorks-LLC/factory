@@ -1,6 +1,7 @@
 /* Factory: JSON encoding, validation and schemas driven by types.
  * Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License. */
 #include "json.h"
+#include "maps.h"
 
 #include <errno.h>
 #include <math.h>
@@ -98,13 +99,15 @@ void json_encode(Interp *in, Buf *b, Value v, Type *t) {
         break;
     case TY_MAP:
         buf_putc(b, '{');
-        for (int64_t i = 0; i < v.u.o->n; i++) {
-            if (i) buf_putc(b, ',');
-            Value k = v.u.o->u.v[2 * i];
-            if (t->a->kind == TY_INT) buf_printf(b, "\"%lld\"", (long long)k.u.i);
-            else json_encode(in, b, k, t->a);
+        for (MapPlace at = {0, 0};;) {
+            bool first = !at.block && !at.i;
+            Value *e = map_next(v.u.o, &at);
+            if (!e) break;
+            if (!first) buf_putc(b, ',');
+            if (t->a->kind == TY_INT) buf_printf(b, "\"%lld\"", (long long)e[0].u.i);
+            else json_encode(in, b, e[0], t->a);
             buf_putc(b, ':');
-            json_encode(in, b, v.u.o->u.v[2 * i + 1], t->b);
+            json_encode(in, b, e[1], t->b);
         }
         buf_putc(b, '}');
         break;
