@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "host.h"
+#include "maps.h"
 #include "query.h"
 
 #define CASE_STEPS 10000000u
@@ -264,8 +265,10 @@ static void simpler(Interp *in, Type *t, Value v, Values *out, int depth) {
         Obj *o = v.u.o;
         for (int64_t skip = 0; skip < o->n && skip < 20; skip++) {
             Value m = new_map(in);
-            for (int64_t i = 0; i < o->n; i++)
-                if (i != skip) map_put(in, m.u.o, incref(o->u.v[2 * i]), incref(o->u.v[2 * i + 1]));
+            MapPlace at = {0, 0};
+            Value *e;
+            for (int64_t i = 0; (e = map_next(o, &at)); i++)
+                if (i != skip) map_put(in, m.u.o, incref(e[0]), incref(e[1]));
             vec_push(*out, m);
         }
         break;

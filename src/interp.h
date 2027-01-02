@@ -15,6 +15,7 @@ typedef struct Obj Obj;
  * management needs. V_TAG is a variant without fields. */
 typedef struct {
     ValueKind k;
+    uint32_t head; /* in a map, the start of a key that is a text: see map_find */
     union {
         int64_t i;
         double f;
@@ -30,11 +31,18 @@ struct Obj {
     Obj *prev, *next; /* all live objects, newest first */
     int64_t rc;
     ObjKind kind;
-    int tag;          /* variant or capability kind */
-    int64_t n, cap;   /* bytes, items, map entries or fields */
-    int64_t chars;    /* code points, for O_TEXT */
     union {
-        Value *v;     /* maps hold sorted key/value pairs */
+        int tag;      /* variant or capability kind */
+        bool tree;    /* for O_MAP, whether it is a large one: see maps.h */
+    };
+    int64_t n, cap;   /* bytes, items, map entries or fields */
+    union {
+        int64_t chars; /* code points, for O_TEXT */
+        int64_t last;  /* for O_MAP, where a key was last; only a guess */
+    };
+    union {
+        Value *v;     /* small maps hold sorted key/value pairs */
+        struct Tree *tree;
         char *s;
         /* Lists of numbers and truth values hold just these: O_INTS, O_FLOATS
          * and O_BOOLS. Compiled programs rely on it. Only a list that never had
@@ -121,6 +129,11 @@ void interp_free(Interp *in);
 
 /* For functions of the standard library that live elsewhere. */
 NORETURN void bad_argument(Interp *in, const char *msg);
+int text_cmp(Obj *a, Obj *b);
+/* Count memory and the steps for it, or raise the fault that there is no more. */
+void take_mem(Interp *in, size_t n);
+/* Room for this many items, which is counted. */
+void obj_reserve(Interp *in, Obj *o, int64_t cap);
 /* Add to the end of a text that nobody else has yet. */
 void text_add(Interp *in, Obj *o, const char *s, size_t n);
 /* Release every object, whether or not a fault left it referenced. */

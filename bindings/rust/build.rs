@@ -4,7 +4,7 @@
 use std::{env, path::PathBuf, process::Command};
 
 const FILES: &[&str] = &[
-    "api", "cache", "check", "clone", "dates", "diag", "fmt", "host", "interp", "json", "net", "net_win", "os_posix", "os_win", "parallel", "parse",
+    "api", "cache", "check", "clone", "dates", "diag", "fmt", "host", "interp", "json", "maps", "net", "net_win", "os_posix", "os_win", "parallel", "parse",
     "patterns", "project", "prove", "query", "regex", "secure", "testgen", "util", "verify",
 ];
 

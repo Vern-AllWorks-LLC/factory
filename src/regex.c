@@ -20,6 +20,7 @@ typedef struct {
     int x, y; /* SPLIT prefers x; CLASS: ranges from x, y of them; SAVE: slot x */
     uint32_t c;
     bool not;
+    uint64_t ascii[2]; /* which of the characters below 128 it takes */
 } Inst;
 
 typedef struct {
@@ -33,6 +34,8 @@ struct Regex {
     int *ints; /* room for matching, made at the first use */
     int64_t *slots;
     bool fold; /* ignore the case of ASCII letters */
+    bool run;  /* the pattern is one character, a class or `.`, and a `+` */
+    uint64_t starts[2]; /* the characters below 128 that a match can begin with */
 };
 
 typedef struct {
@@ -301,6 +304,8 @@ static bool alternatives(Parse *p) {
     return !p->error;
 }
 
+static void prepare(Regex *r);
+
 Regex *regex_new(const char *pattern, size_t n, const char **error, int *at) {
     Regex *r = xmalloc(sizeof *r);
     memset(r, 0, sizeof *r);
@@ -309,7 +314,7 @@ Regex *regex_new(const char *pattern, size_t n, const char **error, int *at) {
     if (n >= 4 && memcmp(pattern, "(?i)", 4) == 0) r->fold = true, p.i = 4;
     if (alternatives(&p) && more(&p)) stop(&p, "`)` has no `(`", p.i);
     emit(&p, (Inst){.op = I_MATCH});
-    if (!p.error) return r;
+    if (!p.error) return prepare(r), r;
     *error = p.error;
     *at = p.at;
     regex_free(r);
@@ -403,7 +408,9 @@ static bool in_class(const Regex *r, const Inst *in, uint32_t c) {
     return false;
 }
 
-static bool takes(const Regex *r, const Inst *in, uint32_t c) {
+static bool is_in(const uint64_t set[2], uint32_t c) { return set[c >> 6] >> (c & 63) & 1; }
+
+static bool takes_any(const Regex *r, const Inst *in, uint32_t c) {
     switch (in->op) {
     case I_CHAR: return in->c == c || (r->fold && fold(in->c) == fold(c));
     case I_ANY: return c != '\n';
@@ -416,7 +423,80 @@ static bool takes(const Regex *r, const Inst *in, uint32_t c) {
     }
 }
 
+static bool takes(const Regex *r, const Inst *in, uint32_t c) { return c < 128 ? is_in(in->ascii, c) : takes_any(r, in, c); }
+
+/* What a match can begin with: everything that is reached without a character.
+ * A pattern that can match nothing, or looks at what is around, begins anywhere. */
+static void find_starts(Regex *r) {
+    int n = r->code.n, top = 0;
+    int *stack = xmalloc(((size_t)n * 2 + 1) * sizeof *stack);
+    bool *seen = xmalloc((size_t)n);
+    memset(seen, 0, (size_t)n);
+    stack[top++] = 0;
+    while (top) {
+        int pc = stack[--top];
+        if (seen[pc]) continue;
+        seen[pc] = true;
+        const Inst *in = &r->code.v[pc];
+        switch (in->op) {
+        case I_CHAR: case I_ANY: case I_CLASS: r->starts[0] |= in->ascii[0], r->starts[1] |= in->ascii[1]; break;
+        case I_SPLIT: stack[top++] = in->y, stack[top++] = in->x; break;
+        case I_JUMP: stack[top++] = in->x; break;
+        case I_SAVE: stack[top++] = pc + 1; break;
+        default: r->starts[0] = r->starts[1] = UINT64_MAX; top = 0;
+        }
+    }
+    free(stack);
+    free(seen);
+}
+
+/* Prepare what makes matching faster, once the pattern is complete. */
+static void prepare(Regex *r) {
+    Inst *code = r->code.v;
+    for (int i = 0; i < r->code.n; i++)
+        for (uint32_t c = 0; c < 128; c++)
+            if (takes_any(r, &code[i], c)) code[i].ascii[c >> 6] |= (uint64_t)1 << (c & 63);
+    find_starts(r);
+    /* x+ is written as x x*, which ends with a jump back to the choice. */
+    r->run = r->code.n == 5 && code[0].op <= I_CLASS && code[1].op == I_SPLIT && code[1].x == 2 && code[1].y == 4 &&
+             code[2].op == code[0].op && code[2].c == code[0].c && code[2].not == code[0].not && code[2].x == code[0].x && code[2].y == code[0].y && /* and not x y* */
+             code[3].op == I_JUMP && code[3].x == 1 && code[4].op == I_MATCH;
+}
+
+/* Skip characters that no match can begin with. */
+static size_t skip(const Regex *r, const char *s, size_t n, size_t at) {
+    while (at < n && (unsigned char)s[at] < 128 && !is_in(r->starts, (unsigned char)s[at])) at++;
+    return at;
+}
+
+/* Patterns such as [a-z]+ or \d+, which need no account of the ways to match. */
+static bool find_run(const Regex *r, const char *s, size_t n, size_t from, int64_t at[2], void (*work)(void *, uint64_t), void *ctx) {
+    bool inside = false;
+    size_t i = from, begun = from;
+    uint64_t steps = 0;
+    for (;;) {
+        if (!inside) {
+            size_t next = skip(r, s, n, i);
+            steps += next - i;
+            i = next;
+        }
+        uint32_t c;
+        int k = i < n ? utf8_decode((const unsigned char *)s + i, n - i, &c) : 0;
+        bool taken = k && takes(r, &r->code.v[0], c);
+        if (inside && !taken) break;
+        if (i >= n) break;
+        if (taken && !inside) inside = true, begun = i;
+        i += (size_t)(k ? k : 1);
+        if (++steps > 4096) work(ctx, steps / 16), steps = 0;
+    }
+    work(ctx, steps / 16 + 1);
+    at[0] = (int64_t)begun;
+    at[1] = (int64_t)i;
+    return inside;
+}
+
 bool regex_find(Regex *r, const char *s, size_t n, size_t from, int64_t at[2 * REGEX_GROUPS], void (*work)(void *, uint64_t), void *ctx) {
+    if (r->run) return find_run(r, s, n, from, at, work, ctx);
     size_t size = (size_t)r->code.n;
     int width = 2 * r->groups;
     /* It stays with the pattern, so that nothing is lost if `work` does not return. */
@@ -441,6 +521,10 @@ bool regex_find(Regex *r, const char *s, size_t n, size_t from, int64_t at[2 * R
             const char *hit = u.at < n ? memchr(s + u.at, (int)first->c, n - u.at) : NULL;
             if (!hit) break;
             u.at = (size_t)(hit - s);
+        } else if (!found && !now.n) {
+            size_t place = skip(r, s, n, u.at);
+            steps += place - u.at;
+            u.at = place;
         }
         if (!found) {
             for (int i = 0; i < width; i++) mine[i] = -1;
