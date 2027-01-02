@@ -118,6 +118,11 @@ typedef struct {
     int pool_left;
     struct Pattern *patterns; /* regular expressions that were used, the last one first */
     Obj *letters[128]; /* texts of one ASCII character, which are made once */
+
+    /* Where objects come from. Cells are used again, and only given back all together. */
+    struct Cell *cells;      /* free ones */
+    struct Slab *slabs;      /* the newest first */
+    size_t slab_left;        /* cells at the end of the newest that were never used */
 } Interp;
 
 #define DEFAULT_MAX_STEPS 1000000000u

@@ -35,10 +35,82 @@ static size_t item_size(Obj *o) {
 /* What an object takes besides itself. */
 static size_t content_size(Obj *o) { return o->kind == O_MAP && o->tree ? tree_size(o) : (size_t)o->cap * item_size(o); }
 
-static void obj_free(Obj *o) {
+/* ---- memory ----
+ *
+ * Every object is a cell of one size with some room behind it, where short
+ * texts, lists and records have their contents. Others have them elsewhere.
+ * This does not change what is counted. Maps never use the room. */
+
+typedef struct Cell {
+    union {
+        Obj o;
+        struct Cell *next; /* while it is free */
+    };
+    char room[32];
+} Cell;
+
+typedef struct Slab {
+    struct Slab *next;
+    size_t n;
+    Cell v[];
+} Slab;
+
+enum { SLAB_FIRST = 32, SLAB_MOST = 672 /* about 64 KB */ };
+
+/* For tools that look for mistakes with memory, every object is on its own. */
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define SEPARATE_CELLS
+#endif
+
+static bool in_room(const Obj *o) { return o->u.s == ((const Cell *)o)->room; }
+
+static Obj *cell_new(Interp *in) {
+    Cell *b = in->cells;
+#ifdef SEPARATE_CELLS
+    b = xmalloc(sizeof *b);
+#else
+    if (b) {
+        in->cells = b->next;
+    } else {
+        if (!in->slab_left) {
+            size_t n = !in->slabs ? SLAB_FIRST : in->slabs->n * 2 < SLAB_MOST ? in->slabs->n * 2 : SLAB_MOST;
+            Slab *s = xmalloc(sizeof *s + n * sizeof *s->v);
+            s->next = in->slabs;
+            s->n = in->slab_left = n;
+            in->slabs = s;
+        }
+        b = &in->slabs->v[in->slabs->n - in->slab_left--];
+    }
+#endif
+    memset(&b->o, 0, sizeof b->o);
+    return &b->o;
+}
+
+static void cell_free(Interp *in, Obj *o) {
+    Cell *b = (Cell *)o;
+#ifdef SEPARATE_CELLS
+    (void)in;
+    free(b);
+#else
+    b->next = in->cells;
+    in->cells = b;
+#endif
+}
+
+static void cells_free(Interp *in) {
+    for (Slab *s = in->slabs, *next; s; s = next) {
+        next = s->next;
+        free(s);
+    }
+    in->slabs = NULL;
+    in->cells = NULL;
+    in->slab_left = 0;
+}
+
+static void obj_free(Interp *in, Obj *o) {
     if (o->kind == O_MAP && o->tree) tree_free(o);
-    else free(o->u.s);
-    free(o);
+    else if (!in_room(o)) free(o->u.s);
+    cell_free(in, o);
 }
 
 /* ---- limits and faults ---- */
@@ -220,8 +292,7 @@ bool interp_protect(Interp *in, void (*fn)(Interp *, void *), void *arg) {
     volatile int sp = in->sp, depth = in->depth;
     Stream *volatile streams = in->streams;
     /* Everything allocated after the mark belongs to fn. */
-    Obj *mark = xmalloc(sizeof *mark);
-    memset(mark, 0, sizeof *mark);
+    Obj *mark = cell_new(in);
     mark->kind = O_MARK;
     mark->next = in->objs;
     if (in->objs) in->objs->prev = mark;
@@ -241,7 +312,7 @@ bool interp_protect(Interp *in, void (*fn)(Interp *, void *), void *arg) {
             Obj *o = in->objs;
             in->objs = o->next;
             if (o->kind != O_MARK) in->mem -= sizeof *o + content_size(o);
-            obj_free(o);
+            obj_free(in, o);
         }
         mark->prev = NULL;
         in->sp = sp;
@@ -252,7 +323,7 @@ bool interp_protect(Interp *in, void (*fn)(Interp *, void *), void *arg) {
     if (mark->prev) mark->prev->next = mark->next;
     else in->objs = mark->next;
     if (mark->next) mark->next->prev = mark->prev;
-    free(mark);
+    cell_free(in, mark);
     return ok;
 }
 
@@ -272,8 +343,9 @@ void interp_reset(Interp *in) {
     while (in->objs) {
         Obj *o = in->objs;
         in->objs = o->next;
-        obj_free(o);
+        obj_free(in, o);
     }
+    cells_free(in);
     memset(in->letters, 0, sizeof in->letters);
     in->mem = 0;
     in->steps = 0;
@@ -311,14 +383,23 @@ void obj_reserve(Interp *in, Obj *o, int64_t cap) {
     size_t item = item_size(o);
     if ((uint64_t)cap > SIZE_MAX / item / 2) take_mem(in, SIZE_MAX);
     take_mem(in, (size_t)(cap - o->cap) * item);
-    o->u.s = xrealloc(o->u.s, (size_t)cap * item);
+    size_t size = (size_t)cap * item;
+    bool room = o->cap ? in_room(o) : o->kind != O_MAP;
+    if (room && size <= sizeof((Cell *)o)->room) {
+        o->u.s = ((Cell *)o)->room;
+    } else if (room && o->cap) {
+        char *s = xmalloc(size);
+        memcpy(s, o->u.s, (size_t)o->cap * item);
+        o->u.s = s;
+    } else {
+        o->u.s = xrealloc(o->u.s, size);
+    }
     o->cap = cap;
 }
 
 static Obj *new_obj(Interp *in, ObjKind k, int64_t cap) {
     take_mem(in, sizeof(Obj));
-    Obj *o = xmalloc(sizeof *o);
-    memset(o, 0, sizeof *o);
+    Obj *o = cell_new(in);
     o->rc = 1;
     o->kind = k;
     o->next = in->objs;
@@ -455,7 +536,7 @@ void decref(Interp *in, Value v) {
         }
 #undef RELEASE
         in->mem -= sizeof *o + content_size(o);
-        obj_free(o);
+        obj_free(in, o);
     }
 #undef UNLINK
 }
