@@ -53,10 +53,19 @@ struct Obj {
     } u;
 };
 
+#define FRAME_ARGS 4
+
+/* A call in progress. The interpreter has the variables of the function on its
+ * stack, from `base`. A compiled function keeps them itself; its base is -1, and
+ * what it was called with is here, or in `more` if that is too much. */
 typedef struct {
     Decl *d;
-    int base;
     Expr *site; /* the call expression, in the caller's module */
+    int base;
+    union {
+        Value a[FRAME_ARGS];
+        Value *more;
+    };
     int64_t measure[MAX_MEASURE];
 } Frame;
 
@@ -88,14 +97,14 @@ typedef struct {
     Obj *objs;
     size_t mem, max_mem;
     uint64_t steps, max_steps;
+    uint64_t limit; /* as max_steps, but 0 if the clock or another task can stop this one */
     int max_depth;
     Value *stack;
     int sp, stack_cap;
-    Frame *frames;
-    int depth, frames_cap;
+    Frame *frames, *top, *frames_end; /* `top` is where the next one goes */
     jmp_buf *handler;
     Expr *cur; /* the operation in progress, for fault locations */
-    Module *cur_mod;
+    Module *cur_mod; /* where that is, unless the expression knows it */
     Fault fault;
     Value ret;
 

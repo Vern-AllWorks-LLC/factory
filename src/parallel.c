@@ -101,7 +101,7 @@ static Task *start_task(Interp *in, Expr *call, Value *args, int64_t index, uint
     t->in.task = arena_printf("%s%s%d.%lld", in->task, *in->task ? "/" : "", in->groups, (long long)index);
     t->in.task_depth = in->task_depth + 1;
     t->in.buffered = true;
-    t->in.root_mod = in->depth ? in->frames[in->depth - 1].d->mod : in->root_mod;
+    t->in.root_mod = in->top > in->frames ? in->top[-1].d->mod : in->root_mod;
     t->in.stack_limit = in->stack_limit;
     atomic_init(&t->cancel.on, false);
     t->cancel.deadline = deadline;

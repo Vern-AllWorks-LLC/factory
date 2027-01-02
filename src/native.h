@@ -43,7 +43,8 @@ typedef struct {
 void native_tables(Program *p, bool tests, NativeTables *t);
 
 void native_charge(Interp *in);
-void native_room(Interp *in, int slots);
+void native_room(Interp *in);
+void native_begin(Interp *in, int n);
 Value native_const(Interp *in, Expr *e);
 Value native_concat(Interp *in, Expr *e, Value a, Value b);
 Value native_refine(Interp *in, Expr *e, Value v);
@@ -77,12 +78,11 @@ NORETURN void native_expect(Interp *in, Stmt *s, Value a, Value b);
 #define N_STEP(in, n)                                                                          \
     do {                                                                                       \
         (in)->steps += (n);                                                                    \
-        if (N_RARE((in)->steps > (in)->max_steps || (in)->cancel != NULL)) native_charge(in);  \
+        if (N_RARE((in)->steps > (in)->limit)) native_charge(in);                              \
     } while (0)
 
-/* The operation in progress, for the location of a fault. The function that it
- * is in has the innermost frame. */
-#define N_AT(in, e, d) ((in)->cur = (e), (in)->cur_mod = (d)->mod)
+/* The operation in progress, for the location of a fault. */
+#define N_AT(in, e) ((in)->cur = (e))
 
 /* A function with loops keeps the steps and the location in variables of its own,
  * and looks at the limit only once in each round of a loop: if what is left is
@@ -95,48 +95,63 @@ NORETURN void native_expect(Interp *in, Stmt *s, Value a, Value b);
     const uint64_t calm = (in)->max_steps > (written) ? (in)->max_steps - (written) : 0;             \
     bool tight = steps > calm;                                                                       \
     int last = -1 /* the expression in progress, if it is one of this function */
-#define N_OUT(in, d)                                                                                 \
+#define N_OUT(in)                                                                                    \
     do {                                                                                             \
         (in)->steps = steps;                                                                         \
-        if (last >= 0) N_AT(in, X[last], d);                                                         \
+        if (last >= 0) N_AT(in, X[last]);                                                            \
     } while (0)
 #define N_BACK(in) (steps = (in)->steps, tight = steps > calm, last = -1)
-#define N_COUNT(n, d)                                                                                \
+#define N_COUNT(n)                                                                                   \
     do {                                                                                             \
         steps += (n);                                                                                \
         if (N_RARE(tight) && steps > in->max_steps) {                                                \
-            N_OUT(in, d);                                                                            \
+            N_OUT(in);                                                                               \
             native_charge(in);                                                                       \
         }                                                                                            \
     } while (0)
-#define N_ROUND(d)                                                                                   \
+#define N_ROUND()                                                                                    \
     do {                                                                                             \
         tight = steps > calm;                                                                        \
         if (N_RARE(in->cancel != NULL)) {                                                            \
-            N_OUT(in, d);                                                                            \
+            N_OUT(in);                                                                               \
             native_charge(in);                                                                       \
         }                                                                                            \
     } while (0)
 
-/* The frame of a call, for limits and traces. Its slots hold the arguments,
- * which the caller of this fills in at once; they still belong to the function. */
-static inline Value *n_enter(Interp *in, Decl *d, Expr *site, int slots) {
-    if (N_RARE((uintptr_t)__builtin_frame_address(0) < in->stack_limit || in->depth >= in->max_depth ||
-               in->depth >= in->frames_cap || slots > in->stack_cap - in->sp))
-        native_room(in, slots);
-    Frame *f = &in->frames[in->depth++];
-    Value *args = in->stack + in->sp;
-    f->d = d;
-    f->base = in->sp;
-    f->site = site;
-    in->sp += slots;
-    return args;
+/* How far the stack has come. A function that asks for its frame address instead
+ * could not be inlined. */
+static inline uintptr_t n_stack(void) {
+#if defined(__x86_64__)
+    uintptr_t p;
+    __asm__("mov %%rsp, %0" : "=r"(p));
+    return p;
+#elif defined(__aarch64__)
+    uintptr_t p;
+    __asm__("mov %0, sp" : "=r"(p));
+    return p;
+#else
+    return (uintptr_t)__builtin_frame_address(0);
+#endif
 }
 
-static inline void n_leave(Interp *in, int slots) {
-    in->depth--;
-    in->sp -= slots;
+/* The frame of a call, for limits and traces. The function then puts its
+ * arguments there, which still belong to it, and counts its first steps with
+ * N_BEGIN: the one for the call, and the next if nothing can fail in between. */
+static inline Frame *n_enter(Interp *in, Decl *d, Expr *site) {
+    if (N_RARE(in->top >= in->frames_end || n_stack() < in->stack_limit)) native_room(in);
+    Frame *f = in->top++;
+    f->d = d;
+    f->site = site;
+    f->base = -1;
+    return f;
 }
+#define N_BEGIN(in, n)                                                                         \
+    do {                                                                                       \
+        (in)->steps += (n);                                                                    \
+        if (N_RARE((in)->steps > (in)->limit)) native_begin(in, n);                            \
+    } while (0)
+
+static inline void n_leave(Interp *in) { in->top--; }
 
 static inline Value n_keep(Value v) {
     if (v.k == V_OBJ) v.u.o->rc++;

@@ -705,6 +705,11 @@ else
         "$F" build limits.fact --output native-limits --json --max-steps $steps
         [ "$(./native-limits)" = "$("$F" run limits.fact --json --max-steps $steps)" ] && good || bad "native differs after $steps steps"
     done
+    # calls with many arguments, measures and contracts, also while a clock runs
+    for limit in "--max-steps 2" "--max-steps 9" "--max-steps 31" "--max-steps 52" "--max-steps 88" "--max-steps 1000" "--max-steps 40 --max-time 60000"; do
+        "$F" build calls.fact --output native-calls --json $limit
+        [ "$(./native-calls)" = "$("$F" run calls.fact --json $limit)" ] && good || bad "native calls differ with $limit"
+    done
     for t in stdlib generics parallel proofs endings bytes; do
         run 0 "build $t" "$F" build "$HERE/$t.fact" --tests --output "native-$t"
         [ "$("./native-$t" --json --seed 5)" = "$("$F" test "$HERE/$t.fact" --json --seed 5)" ] && good || bad "native tests of $t differ"

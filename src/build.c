@@ -38,6 +38,7 @@ typedef struct {
     int indent, temps, hidden;
     bool local;   /* steps and location are in local variables: see native.h */
     int steps;    /* how many are written down in the function */
+    bool counted; /* the next one was counted with the call */
     Type **slots; /* type of each local, or NULL */
     Buf top;      /* declarations at the start of the function */
     Buf release;  /* what to let go of at its end */
@@ -68,9 +69,9 @@ static void line(Gen *g, const char *fmt, ...) {
     if (s[0] == '}') g->indent--;
     bool out = g->local && calls_out(s);
     const char *fault = out && strncmp(s, "if (N_RARE(", 11) == 0 ? strstr(s, ") native_") : NULL;
-    if (out && !fault) buf_indent(g->b, g->indent), buf_printf(g->b, "N_OUT(in, D[%d]);\n", g->d->number);
+    if (out && !fault) buf_indent(g->b, g->indent), buf_puts(g->b, "N_OUT(in);\n");
     buf_indent(g->b, g->indent);
-    if (fault) buf_printf(g->b, "%.*s) { N_OUT(in, D[%d]); %s }", (int)(fault - s), s, g->d->number, fault + 2);
+    if (fault) buf_printf(g->b, "%.*s) { N_OUT(in); %s }", (int)(fault - s), s, fault + 2);
     else buf_puts(g->b, s);
     buf_putc(g->b, '\n');
     if (out && !fault) buf_indent(g->b, g->indent), buf_puts(g->b, "N_BACK(in);\n");
@@ -83,18 +84,22 @@ static void line(Gen *g, const char *fmt, ...) {
 /* What follows belongs to this expression, should it fail. */
 static void at(Gen *g, int number) {
     if (g->local) line(g, "last = %d;", number);
-    else line(g, "N_AT(in, X[%d], D[%d]);", number, g->d->number);
+    else line(g, "N_AT(in, X[%d]);", number);
 }
 
 static void step(Gen *g) {
+    if (g->counted) {
+        g->counted = false;
+        return;
+    }
     g->steps++;
-    if (g->local) line(g, "N_COUNT(1, D[%d]);", g->d->number);
+    if (g->local) line(g, "N_COUNT(1);");
     else line(g, "N_STEP(in, 1);");
 }
 
 /* Where a loop begins another round, and where it is over. */
 static void round_begins(Gen *g) {
-    if (g->local) line(g, "N_ROUND(D[%d]);", g->d->number);
+    if (g->local) line(g, "N_ROUND();");
 }
 
 /* ---- types ---- */
@@ -791,9 +796,14 @@ static void gen_function(Buf *out, Decl *d) {
     g.local = has_loop(&d->body, &stream) && !stream;
     block_slots(g.slots, &d->body);
     for (int i = 0; i < d->params.n; i++) {
-        Type *t = d->params.v[i].te->type;
-        line(&g, "args[%d] = %s;", i, box(S("v%d", i), t));
+        TypeKind k = shape(d->params.v[i].te->type);
+        if (k == TY_TEXT) line(&g, "args[%d] = v%d;", i, i);
+        else line(&g, "args[%d].k = %s, args[%d].u.%s = v%d;", i, k == TY_INT ? "V_INT" : k == TY_BOOL ? "V_BOOL" : "V_FLOAT", i, k == TY_FLOAT ? "f" : "i", i);
     }
+    bool requires = false;
+    for (int i = 0; i < d->contracts.n; i++) requires |= !d->contracts.v[i].ensures;
+    g.counted = d->body.n && !requires && !d->measure.n;
+    buf_printf(&body, "    N_BEGIN(in, %d);\n%s", 1 + g.counted, g.local ? "    N_LOCAL(in, WRITTEN);\n" : "");
     for (int i = 0; i < d->contracts.n; i++)
         if (!d->contracts.v[i].ensures) gen_condition(&g, d->contracts.v[i].e, S("native_requires(in, D[%d], %d, site", n, i));
     if (d->measure.n) line(&g, "check_call_measure(in, D[%d], site);", n);
@@ -813,16 +823,19 @@ static void gen_function(Buf *out, Decl *d) {
     for (int i = d->params.n; i < nslots; i++)
         if (g.slots[i]) buf_printf(out, "    %s v%d = %s;\n", ctype(g.slots[i]), i, counted(g.slots[i]) ? "N_UNIT" : "0");
     buf_puts(out, buf_str(&g.top));
-    buf_printf(out, "    N_STEP(in, 1);\n    Value *args = n_enter(in, D[%d], site, %d);\n", n, d->params.n);
+    if (g.local) buf_printf(out, "    enum { WRITTEN = %d };\n", g.steps);
+    if (d->params.n > FRAME_ARGS) buf_printf(out, "    Value args[%d];\n", d->params.n);
+    buf_printf(out, "    Frame *f = n_enter(in, D[%d], site);\n", n);
+    if (d->params.n > FRAME_ARGS) buf_puts(out, "    f->more = args;\n");
+    else if (d->params.n) buf_puts(out, "    Value *args = f->a;\n");
     /* A measure of the innermost call is compared before it is known. */
-    if (d->measure.n) buf_puts(out, "    memset(in->frames[in->depth - 1].measure, 0, sizeof in->frames->measure);\n");
-    if (g.local) buf_printf(out, "    N_LOCAL(in, %d);\n", g.steps);
+    if (d->measure.n) buf_puts(out, "    memset(f->measure, 0, sizeof f->measure);\n");
     buf_puts(out, buf_str(&body));
-    if (g.local) buf_printf(out, "    N_OUT(in, D[%d]);\n", n);
+    if (g.local) buf_puts(out, "    N_OUT(in);\n");
     for (int i = d->params.n; i < nslots; i++)
         if (g.slots[i] && counted(g.slots[i])) buf_printf(out, "    n_drop(in, v%d);\n", i);
     buf_puts(out, buf_str(&g.release));
-    buf_printf(out, "    n_leave(in, %d);\n", d->params.n);
+    buf_puts(out, "    n_leave(in);\n");
     for (int i = 0; i < d->params.n; i++)
         if (counted(d->params.v[i].te->type)) buf_printf(out, "    n_drop(in, v%d);\n", i);
     buf_puts(out, "    return ret;\n}\n");
