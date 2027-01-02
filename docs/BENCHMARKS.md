@@ -8,7 +8,8 @@ The nine [samples](../samples) were written again in C++, Rust, Go, Java, TypeSc
 - **With the network, waiting decides.** Factory, C++, Rust and Go are within 25 ms of each other.
 - **Work on much text is slower in Factory** than in the compiled languages. Counting the words of 486 KB takes 128 ms: 14 times as long as in Rust, and a little less than in Python. Making a page from 5,000 lines takes 23 ms, against 6 to 8 in the compiled languages.
 - **For such programs, a native one is not much faster** than `factory run`, at most by a sixth: they spend their time in the library and waiting, which are the same in both. What it saves is having to install Factory.
-- **For programs that compute, it is**: 2 to 54 times as fast as `factory run`. It takes 2.5 to 8 times as long as Rust, and less time than Java, TypeScript and Python, which also have to start. See [Programs that compute](#programs-that-compute).
+- **For programs that compute, it is**: up to 60 times as fast as `factory run`. It takes 2.5 to 5 times as long as Rust, and less time than Java, TypeScript and Python, which also have to start. See [Programs that compute](#programs-that-compute).
+- **Factory gets closer to Rust.** With 0.5.1, the same programs took 4 to 17 times as long, and 120 times with a large map. See [Factory and Rust](#factory-and-rust).
 - **Memory is low**: 2 to 10 MB, like C++.
 - **Factory code is long.** It has about twice the lines of TypeScript and Python, and as many as Go. Writing all nine takes about 10,300 tokens, against 7,500 to 9,000 in the compiled languages and Java, and 5,800 to 5,900 in Python and TypeScript.
 
@@ -118,7 +119,7 @@ System calls:
 
 ## Programs that compute
 
-The samples mostly read, write and wait. These seven computations do neither. Each language has them in one program, in [benchmarks/compute/](../benchmarks/compute):
+The samples mostly read, write and wait. These eight computations do neither. Each language has them in one program, in [benchmarks/compute/](../benchmarks/compute):
 
 - **Calls**: the 32nd Fibonacci number, with a function that calls itself twice
 - **Loop**: the longest Collatz sequence that starts below 200,000
@@ -126,44 +127,106 @@ The samples mostly read, write and wait. These seven computations do neither. Ea
 - **Distance**: how many changes turn one list of 2,000 numbers into another
 - **Products**: ten times the sum of the squares of a million decimal numbers
 - **Map**: counting 500,000 numbers by a thousand keys
+- **Keys**: a map of 100,000 different numbers
 - **Sort**: 500,000 numbers
 
-Milliseconds from start to end, with Factory 0.6.0:
+Milliseconds from start to end, with the version of Factory that comes after 0.6.0:
 
 <!-- compute -->
-| | Calls | Loop | Primes | Distance | Products | Map | Sort |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Factory, run | 674 | 2,910 | 779 | 1,481 | 1,628 | 203 | 169 |
-| Factory, native | 52 | 68 | 28 | 27 | 46 | 83 | 84 |
-| C++ | 8.4 | 40 | 11.3 | 9.8 | 21 | 7.5 | 47 |
-| Rust | 11.2 | 25 | 11.4 | 8.9 | 14.3 | 10.6 | 25 |
-| Go | 16.6 | 50 | 9.1 | 10.1 | 40 | 11.8 | 60 |
-| Java | 72 | 118 | 74 | 80 | 84 | 114 | 232 |
-| TypeScript | 272 | 454 | 273 | 261 | 378 | 279 | 644 |
-| Python | 352 | 1,825 | 249 | 1,330 | 456 | 240 | 479 |
+| | Calls | Loop | Primes | Distance | Products | Map | Keys | Sort |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Factory, run | 743 | 3,339 | 922 | 1,768 | 2,055 | 198 | 56 | 188 |
+| Factory, native | 56 | 88 | 29 | 29 | 50 | 45 | 41 | 87 |
+| C++ | 9.7 | 40 | 13.3 | 10.5 | 26 | 7.9 | 28 | 49 |
+| Rust | 11.2 | 27 | 11.9 | 10.8 | 15.6 | 10.6 | 11.3 | 26 |
+| Go | 17.5 | 56 | 10.5 | 10.5 | 50 | 12.2 | 14.7 | 65 |
+| Java | 73 | 120 | 84 | 84 | 91 | 114 | 136 | 230 |
+| TypeScript | 300 | 460 | 304 | 289 | 377 | 310 | 295 | 740 |
+| Python | 386 | 1,914 | 261 | 1,514 | 489 | 248 | 69 | 486 |
 <!-- end -->
 
 Peak memory in MB:
 
 <!-- compute-memory -->
-| | Calls | Loop | Primes | Distance | Products | Map | Sort |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Factory, run | 2.5 | 2.5 | 4.2 | 2.5 | 10 | 2.5 | 13.7 |
-| Factory, native | 2.4 | 2.4 | 4 | 2.4 | 9.8 | 2.4 | 13.6 |
-| C++ | 3.2 | 3.2 | 4.7 | 3.3 | 12.3 | 3.2 | 8.3 |
-| Rust | 1.9 | 1.9 | 3.8 | 2 | 9.5 | 2 | 9.5 |
-| Go | 5.5 | 5.5 | 5.6 | 3.5 | 34 | 3.5 | 19.7 |
-| Java | 41 | 42 | 44 | 42 | 50 | 58 | 49 |
-| TypeScript | 71 | 71 | 87 | 72 | 86 | 73 | 99 |
-| Python | 9.1 | 9.1 | 24 | 9.1 | 47 | 9.1 | 35 |
+| | Calls | Loop | Primes | Distance | Products | Map | Keys | Sort |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Factory, run | 2.6 | 2.9 | 4.6 | 2.9 | 10.4 | 3.1 | 6.9 | 14.3 |
+| Factory, native | 2.4 | 2.4 | 4.2 | 2.4 | 9.9 | 2.4 | 6.3 | 13.7 |
+| C++ | 3.2 | 3.3 | 4.7 | 3.4 | 12.3 | 3.3 | 7.5 | 7.8 |
+| Rust | 1.8 | 1.8 | 3.7 | 2 | 9.5 | 2 | 5.2 | 9.6 |
+| Go | 5.5 | 3.5 | 5.6 | 3.5 | 34 | 5.5 | 7.7 | 18.7 |
+| Java | 41 | 42 | 44 | 42 | 50 | 58 | 58 | 50 |
+| TypeScript | 72 | 72 | 88 | 72 | 86 | 73 | 79 | 100 |
+| Python | 9.1 | 9.1 | 24 | 9.2 | 47 | 9.2 | 22 | 35 |
 <!-- end -->
 
 - **Starting is included.** Java needs about 70 ms of each number for that, TypeScript 250 and Python 18.
 - **Factory checks more.** It stops if a number gets too large, which the others do not notice, except Python, whose numbers have no limit. It counts steps, so that a program that never ends can be stopped, and knows at each point where it is, for the report if something fails.
-- **Maps are the weakest point.** A map in Factory keeps its keys in order. The other programs use the usual map of their language, which does not.
+- **Maps in Factory keep their keys in order.** The other programs use the usual map of their language, which does not.
 - **`factory run` is an interpreter** and is often slower than that of Python. For work like this, build the program.
 
-The programs are as one would normally write them. Compared with 0.5.1, native programs are 6 times as fast for the primes, 5 times for the distance, 2.6 for the calls and 1.5 to 1.9 for the others. Most of that came from counting steps without looking at the limit each time, and from lists that keep a number in 8 bytes and a truth value in one, instead of 16.
+The programs are as one would normally write them.
+
+## Factory and Rust
+
+How native programs have come closer to Rust, with the computations above and two of the samples. "Next" is the version after 0.6.0. Milliseconds from start to end, and how many times as long as Rust that is:
+
+<!-- versions -->
+| | 0.5.1 | 0.6.0 | Next | Rust |
+| --- | ---: | ---: | ---: | ---: |
+| Calls | 156 (14.9x) | 58 (5.6x) | 56 (5.3x) | 10.4 |
+| Loop | 93 (3.6x) | 66 (2.5x) | 77 (3.0x) | 26 |
+| Primes | 203 (17.1x) | 28 (2.4x) | 26 (2.2x) | 11.9 |
+| Distance | 160 (12.4x) | 31 (2.4x) | 31 (2.4x) | 12.9 |
+| Products | 103 (6.6x) | 50 (3.2x) | 55 (3.5x) | 15.7 |
+| Map | 146 (13.6x) | 89 (8.3x) | 52 (4.8x) | 10.8 |
+| Keys | 1,466 (124x) | 1,518 (128x) | 40 (3.4x) | 11.8 |
+| Sort | 139 (5.3x) | 89 (3.4x) | 88 (3.3x) | 26 |
+| Word count | 114 (10.3x) | 115 (10.4x) | 64 (5.8x) | 11.1 |
+| Notes to a page | 22 (3.6x) | 23 (3.7x) | 17.6 (2.8x) | 6.3 |
+<!-- end -->
+
+Peak memory in MB:
+
+<!-- versions-memory -->
+| | 0.5.1 | 0.6.0 | Next | Rust |
+| --- | ---: | ---: | ---: | ---: |
+| Calls | 2.4 | 2.4 | 2.4 | 1.9 |
+| Loop | 2.4 | 2.4 | 2.4 | 1.9 |
+| Primes | 33 | 4.2 | 4.2 | 3.8 |
+| Distance | 2.5 | 2.4 | 2.4 | 2 |
+| Products | 17.5 | 9.8 | 10.1 | 9.5 |
+| Map | 2.4 | 2.5 | 2.3 | 2 |
+| Keys | 5.2 | 5.3 | 6.3 | 5.3 |
+| Sort | 25 | 13.6 | 13.6 | 9.6 |
+| Word count | 8.8 | 8.8 | 8.8 | 2.8 |
+| Notes to a page | 4.6 | 4.6 | 4.6 | 2.6 |
+<!-- end -->
+
+Differences below a fifth say little. Loop, for one, is the same C code in 0.6.0 and the next version, and only lies elsewhere in memory.
+
+What made the difference:
+
+| Since | Change | Where it shows most |
+| --- | --- | --- |
+| 0.6.0 | Calls, and changes to lists, no longer take a detour through the runtime | Calls, Distance |
+| 0.6.0 | A list keeps a number in 8 bytes and a truth value in one, instead of 16 | Primes, and the memory of Primes, Products and Sort |
+| 0.6.0 | Loops look at the step limit once a round while it is far away, instead of at every step | Distance, Products, Loop |
+| Next | Large maps consist of blocks, so a new key no longer moves all entries after it | Keys |
+| Next | Maps try the last place first, and look at the start of a text before all of it | Map, Word count |
+| Next | Simple patterns such as `[a-z]+` have a path of their own, and others skip what no match can begin with | Word count |
+| Next | ASCII text is counted eight bytes at a time | Notes to a page, Word count |
+
+What still costs time, and is meant to stay:
+
+- Every sum and every place in a list is checked. Rust checks places too, but sums only in debug builds.
+- Steps are counted, so that a program that never ends can be stopped at a limit, always at the same step.
+- The program knows where it is, and with which arguments, for the report if something fails.
+- Values never change once others can see them. Lists, maps and texts count who holds them, and are copied if someone else does.
+
+Word count is furthest behind, since it makes a text for each word, where the program in Rust only points into the file.
+
+`benchmarks/versions.py` repeats this comparison. It was measured separately from the tables above, so the numbers differ a little.
 
 ## Size and building
 

@@ -75,6 +75,16 @@ fn tally(n: i64) -> i64 {
     counts.values().copied().max().unwrap_or(0)
 }
 
+fn distinct_keys(n: i64) -> i64 {
+    let mut last: HashMap<i64, i64> = HashMap::new();
+    let mut x = 1;
+    for i in 0..n {
+        x = x * 16807 % 2147483647;
+        last.insert(x, i);
+    }
+    last.len() as i64
+}
+
 fn sort(n: i64) -> i64 {
     let mut xs = Vec::new();
     let mut x = 1i64;
@@ -96,6 +106,7 @@ fn main() {
         "distance" => distance(&letters(n, 7), &letters(n, 11)),
         "products" => products(n),
         "map" => tally(n),
+        "keys" => distinct_keys(n),
         "sort" => sort(n),
         name => panic!("there is no computation `{name}`"),
     });

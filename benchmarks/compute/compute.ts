@@ -65,6 +65,16 @@ function tally(n: number): number {
   return Math.max(0, ...counts.values());
 }
 
+function distinctKeys(n: number): number {
+  const last = new Map<number, number>();
+  let x = 1;
+  for (let i = 0; i < n; i++) {
+    x = (x * 16807) % 2147483647;
+    last.set(x, i);
+  }
+  return last.size;
+}
+
 function sort(n: number): number {
   const xs: number[] = [];
   let x = 1;
@@ -85,6 +95,7 @@ const computations: Record<string, () => number> = {
   distance: () => distance(letters(n, 7), letters(n, 11)),
   products: () => products(n),
   map: () => tally(n),
+  keys: () => distinctKeys(n),
   sort: () => sort(n),
 };
 console.log(computations[name]());

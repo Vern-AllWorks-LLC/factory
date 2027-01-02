@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws the charts and fills the tables of docs/BENCHMARKS.md from results.json and compute.json.
+"""Draws the charts and fills the tables of docs/BENCHMARKS.md from results.json, compute.json and versions.json.
 Usage: benchmarks/chart.py
 Copyright (c) 2026 Vern AllWorks LLC (vernallworks.com). MIT License."""
 import json, re, statistics
@@ -132,6 +132,16 @@ COMPUTED = {(r["language"], r["computation"]): r for r in compute["results"]}
 for name, key in (("compute", "ms"), ("compute-memory", "memory_mb")):
     TABLES[name] = "| | " + " | ".join(c.capitalize() for c in compute["about"]["sizes"]) + " |\n|" + " --- |" + " ---: |" * len(compute["about"]["sizes"]) + "\n" + "\n".join(
         f"| {NAMES[l]} | " + " | ".join(number(COMPUTED[l, c][key]) for c in compute["about"]["sizes"]) + " |" for l in dict.fromkeys(l for l, _ in COMPUTED))
+versions = json.loads((HERE / "versions.json").read_text("utf-8"))["results"]
+MEASURED = {(r["version"], r["task"]): r for r in versions}
+TASKS, KNOWN = list(dict.fromkeys(r["task"] for r in versions)), [v for v in dict.fromkeys(r["version"] for r in versions) if v != "rust"]
+TITLES = {"words": "Word count", "page": "Notes to a page"}
+for name, key in (("versions", "ms"), ("versions-memory", "memory_mb")):
+    def cell(version, task):
+        value, rust = MEASURED[version, task][key], MEASURED["rust", task][key]
+        return number(value) + (f" ({number(value / rust)}x)" if key == "ms" and version != "rust" else "")
+    TABLES[name] = "| | " + " | ".join(v.capitalize() for v in [*KNOWN, "rust"]) + " |\n| --- |" + " ---: |" * (len(KNOWN) + 1) + "\n" + "\n".join(
+        f"| {TITLES.get(t, t.capitalize())} | " + " | ".join(cell(v, t) for v in [*KNOWN, "rust"]) + " |" for t in TASKS)
 print({l: (round(w["tokens"]), round(w["seconds"]), round(w["tests"])) for l, w in WRITTEN.items()})
 page = DOCS / "BENCHMARKS.md"
 text = page.read_text("utf-8")

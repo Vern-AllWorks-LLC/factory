@@ -30,7 +30,7 @@ benchmarks/chart.py                                     draw the charts and fill
 
 ## Programs that compute
 
-[compute/](compute) has seven small computations, in one program for each language. `compute.py` builds them, checks that the answers are the same, and measures them:
+[compute/](compute) has eight small computations, in one program for each language. `compute.py` builds them, checks that the answers are the same, and measures them:
 
 ```
 benchmarks/compute.py build/factory --check             small sizes, only the answers
@@ -38,5 +38,11 @@ benchmarks/compute.py build/factory                     writes compute.json, for
 ```
 
 They need nothing besides the standard library of each language.
+
+`versions.py` compares versions of Factory with each other and with Rust, in these computations and two samples:
+
+```
+benchmarks/versions.py 0.6.0=old/factory next=build/factory     writes versions.json, for chart.py
+```
 
 The programs were written for this comparison in the usual style of each language, by the same author as the samples: an AI model. Improvements are welcome if they keep the programs as someone would normally write them.
